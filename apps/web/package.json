@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@open-agent-docs/artifact-runtime": "workspace:*",
     "@open-agent-docs/client": "workspace:*",
     "@open-agent-docs/db": "workspace:*",
     "@open-agent-docs/editor": "workspace:*",

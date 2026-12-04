@@ -1,0 +1,16 @@
+// 单独检查手写的 src/oaa.d.ts（tsconfig.json 开着 skipLibCheck，会跳过 .d.ts），只带浏览器的 lib；
+// test/dts-compat.ts 检查它和 src/types.ts、运行时的实现对得上。
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "allowImportingTsExtensions": true,
+    "types": []
+  },
+  "files": ["src/oaa.d.ts", "test/dts-compat.ts"]
+}

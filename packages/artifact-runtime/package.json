@@ -1,0 +1,55 @@
+{
+  "name": "@open-agent-docs/artifact-runtime",
+  "version": "0.4.0",
+  "description": "Runtime and host bridge for sandboxed HTML artifacts: window.oaa inside the page (runtime.js), createArtifactHost + HTTP adapters for the embedding app (host.js)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kadaliao/open-agent-docs.git",
+    "directory": "packages/artifact-runtime"
+  },
+  "homepage": "https://github.com/kadaliao/open-agent-docs#readme",
+  "bugs": "https://github.com/kadaliao/open-agent-docs/issues",
+  "type": "module",
+  "types": "./dist/oaa.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/oaa.d.ts"
+    },
+    "./host": {
+      "oad-source": "./src/host/index.ts",
+      "types": "./dist/host/index.d.ts",
+      "import": "./dist/host.js"
+    },
+    "./oaa.d.ts": "./dist/oaa.d.ts",
+    "./runtime.js": "./dist/runtime.js",
+    "./host.iife.js": "./dist/host.iife.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "./src/runtime/index.ts",
+    "./src/host/iife.ts",
+    "./dist/runtime.js",
+    "./dist/host.iife.js"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.dts.json",
+    "test": "vitest run",
+    "e2e": "node scripts/build.mjs && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

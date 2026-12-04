@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "rewriteRelativeImportExtensions": true,
+    "types": [],
+    "customConditions": []
+  },
+  "include": ["src/host", "src/types.ts", "src/protocol.ts"],
+  "exclude": ["src/host/iife.ts"]
+}
