@@ -219,17 +219,24 @@ MIME 按扩展名（`mime_guess`），文本类型带 `; charset=utf-8`。
 
 - 服务器直接出一个精简的页面：标题栏（图标、标题、“由 Open Agent Docs 托管”），下面是全屏 iframe，
   `sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"`，`src` 是以 `s{分享id}` 为 viewer 的票据地址。
-- 页面里加载 `/_oaa/host.js`（宿主桥的 IIFE 版，见 §5），用只读适配器：`user` 返回匿名访客；`state` 用
-  `GET /s/{token}/_/state?prefix=`（作品声明了 `state` 才有）；其他能力返回 `null`。
+- 页面里加载 `/_oaa/host.js`（宿主桥的 IIFE 版，见 §5），用只读适配器（`OaaHost.createShareAdapter({ shareToken })`）：
+  `user` 返回匿名访客；`state` 用 `GET /s/{token}/_/state?prefix=`（作品声明了 `state` 才有；回答和
+  `GET /artifacts/{id}/state` 一样是 `{ entries: StateEntry[] }`）；其他能力返回 `null`（`info.capabilities` 里只放 `user`、`state`）。
 - `noindex`，除非分享设了 `indexable`。
 
 ## 5. 页面运行时和宿主桥（`packages/artifact-runtime`）
 
 ### 产物
 
-- `dist/runtime.js`：页面里的运行时，IIFE，压缩后 gzip ≤ 6 KB，定义 `window.oaa`。网页构建时复制到 `apps/web/dist/_oaa/runtime.js`。
-- `dist/host.js`（ESM，给网页 import）和 `dist/host.iife.js`（`window.OaaHost`，网页构建时复制到 `apps/web/dist/_oaa/host.js`，给公开页面用）。
-- `dist/oaa.d.ts`：页面 API 的类型声明（`describe_capabilities` 会把它给 agent 看）。
+- `dist/runtime.js`：页面里的运行时，IIFE，压缩后 gzip ≤ 6 KB（现在约 2.2 KB，`test/size.test.ts` 检查），定义 `window.oaa`。
+  网页构建时复制到 `apps/web/dist/_oaa/runtime.js`。
+- `dist/host.js`（ESM，给网页 import：`@open-agent-docs/artifact-runtime/host`）和 `dist/host.iife.js`
+  （`window.OaaHost = { createArtifactHost, createHttpAdapter, createShareAdapter, sanitizeFilename, AdapterError }`，
+  网页构建时复制到 `apps/web/dist/_oaa/host.js`，给公开页面用）。
+- `dist/oaa.d.ts`：页面 API 的类型声明（`describe_capabilities` 会把它给 agent 看）。手写的源文件是
+  `packages/artifact-runtime/src/oaa.d.ts`（`dist/` 不进仓库，Rust 侧 `include_str!` 用这个），构建时原样复制。
+- 网页的 `vite build` 先构建这个包（`apps/web/vite.config.ts` 里的插件），所以 `pnpm --filter @open-agent-docs/web build`
+  从干净的仓库就能跑。
 
 ### 页面里的 API（`window.oaa`）
 
@@ -245,6 +252,7 @@ interface Oaa {
   use(name: 'downloads'): Promise<DownloadsCap | null>
   use(name: string): Promise<unknown | null>          // 没声明、不认识、当前环境不提供 → null
   on(event: 'theme', cb: (theme: 'light' | 'dark') => void): () => void
+  readonly OaaError: typeof OaaError                 // 不是全局变量：`err instanceof oaa.OaaError`
 }
 type Person = { id: string; name: string; kind: 'user' | 'agent' | 'anonymous'; avatar?: string | null; role?: string | null }
 interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
@@ -264,27 +272,40 @@ interface CommentsCap {
   create(input: { body: string; anchor?: unknown }): Promise<Thread>
   reply(threadId: string, body: string): Promise<Thread>
   resolve(threadId: string, resolved?: boolean): Promise<Thread>
-  subscribe(cb: (threads: Thread[]) => void): () => void
+  subscribe(cb: (threads: Thread[]) => void): () => void   // 订阅时马上给一次完整列表，之后每次变化再给
 }
-interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<{ id: string; url: string; name: string; size: number; mime: string }> }
+// url：给当前页面用的绝对地址（带着看的人的票据，别存给别人）；path：相对作品根目录的 `__oaa/files/{id}/{name}`，谁都能用
+interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<{ id: string; url: string; path: string; name: string; size: number; mime: string }> }
 interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
 class OaaError extends Error { code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'; current?: unknown }
 ```
 
-运行时还负责：把 `data-theme` 设到 `<html>` 上并跟着宿主变；捕获页面未处理的错误，转给宿主（显示在作品页的“页面报错”里，
-方便人告诉 agent）。
+运行时还负责：把 `data-theme` 设到 `<html>` 上并跟着宿主变（连上宿主之前先跟系统的 `prefers-color-scheme`）；捕获页面
+未处理的错误、未处理的 rejection、被 CSP 挡下的加载（`securitypolicyviolation`）和订阅回调里抛的错，转给宿主（显示在作品页的
+“页面报错”里，方便人告诉 agent；连上之前的先攒着，最多 20 条，每个页面最多报 100 条）。重复引入 `runtime.js` 时什么都不做。
 
 ### 桥协议
 
 1. 运行时从自己的 `<script>`（`document.currentScript`）读 `data-oaa-channel`，向 `window.parent` 发
-   `{ oaa: 'hello', v: 1, channel }`（targetOrigin `'*'`）。没收到回应时每 250ms 重发，最多 20 次，之后 `ready` reject `unavailable`。
+   `{ oaa: 'hello', v: 1, channel, nonce }`（targetOrigin `'*'`；`nonce` 是页面每次加载随机生成的）。没收到回应时每 250ms 重发，
+   最多 20 次，之后 `ready` reject `unavailable`。不在 iframe 里（`parent === window`）或没有频道时马上 reject。
 2. 宿主只接受 `event.source === iframe.contentWindow` 且 `channel` 等于自己拿到的那个的 hello；建一个 `MessageChannel`，
-   发 `{ oaa: 'connect', v: 1, channel, info: { artifact, theme, capabilities: string[], viewer: Person } }`，带上 `port2`。
-   iframe 每次重新加载都要重新握手（宿主在 `load` 事件里重置）。
+   发 `{ oaa: 'connect', v: 1, channel, nonce, info: { artifact, theme, capabilities: string[], viewer: Person, readonly: boolean } }`，
+   带上 `port2`。运行时只认 `event.source === parent`、频道和 `nonce` 都对得上的 connect。
+   - `info.capabilities` 是**实际提供的**：声明了的、宿主认识的、适配器支持的（`comments` 要适配器有四个评论方法，`assets` 要有 `upload`）。
+   - `info.readonly` 是适配器的 `readonly`（`StateCap.readonly` 用它）。
+   - `nonce` 和当前连接一样的 hello 是重发（connect 还在路上），不理；不一样就是页面重新加载了，关掉旧连接、建新的。
+   - iframe 的 `load`：从上一次 `load` 到这次都没收到过 hello（新页面没有运行时），关掉旧连接；收到过就留着。
+     （新页面的 hello 通常比 `load` 先到，`load` 时一律重置会把新连接关掉。）
 3. 之后都走端口：请求 `{ id, method, params }`，回答 `{ id, result }` 或 `{ id, error: { code, message, current? } }`；
-   宿主主动推送 `{ event, data }`（`state`、`comments`、`theme`）。
-4. 方法：`user.me`、`user.members`、`state.get|set|delete|list|subscribe|unsubscribe`、`comments.list|create|reply|resolve|subscribe`、
-   `assets.upload`（Blob 直接结构化克隆）、`downloads.save`、`page.error`。宿主对未声明能力的方法回 `not_granted`。
+   不带 `id` 的请求是通知，不回答（`page.error`）。宿主主动推送 `{ event, data }`：`state`（`{ key, entry, by }`）、
+   `comments`（`Thread[]`）、`theme`；`disconnect`（宿主 `dispose` 了：页面里进行中的调用 reject `unavailable`，运行时重新发 hello，
+   接上新建的宿主后把订阅重新登记一遍）。
+4. 方法：`user.me`、`user.members`、`state.get|set|delete|list`、`state.subscribe { sub, prefix }`、`state.unsubscribe { sub }`、
+   `comments.list|create|reply|resolve`、`comments.subscribe`（马上推一次列表）、`comments.unsubscribe`（最后一个订阅取消时发）、
+   `assets.upload`（Blob 直接结构化克隆）、`downloads.save`、`page.error`。宿主对未声明能力的方法回 `not_granted`，
+   只读适配器下写的方法（`state.set|delete`、`comments.create|reply|resolve`、`assets.upload`）回 `read_only`，参数不对回 `invalid`。
+   前缀匹配在页面里也做一遍（宿主每个变化只推一次）。
 
 ### 宿主桥（`host.js`）
 
@@ -295,7 +316,7 @@ function createArtifactHost(opts: {
   info: { artifact: { id: string; title: string; version: number; live: boolean }; theme: 'light' | 'dark'; capabilities: string[]; viewer: Person }
   adapter: HostAdapter
   onPageError?: (e: { message: string; stack?: string }) => void
-}): { setTheme(t: 'light' | 'dark'): void; pushState(change: { key: string; entry: StateEntry | null; by: Person | null }): void; pushComments(): void; dispose(): void }
+}): { setTheme(t: 'light' | 'dark'): void; pushState(change: { key: string; entry?: StateEntry | null; by?: Person | null }): void; pushComments(): void; dispose(): void }
 
 interface HostAdapter {
   me(): Promise<Person>; members(): Promise<Person[]>
@@ -310,8 +331,30 @@ interface HostAdapter {
 }
 ```
 
-`downloads.save` 由宿主在应用的源里建 object URL 触发下载（文件名做清洗）。`pushState` 由网页在收到 SSE `artifact.state`
-时调用，宿主按各个订阅的前缀分发；`value` 没带时宿主自己 `stateGet`。
+`downloads.save` 由宿主在应用的源里建 object URL 触发下载（文件名做清洗：只留最后一段，去掉控制字符、方向控制符、
+Windows 不认的字符和首尾的点；`text/html`、`image/svg+xml`、XML 这类能渲染的类型改成 `application/octet-stream`，
+不在应用的源里留能渲染的 object URL）。`pushState` 由网页在收到 SSE `artifact.state` 时调用，宿主按各个订阅的前缀分发；
+`entry` 没给、或 entry 里没有 `value`（SSE 里值太大没带）时宿主自己 `stateGet`。页面自己写成功后宿主马上推给自己的订阅，
+之后 SSE 回来的同一个 `rev`（或更旧的）不再推。
+
+适配器抛的错（`AdapterError(code, message, { status?, current? })`，或任何带 `code` / `status` 的错）换成页面的 `OaaError`：
+是 OaaError 的码就原样；服务器的码 `rev_conflict`、`version_conflict`、`conflict` → `conflict`（带上 `current`），`not_found`、`gone`
+→ `not_found`，`too_large` → `too_large`，`too_many_requests` → `rate_limited`，`bad_request` → `invalid`，
+`capability_not_declared`、`forbidden`、`forbidden_origin`、`unauthorized` → `not_granted`；没有码按 HTTP 状态；其余 `failed`。
+
+现成的适配器（都从 `host.js` 导出）：
+
+- `createHttpAdapter({ baseUrl?, artifactId, workspaceId?, fetch? })`：网页用，`credentials: 'include'`，调 §3 的接口和现有的
+  `/me`、`/workspaces/{ws}/members`、`/pages/{id}/comments?resolved=all`、`/threads/{id}/comments`、`PATCH /threads/{id}`。
+  `workspaceId` 不给时第一次用到（`members()`、`me().role`）去 `GET /artifacts/{id}` 查。给页面的 `Person` 不带邮箱；
+  `members()` 是人（带角色）加没撤销的 agent；`Thread.anchor` 是 `anchor.data`；删掉的评论不给。回复接口只回一条评论，
+  所以 `commentReply` 回复后再取一次列表找到那一串。`stateGet` 遇到 404（不是 `capability_not_declared`）回 `null`。
+- `createShareAdapter({ shareToken, baseUrl?, fetch?, viewer? })`：公开链接用，`readonly: true`，`me()` 是
+  `{ id: 'anonymous', name: 'Anonymous', kind: 'anonymous' }`，`members()` 是空的，状态走 `GET /s/{token}/_/state?prefix=`
+  （`stateGet` 也用它，取前缀等于键的那条），没有评论、上传。
+- `stateChangeFromEvent(sse)`：把 SSE `artifact.state` 的数据换成 `pushState` 的参数（删了 → `entry: null`；没带值 → 不给 entry）。
+
+宿主收到的 `state.set` 的值先按 JSON 走一遍（`JSON.parse(JSON.stringify(v))`），不是 JSON 的（`undefined`、BigInt、函数）回 `invalid`。
 
 ## 6. MCP 工具（`crates/oad-mcp`）
 
