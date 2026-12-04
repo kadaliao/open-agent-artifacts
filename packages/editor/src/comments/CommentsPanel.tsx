@@ -60,6 +60,12 @@ interface Props {
   canWrite: boolean
   onClose: () => void
   docVersion: number
+  /** 没有正文选区的宿主（比如作品页）：顶上一直放一个输入框，发不挂在文字上的评论 */
+  composer?: boolean
+  /** 评论串锚点的一行摘要（作品上的锚点是页面自己存的 JSON）：给了字符串就显示在引用的位置 */
+  anchorLabel?: (thread: Thread) => string | null | undefined
+  /** 没有评论时的提示（默认是“选中正文里的文字……”） */
+  emptyText?: string
 }
 
 export function CommentsPanel(p: Props) {
@@ -103,6 +109,12 @@ function Panel(p: Props) {
     p.reload()
     if (th?.id) p.setActive(th.id)
   }
+  // 不挂在文字上的评论（composer 模式）
+  const createLoose = async (body: string) => {
+    const th = await client.createThread(p.pageId, { body })
+    p.reload()
+    if (th?.id) p.setActive(th.id)
+  }
 
   return (
     <aside className="oad-comments oad-root" aria-label={t('comments')}>
@@ -128,13 +140,19 @@ function Panel(p: Props) {
             <Composer candidates={p.candidates} autoFocus onSubmit={create} onCancel={() => p.setDraft(null)} />
           </div>
         )}
-        {ordered.length === 0 && !p.draft && <div className="oad-comments-empty">{tab === 'open' ? t('noComments') : t('noResolved')}</div>}
+        {p.composer && p.canWrite && tab === 'open' && !p.draft && (
+          <div className="oad-thread oad-is-draft oad-thread-new">
+            <Composer candidates={p.candidates} onSubmit={createLoose} />
+          </div>
+        )}
+        {ordered.length === 0 && !p.draft && <div className="oad-comments-empty">{tab === 'open' ? (p.emptyText ?? t('noComments')) : t('noResolved')}</div>}
         {ordered.map((th) => (
           <ThreadCard
             key={th.id}
             thread={th}
             active={th.id === p.active}
             lost={!!threadAnchor(th).start && !!p.editor && !threadRange(p.editor, th.id)}
+            anchorText={p.anchorLabel?.(th) ?? null}
             me={p.me}
             candidates={p.candidates}
             nameOf={p.nameOf}
@@ -155,6 +173,7 @@ interface CardProps {
   thread: Thread
   active: boolean
   lost: boolean
+  anchorText: string | null
   me: Me
   candidates: Candidate[]
   nameOf: (kind: string, id: string) => string
@@ -163,7 +182,7 @@ interface CardProps {
   onActivate: () => void
 }
 
-const ThreadCard = memo(function ThreadCard({ thread, active, lost, me, candidates, nameOf, canWrite, reload, onActivate }: CardProps) {
+const ThreadCard = memo(function ThreadCard({ thread, active, lost, anchorText, me, candidates, nameOf, canWrite, reload, onActivate }: CardProps) {
   useLocale()
   const client = useOadClient()
   const a = threadAnchor(thread)
@@ -177,7 +196,11 @@ const ThreadCard = memo(function ThreadCard({ thread, active, lost, me, candidat
   return (
     <div className={'oad-thread' + (active ? ' oad-is-active' : '') + (resolved ? ' oad-is-resolved' : '')} data-thread-id={thread.id} onClick={onActivate}>
       <div className="oad-thread-top">
-        {a.start ? (
+        {anchorText ? (
+          <div className="oad-thread-quote oad-is-anchor" title={anchorText}>
+            {anchorText}
+          </div>
+        ) : a.start ? (
           <div className={'oad-thread-quote' + (lost ? ' oad-is-lost' : '')} title={lost ? t('anchorLost') : undefined}>
             {a.quote || '…'}
           </div>

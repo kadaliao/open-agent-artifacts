@@ -1,4 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ArtifactFullPage, ArtifactPage, loadArtifactView } from './artifact/lazy'
+import { fullOf } from './artifact/util'
+import { boot } from './boot'
 import { api, ApiError, type AuthMode, type Me } from './api'
 import { Logo, SidebarIcon } from './icons'
 import { Login } from './Login'
@@ -20,21 +23,23 @@ let pageViewModule: PageViewModule | null = null
 const pageViewPromise = import('./PageView').then((m) => (pageViewModule = m))
 // 打开的是某一页：不等登录信息和编辑器，先连上这一页（读本机缓存、连 WebSocket）
 const firstPage = pageIdOf(location.pathname)
-// 侧栏缓存里看得出它是数据库：不连文档，先下载库的代码（App 渲染时再开始拿数据）
-const firstIsDb = (() => {
+// 侧栏缓存里看得出它是数据库：不连文档，先下载库的代码（App 渲染时再开始拿数据）；是作品：下载作品页的代码
+const firstKind = (() => {
   try {
     const me = JSON.parse(localStorage.getItem('oad:me') ?? 'null') as Me | null
     const pages = JSON.parse(localStorage.getItem(`oad:pages:${me?.workspaces[0]?.id}`) ?? '[]') as { id: string; kind?: string }[]
-    return pages.some((p) => p.id === firstPage && p.kind === 'database')
+    return pages.find((p) => p.id === firstPage)?.kind
   } catch {
-    return false
+    return undefined
   }
 })()
 // 库的本机缓存（IndexedDB）和引擎（WASM）在界面启动之前就开始读
-if (firstPage && firstIsDb) import('./db/DbPage').then((m) => m.prefetchDb(firstPage))
+if (firstPage && (firstKind === 'artifact' || fullOf(location.pathname))) loadArtifactView()
+else if (firstPage && firstKind === 'database') import('./db/DbPage').then((m) => m.prefetchDb(firstPage))
 else if (firstPage) {
   // 正文的 JSON 和 WebSocket 一起要：第一次打开时先画首屏（见 firstscreen.ts）
   prefetchFirstScreen(firstPage)
+  boot.preopened = firstPage
   import('./conn').then((m) => m.preopenPage(firstPage))
 }
 
@@ -81,6 +86,7 @@ const TrashPage = lazy(() => import('./settings/Trash'))
 const InvitePage = lazy(() => import('./settings/Invite'))
 
 const ME_KEY = 'oad:me'
+const noSubscribe = () => () => {}
 
 type Session = { mode: AuthMode; me: Me } | { mode: AuthMode; me: null } | null
 
@@ -212,6 +218,9 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
     if (narrow()) setCollapsed(true)
   }, [pageId])
   const PageView = usePageView()
+  // 打开的是作品：不等编辑器那个包，直接用作品页（只在“是不是作品”变了时重画）
+  const isArtifact = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => !!pageId && store?.pages.get(pageId)?.kind === 'artifact')
+  const full = fullOf(path)
 
   useEffect(() => {
     if (!store) return
@@ -252,6 +261,19 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
 
   if (!ws || !store) return <div className="splash">{t('error')}</div>
   const canWrite = ws.role !== 'viewer'
+  // /p/{id}/full：只有作品的 iframe（新标签页全屏打开）
+  if (full) return <ArtifactFullPage id={full.id} version={full.version} me={me} store={store} />
+  const pageProps = {
+    pageId: pageId!,
+    me,
+    store,
+    canWrite,
+    sidebarCollapsed: collapsed,
+    onExpandSidebar: () => {
+      setCollapsed(false)
+      storageSet('oad:sidebar-collapsed', false)
+    },
+  }
   const expand = () => {
     setCollapsed(false)
     if (!narrow()) storageSet('oad:sidebar-collapsed', false)
@@ -274,19 +296,10 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
       />}
       <main className="main">
         {pageId ? (
-          PageView ? (
-            <PageView
-              key={pageId}
-              pageId={pageId}
-              me={me}
-              store={store}
-              canWrite={canWrite}
-              sidebarCollapsed={collapsed}
-              onExpandSidebar={() => {
-                setCollapsed(false)
-                storageSet('oad:sidebar-collapsed', false)
-              }}
-            />
+          isArtifact ? (
+            <ArtifactPage key={pageId} {...pageProps} />
+          ) : PageView ? (
+            <PageView key={pageId} {...pageProps} />
           ) : (
             <PageLoading pageId={pageId} store={store} />
           )

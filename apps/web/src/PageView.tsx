@@ -19,6 +19,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { WebsocketProvider } from 'y-websocket'
 import { api, ApiError, client, threadAnchor, type Me, type Page, type Version } from './api'
 import { Inbox } from './Inbox'
+import { ArtifactPage } from './artifact/lazy'
 import { post } from './embed'
 import { getLocale, onLocale, useLocale } from './i18n'
 import { internalPage, mediaServices, type DbHost } from './media'
@@ -93,6 +94,8 @@ export default function PageView(props: Props) {
   const [fetched, setFetched] = useState<Page | null>(null)
   const kind = pages.find((p) => p.id === pageId)?.kind ?? (fetched?.id === pageId ? fetched.kind : undefined)
   if (kind === 'database') return <DatabasePage {...props} />
+  // 作品（侧栏缓存里还不知道、问了服务器才知道的）：换成作品页
+  if (kind === 'artifact') return <ArtifactPage {...props} />
   return <DocPage {...props} page={fetched?.id === pageId ? fetched : null} onPage={setFetched} />
 }
 
@@ -291,8 +294,8 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
       (p) => {
         if (!alive) return
         store.upsert(p)
-        // 普通页面不用再渲染一遍；库、行才要按 kind 换样子
-        if (p.kind === 'database' || p.kind === 'row') onPage(p)
+        // 普通页面不用再渲染一遍；库、行、作品才要按 kind 换样子
+        if (p.kind === 'database' || p.kind === 'row' || p.kind === 'artifact') onPage(p)
       },
       (e) => {
         if (!alive || !(e instanceof ApiError) || e.status !== 404) return

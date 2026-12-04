@@ -35,11 +35,14 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': { target, ws: true, changeOrigin: false },
+      // 作品的内容地址（沙箱里的页面，服务器出）
+      '/c/': { target, changeOrigin: false },
     },
   },
   preview: {
     proxy: {
       '/api': { target, ws: true },
+      '/c/': { target },
     },
   },
   build: {

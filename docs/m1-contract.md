@@ -387,6 +387,26 @@ Windows 不认的字符和首尾的点；`text/html`、`image/svg+xml`、XML 这
 - 主题跟着应用切换（`host.setTheme`）。
 - 移动端可用：顶栏收起、评论栏变底部抽屉。
 
+实现上的约定（`apps/web/src/artifact/`，按实现补全）：
+
+- 路由：作品就是 `/p/{id}`（和页面一样）；全屏是 `/p/{id}/full`，看旧版本 `/p/{id}/full?version=N`，只有 iframe 和宿主桥，
+  没有侧栏、顶栏，页面报错打到控制台。作品的代码按需加载，不加载编辑器。
+- 上传：侧栏的“上传 HTML / zip”和页面右键菜单的“在里面上传 HTML / zip”（`parent_id`），只收 `.html` / `.htm` / `.zip`，
+  标题取文件名去掉扩展名；建好后加进侧栏并打开。
+- 票据：每次（重新）加载才取，按（作品，版本）记在内存里，离 `expires_at` 还有 5 分钟以上就复用；`expires_at` 秒和毫秒都认。
+  每次加载换一个新的 iframe（不在旧 iframe 上改 `src`，免得 iframe 里的导航进浏览器历史）。
+- 版本：`artifact.version` 来了时正在看最新版就显示提示条，点“刷新”才换；正在看旧版本就只更新作品信息（标记和列表）。
+  恢复带 `base_version` = 当前最新版本号，成功后回到最新版并提示“已恢复，生成了 vN”。
+- 评论：复用编辑器的 `CommentsPanel`，加了三个参数：`composer`（顶上一直有写新评论的框，作品没有选区）、
+  `anchorLabel(thread)`（带 `anchor.data` 的串显示一行摘要：字符串本身，或对象的 label / title / text / quote / name /
+  summary / description，都没有就是压缩的 JSON）、`emptyText`。能看作品的成员都能评论。
+- 分享：复用分享弹窗，作品不显示“包括子页面”，文案换成作品的。
+- 页面报错：最多留 100 条，“复制给 agent”复制成一段纯文本（作品标题、id、版本号，每条错误和前几行调用栈，重复的合并成 ×n）。
+- `sw.js`（缓存版本 v3）：`/c/` 和 `/_oaa/` 一律不接手，不进缓存，导航也不回退到应用的 `index.html`。
+  开发时 Vite 把 `/c/` 也代理到服务器。
+- 测试：`apps/web/e2e-mock/`（`pnpm --filter @open-agent-docs/web e2e:mock`）不要 Rust 服务器，接口和 `/c/` 用 route 模拟，
+  作品页面里是真的 `runtime.js`；要真服务器的验收在 §8。
+
 ## 8. 验收
 
 自动化测试（Rust 集成测试 + Playwright e2e），全部通过才算完成：
