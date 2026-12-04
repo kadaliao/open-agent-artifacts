@@ -24,6 +24,14 @@ const TOOLS: &[&str] = &[
     "db_update",
     "page_history",
     "restore_version",
+    "artifact_guide",
+    "describe_capabilities",
+    "publish_artifact",
+    "edit_artifact",
+    "read_artifact",
+    "declare_capabilities",
+    "artifact_state",
+    "artifact_versions",
 ];
 
 /// 读出来的正文里 ⟦⟧ 中的块编号，按顺序。
