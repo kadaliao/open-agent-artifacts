@@ -99,6 +99,20 @@
   border-left-color: var(--oad-line-2);
   font-style: italic;
 }
+.oad-thread-quote.oad-is-anchor {
+  /* 作品页面自己存的锚点：一行摘要 */
+  -webkit-line-clamp: 1;
+  font-family: var(--oad-mono);
+  font-size: 11.5px;
+  border-left-color: var(--oad-accent);
+}
+/* 顶上的“写评论”（不挂在文字上的评论） */
+.oad-thread.oad-thread-new {
+  cursor: default;
+}
+.oad-thread.oad-thread-new .oad-composer {
+  margin-top: 0;
+}
 .oad-thread-lost {
   font-size: 11.5px;
   color: var(--oad-fg-3);
