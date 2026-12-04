@@ -96,6 +96,24 @@
     "stream_notes": { "name": "agent.notifications.stream", "sse": "agent", "js": "agentEvents" }
   },
   "skip": {
-    "handler": "协同编辑的 WebSocket（y-websocket 协议），只在 JS 的 @open-agent-docs/client（openPage）里有；别的语言读写正文用 pages.content"
+    "handler": "协同编辑的 WebSocket（y-websocket 协议），只在 JS 的 @open-agent-docs/client（openPage）里有；别的语言读写正文用 pages.content",
+    "create_artifact": "M5 加进 SDK",
+    "import_artifact": "M5 加进 SDK",
+    "get_artifact": "M5 加进 SDK",
+    "publish_artifact_version": "M5 加进 SDK",
+    "edit_artifact": "M5 加进 SDK",
+    "list_artifact_versions": "M5 加进 SDK",
+    "get_artifact_version": "M5 加进 SDK",
+    "restore_artifact_version": "M5 加进 SDK",
+    "list_artifact_files": "M5 加进 SDK",
+    "get_artifact_file": "M5 加进 SDK",
+    "artifact_archive": "M5 加进 SDK",
+    "put_artifact_capabilities": "M5 加进 SDK",
+    "artifact_ticket": "M5 加进 SDK",
+    "list_artifact_state": "M5 加进 SDK",
+    "get_artifact_state": "M5 加进 SDK",
+    "put_artifact_state": "M5 加进 SDK",
+    "delete_artifact_state": "M5 加进 SDK",
+    "upload_artifact_asset": "M5 加进 SDK"
   }
 }

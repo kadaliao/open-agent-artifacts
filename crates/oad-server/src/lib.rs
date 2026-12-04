@@ -1,6 +1,8 @@
 //! HTTP 层：`router(state)` 返回 axum Router，别的 Rust 服务可以直接挂进去。接口见 docs/phase1-contract.md。
 mod api;
+mod artifacts;
 mod collab;
+mod content;
 mod dbs;
 mod embed;
 mod error;
@@ -44,6 +46,12 @@ pub struct ServerConfig {
     pub rate_limit: u32,
     /// 文件签名地址（`?exp=&sig=`）的有效期，秒（`OAD_SIGNED_URL_TTL`，默认 86400）。
     pub signed_url_ttl: u64,
+    /// 作品内容的单独域名（`OAD_CONTENT_URL`，如 `https://usercontent.example.com`）。配了以后这个域名只出 `/c/…` 和
+    /// `/healthz`，应用域名上的 `/c/…` 404；不配就和应用同一个域名（内容响应照样带 CSP sandbox）。
+    pub content_url: Option<String>,
+    /// 作品页面能加载脚本、样式、字体的 CDN（CSP 里的 {CDN}）。默认 [`content::DEFAULT_CDN`]，
+    /// `OAD_CONTENT_CSP_SOURCES` 追加（`none` 清空）。
+    pub content_csp_sources: Vec<String>,
 }
 
 impl Default for ServerConfig {
@@ -58,6 +66,8 @@ impl Default for ServerConfig {
             login_window: Duration::from_secs(15 * 60),
             rate_limit: 0,
             signed_url_ttl: 86400,
+            content_url: None,
+            content_csp_sources: content::DEFAULT_CDN.iter().map(|s| s.to_string()).collect(),
         }
     }
 }
@@ -90,6 +100,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .nest("/api/v1", api_v1(&state))
         .nest("/s", share::public_routes())
+        .nest("/c", content::routes())
+        .merge(content::top_routes())
         .nest("/embed", embed::routes())
         .nest_service("/mcp", oad_mcp::router(state.core.clone()))
         .fallback(web::serve)
@@ -120,6 +132,8 @@ pub fn api_router(state: AppState) -> Router {
     Router::new()
         .nest("/api/v1", api_v1(&state))
         .nest("/s", share::public_routes())
+        .nest("/c", content::routes())
+        .merge(content::top_routes())
         .nest("/embed", embed::routes())
         .nest_service("/mcp", oad_mcp::router(state.core.clone()))
         .layer(axum::middleware::from_fn_with_state(

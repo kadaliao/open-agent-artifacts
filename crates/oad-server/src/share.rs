@@ -29,6 +29,7 @@ pub fn public_routes() -> Router<AppState> {
         .route("/{token}/_/files/{id}/{name}", get(file))
         .route("/{token}/_/media/{hash}", get(media))
         .route("/{token}/_/rows/{db}", get(more_rows))
+        .route("/{token}/_/state", get(public_state))
 }
 
 /// `/api/v1` 下管分享的接口。
@@ -138,7 +139,7 @@ async fn child_page(
 
 async fn render(s: &AppState, token: &str, page: Option<&str>, h: &HeaderMap) -> Response {
     let lang = lang_of(h);
-    match build(s, token, page, lang).await {
+    match build(s, token, page, lang, h).await {
         Ok(html) => html,
         Err(e) => {
             let (code, msg) = match &e {
@@ -262,9 +263,13 @@ async fn build(
     token: &str,
     page: Option<&str>,
     lang: Lang,
+    h: &HeaderMap,
 ) -> oad_core::Result<Response> {
     let core = &s.core;
     let (share, root, target) = core.open_share(token, page).await?;
+    if target.kind == oad_core::artifacts::KIND {
+        return artifact_page(s, token, &share, &root, &target, lang, h).await;
+    }
     let (doc, _) = core.hub.content(&target.id).await?;
     let mut cx = Ctx {
         token: token.to_string(),
@@ -441,6 +446,158 @@ async fn build(
     set_headers(r.headers_mut(), share.indexable, Some(&nonce));
     Ok(r)
 }
+
+/// 公开分享的作品：标题栏 + 全屏 iframe（票据的看的人是这个分享），宿主桥用只读适配器：
+/// user 是匿名访客；state 读 `/s/{token}/_/state`（作品声明了 state 才给）；别的能力不给。
+async fn artifact_page(
+    s: &AppState,
+    token: &str,
+    share: &Share,
+    root: &Page,
+    target: &Page,
+    lang: Lang,
+    h: &HeaderMap,
+) -> oad_core::Result<Response> {
+    let base = crate::artifacts::content_base(s, h);
+    let (ticket, row) = s.core.share_ticket(share, target, &base).await?;
+    let caps: Vec<&str> = oad_core::artifacts::declared_names(&row.capabilities)
+        .into_iter()
+        .filter(|c| *c == "user" || *c == "state")
+        .collect();
+    // 带子页面的分享里的作品：状态接口要带 ?page=
+    let page = (target.id != root.id).then(|| target.id.clone());
+    let title = title_of(target, lang);
+    let cfg = json!({
+        "channel": ticket.channel,
+        "src": ticket.url,
+        "shareToken": token,
+        "page": page,
+        "artifact": { "id": target.id, "title": title, "version": ticket.version, "live": true },
+        "capabilities": caps,
+        "visitor": t(lang, "访客", &[]),
+    });
+    let nonce = oad_core::ids::new_token()[..24].to_string();
+    let icon = target
+        .icon
+        .as_deref()
+        .map(|i| format!("<span class=\"icon\">{}</span>", esc(i)))
+        .unwrap_or_default();
+    let robots = if share.indexable {
+        ""
+    } else {
+        "<meta name=\"robots\" content=\"noindex, nofollow\">"
+    };
+    // JSON 放进 <script> 里：`<` 转义，免得标题里的 </script> 截断
+    let cfg = serde_json::to_string(&cfg)
+        .unwrap_or_default()
+        .replace('<', "\\u003c");
+    let html = format!(
+        "<!doctype html><html lang=\"{l}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{robots}\
+         <meta name=\"color-scheme\" content=\"light dark\"><title>{t}</title>\
+         <meta property=\"og:title\" content=\"{t}\"><style>{ARTIFACT_CSS}</style></head><body>\
+         <header class=\"bar\">{icon}<span class=\"t\">{t}</span><span class=\"by\">{by}</span></header>\
+         <iframe id=\"oaa-frame\" title=\"{t}\" \
+         sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\" \
+         allow=\"fullscreen; clipboard-write\"></iframe>\
+         <script src=\"/_oaa/host.js\"></script>\
+         <script nonce=\"{nonce}\">window.OAA_SHARE={cfg};{ARTIFACT_SCRIPT}</script></body></html>",
+        l = lang.as_str(),
+        t = esc(&title),
+        by = esc(&t(lang, "由 Open Agent Docs 托管", &[])),
+    );
+    let mut r = html.into_response();
+    set_headers(r.headers_mut(), share.indexable, Some(&nonce));
+    // 宿主桥从本站加载；iframe 指向内容域名（同域名模式就是本站）
+    let frame = if s.config.content_url.is_some() {
+        base
+    } else {
+        "'self'".into()
+    };
+    let csp = format!(
+        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data:; connect-src 'self'; frame-src {frame}; base-uri 'none'; form-action 'none'; \
+         object-src 'none'; frame-ancestors *"
+    );
+    if let Ok(v) = HeaderValue::from_str(&csp) {
+        r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    Ok(r)
+}
+
+#[derive(Deserialize)]
+struct StateQuery {
+    prefix: Option<String>,
+    /// 带子页面的分享里的作品
+    page: Option<String>,
+}
+
+/// 公开分享的作品的共享状态（只读；作品声明了 state 才有）。不给写的人是谁。
+async fn public_state(
+    State(s): State<AppState>,
+    Path(token): Path<String>,
+    Query(q): Query<StateQuery>,
+    h: HeaderMap,
+) -> Response {
+    let lang = lang_of(&h);
+    let res = async {
+        let (_, _, target) = s.core.open_share(&token, q.page.as_deref()).await?;
+        if target.kind != oad_core::artifacts::KIND {
+            return Err(oad_core::Error::NotFound(format!(
+                "作品 {} 不存在",
+                target.id
+            )));
+        }
+        s.core
+            .public_state_list(&target, q.prefix.as_deref().unwrap_or(""))
+            .await
+    }
+    .await;
+    match res {
+        Ok(entries) => {
+            let entries: Vec<Value> = entries
+                .into_iter()
+                .map(|e| {
+                    json!({ "key": e.key, "value": e.value, "rev": e.rev, "updated_at": e.updated_at, "updated_by": null })
+                })
+                .collect();
+            let mut r = Json(json!({ "entries": entries })).into_response();
+            r.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            r
+        }
+        Err(e) => {
+            let mut e = ApiError::from(e);
+            e.message = translate(&[SERVER, CORE, DB_ENGINE], lang, &e.message);
+            e.into_response()
+        }
+    }
+}
+
+/// 公开作品页的样式：顶上一条标题栏，下面全是 iframe。
+const ARTIFACT_CSS: &str = "html,body{margin:0;height:100%;background:#fff;color:#1f2328;\
+font:14px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}\
+body{display:flex;flex-direction:column}\
+.bar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid #e5e7eb;flex:none}\
+.bar .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
+.bar .by{margin-left:auto;color:#6b7280;font-size:12px;white-space:nowrap}\
+iframe{flex:1;width:100%;border:0;display:block}\
+@media (prefers-color-scheme:dark){html,body{background:#111827;color:#e5e7eb}.bar{border-color:#374151}.bar .by{color:#9ca3af}}";
+
+/// 公开作品页的脚本：用宿主桥（`/_oaa/host.js`，`window.OaaHost`）和只读适配器连上 iframe。
+const ARTIFACT_SCRIPT: &str = r#"(function(){
+var c=window.OAA_SHARE,H=window.OaaHost,f=document.getElementById("oaa-frame");
+var anon={id:"anonymous",name:c.visitor,kind:"anonymous",avatar:null,role:null};
+var mq=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
+if(H&&H.createArtifactHost&&H.createShareAdapter){
+var o={shareToken:c.shareToken};if(c.page)o.page=c.page;
+var host=H.createArtifactHost({iframe:f,channel:c.channel,
+info:{artifact:c.artifact,theme:mq&&mq.matches?"dark":"light",capabilities:c.capabilities,viewer:anon,readonly:true},
+adapter:H.createShareAdapter(o)});
+if(mq&&mq.addEventListener)mq.addEventListener("change",function(e){host.setTheme(e.matches?"dark":"light");});
+}else console.warn("[oaa] host.js unavailable");
+f.src=c.src;
+})();"#;
 
 fn title_of(p: &Page, lang: Lang) -> String {
     if p.title.trim().is_empty() {

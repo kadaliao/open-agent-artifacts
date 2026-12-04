@@ -1,4 +1,4 @@
-//! 错误统一成 `{ "error": { "code": "...", "message": "..." } }`。
+//! 错误统一成 `{ "error": { "code": "...", "message": "...", ... } }`（有的错误带附加字段，如版本冲突的 `live_version`）。
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -10,6 +10,8 @@ pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// 并进 `error` 里的附加字段（JSON 对象；没有是 null）
+    pub extra: serde_json::Value,
 }
 
 impl ApiError {
@@ -18,6 +20,7 @@ impl ApiError {
             status,
             code,
             message: message.into(),
+            extra: serde_json::Value::Null,
         }
     }
     pub fn bad_request(message: impl Into<String>) -> Self {
@@ -42,18 +45,35 @@ impl From<Error> for ApiError {
             Error::Gone(_) => StatusCode::GONE,
             Error::BadGateway(_) => StatusCode::BAD_GATEWAY,
             Error::Storage(_) | Error::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Error::Coded { status, .. } => {
+                StatusCode::from_u16(*status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+            }
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!("{e}");
             return ApiError::new(status, e.code(), "服务器内部错误");
         }
-        ApiError::new(status, e.code(), e.to_string())
+        let extra = match &e {
+            Error::Coded { extra, .. } => extra.clone(),
+            _ => serde_json::Value::Null,
+        };
+        ApiError {
+            extra,
+            ..ApiError::new(status, e.code(), e.to_string())
+        }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({ "error": { "code": self.code, "message": self.message } });
+        let mut body = json!({ "error": { "code": self.code, "message": self.message } });
+        if let (serde_json::Value::Object(extra), Some(err)) =
+            (self.extra, body["error"].as_object_mut())
+        {
+            for (k, v) in extra {
+                err.entry(k).or_insert(v);
+            }
+        }
         (self.status, Json(body)).into_response()
     }
 }

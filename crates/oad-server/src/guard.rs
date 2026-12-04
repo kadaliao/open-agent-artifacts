@@ -6,6 +6,8 @@
 //! - Origin：改数据的请求（非 GET/HEAD/OPTIONS）和 WebSocket 握手，带了 Origin 的必须是同源、配置里允许的，
 //!   或者服务器在本机时的本机页面（开发时 Vite 在另一个端口）。不带 Origin 的（Agent、curl）照常放行。
 //! - CORS（[`cors`]）：`/api/v1` 只对允许的 Origin（[`allowed_origins`]，和上面、`/auth/config` 给网页的是同一个列表）回 CORS 头。
+//! - `Origin: null`（沙箱里的作品页面发出的请求）：除了作品内容 `/c/…`，不论读写一律 403 `forbidden_origin`。
+//! - 作品内容的单独域名（`content_url`）：这个域名只出 `/c/…` 和 `/healthz`，别的 404；应用域名上的 `/c/…` 也 404。
 use crate::{ApiError, AppState, ServerConfig};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -111,6 +113,16 @@ fn forbidden(msg: &str) -> Response {
     ApiError::new(StatusCode::FORBIDDEN, "forbidden", msg).into_response()
 }
 
+/// 作品内容域名的主机名（配了 `content_url` 时）。
+pub fn content_host(cfg: &ServerConfig) -> Option<String> {
+    let o = normalize_origin(cfg.content_url.as_deref()?);
+    Some(host_name(authority_of(&o))).filter(|h| !h.is_empty())
+}
+
+fn not_found() -> Response {
+    (StatusCode::NOT_FOUND, "not found").into_response()
+}
+
 pub async fn check(State(s): State<AppState>, req: Request, next: Next) -> Response {
     let cfg = &s.config;
     let headers = req.headers();
@@ -120,6 +132,30 @@ pub async fn check(State(s): State<AppState>, req: Request, next: Next) -> Respo
         .unwrap_or_default();
     let host_name = host_name(&host);
     let public = cfg.public_url.as_deref().map(normalize_origin);
+    let path = req.uri().path();
+    let content_path = path == "/c" || path.starts_with("/c/");
+    let content_host = content_host(cfg);
+
+    // 内容域名只出内容；应用域名不出内容
+    if let Some(ch) = &content_host {
+        if *ch == host_name {
+            if !(content_path || path == "/healthz") {
+                return not_found();
+            }
+        } else if content_path {
+            return not_found();
+        }
+    }
+
+    // 沙箱里的页面（不透明源）：只能取作品内容
+    if !content_path && header_str(headers, header::ORIGIN).is_some_and(|o| o.trim() == "null") {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+            "沙箱里的页面（Origin: null）不能访问接口",
+        )
+        .into_response();
+    }
 
     // Host
     let wildcard = cfg.allowed_hosts.iter().any(|h| h == "*");
@@ -135,7 +171,8 @@ pub async fn check(State(s): State<AppState>, req: Request, next: Next) -> Respo
                 .any(|h| host_name == self::host_name(h))
             || public
                 .as_deref()
-                .is_some_and(|p| self::host_name(authority_of(p)) == host_name);
+                .is_some_and(|p| self::host_name(authority_of(p)) == host_name)
+            || content_host.as_deref() == Some(host_name.as_str());
         if !ok {
             return forbidden("Host 不在允许列表里（设 OAD_ALLOWED_HOSTS 或 OAD_PUBLIC_URL）");
         }

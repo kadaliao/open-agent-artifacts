@@ -193,6 +193,24 @@
           "agent": {
             "$ref": "#/components/schemas/NoteAgent"
           },
+          "anchor": {
+            "description": "评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "artifact": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoteArtifact",
+                "description": "评论在作品上时才有：作品编号和最新版本号"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block_id": {
             "description": "评论挂在哪一块上（对整页的评论是 null）",
             "type": [
@@ -273,11 +291,18 @@
         "description": "Agent 列表里的一项：加上没处理的通知数和最近的 webhook 错误。"
       },
       "Anchor": {
-        "description": "评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。",
+        "description": "评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。\n作品上的评论用 `data`（页面自己定的任意 JSON，≤ 4 KB）。",
         "properties": {
           "block_id": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "data": {
+            "description": "作品上的锚点：任意 JSON（≤ 4 KB），原样存、原样返回",
+            "type": [
+              "object",
               "null"
             ]
           },
@@ -300,6 +325,193 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ArtifactFile": {
+        "description": "作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。",
+        "properties": {
+          "hash": {
+            "description": "内容的 SHA-256（十六进制）",
+            "type": "string"
+          },
+          "mime": {
+            "description": "按扩展名，文本类型带 `; charset=utf-8`",
+            "type": "string"
+          },
+          "path": {
+            "description": "作品里的路径，如 `index.html`、`js/app.js`",
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "mime",
+          "hash"
+        ],
+        "type": "object"
+      },
+      "ArtifactFileList": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFile"
+            },
+            "type": "array"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "files"
+        ],
+        "type": "object"
+      },
+      "ArtifactStateList": {
+        "properties": {
+          "entries": {
+            "description": "按 key 排",
+            "items": {
+              "$ref": "#/components/schemas/StateEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "ArtifactVersionList": {
+        "properties": {
+          "versions": {
+            "description": "新的在前，不带文件清单",
+            "items": {
+              "$ref": "#/components/schemas/VersionView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "type": "object"
+      },
+      "ArtifactView": {
+        "description": "作品。",
+        "properties": {
+          "capabilities": {
+            "description": "声明的能力，如 `{ \"state\": {}, \"user\": {} }`",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "总是 `artifact`",
+            "type": "string"
+          },
+          "live_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "type_id": {
+            "description": "作品类型（M3 起用）；null = 自由 HTML 作品",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "description": "网页里的地址",
+            "type": "string"
+          },
+          "version": {
+            "$ref": "#/components/schemas/VersionView",
+            "description": "最新版（带文件清单）"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "title",
+          "kind",
+          "live_version",
+          "capabilities",
+          "created_at",
+          "updated_at",
+          "url",
+          "version"
+        ],
+        "type": "object"
+      },
+      "AssetView": {
+        "description": "上传的资源。",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "description": "页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "mime",
+          "url"
+        ],
         "type": "object"
       },
       "AuthConfigBody": {
@@ -478,6 +690,18 @@
         ],
         "type": "object"
       },
+      "CapabilitiesBody": {
+        "properties": {
+          "capabilities": {
+            "description": "如 `{ \"state\": {}, \"user\": {} }`；M1 的能力：user、state、comments、assets、downloads",
+            "type": "object"
+          }
+        },
+        "required": [
+          "capabilities"
+        ],
+        "type": "object"
+      },
       "CellChange": {
         "description": "一格的改动。",
         "properties": {
@@ -643,6 +867,56 @@
         "required": [
           "name",
           "scope"
+        ],
+        "type": "object"
+      },
+      "CreateArtifactBody": {
+        "description": "新建作品。",
+        "properties": {
+          "capabilities": {
+            "description": "声明的能力，如 `{ \"state\": {}, \"user\": {} }`",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "files": {
+            "description": "文件，要有 index.html",
+            "items": {
+              "$ref": "#/components/schemas/FileInput"
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "description": "版本标签",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent_id": {
+            "description": "放在哪个页面下面（不给在根上）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "标题；不给用 index.html 的 `<title>`",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "files"
         ],
         "type": "object"
       },
@@ -1215,6 +1489,40 @@
         ],
         "type": "object"
       },
+      "EditArtifactBody": {
+        "description": "改一个文本文件里的几处。",
+        "properties": {
+          "base_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "edits": {
+            "description": "按顺序替换；每段 old_text 在当时的文件里要恰好出现一次",
+            "items": {
+              "$ref": "#/components/schemas/TextEdit"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "改哪个文件，默认 index.html",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "base_version",
+          "edits"
+        ],
+        "type": "object"
+      },
       "EditComment": {
         "properties": {
           "body": {
@@ -1228,7 +1536,7 @@
         "type": "object"
       },
       "ErrorBody": {
-        "description": "统一的错误：`{ error: { code, message } }`。message 按调用者的语言（中文 / 英文）。",
+        "description": "统一的错误：`{ error: { code, message, ... } }`。message 按调用者的语言（中文 / 英文）。\n有些错误带更多字段，和 code、message 放在一起：`version_conflict` 带 `live_version`；\n`edit_not_applied` 带 `index`（第几段，从 0 数）和 `reason`（`not_found` / `ambiguous`）；\n`rev_conflict` 带 `current`（现在的 StateEntry 或 null）；`capability_not_declared` 带 `capability`。",
         "properties": {
           "error": {
             "$ref": "#/components/schemas/ErrorInfo"
@@ -1240,7 +1548,7 @@
         "type": "object"
       },
       "ErrorCode": {
-        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500。",
+        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；\n作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、\ncapability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、\nforbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。",
         "enum": [
           "not_found",
           "bad_request",
@@ -1251,7 +1559,13 @@
           "too_large",
           "too_many_requests",
           "bad_gateway",
-          "internal"
+          "internal",
+          "version_conflict",
+          "edit_not_applied",
+          "rev_conflict",
+          "capability_not_declared",
+          "not_a_document",
+          "forbidden_origin"
         ],
         "type": "string"
       },
@@ -1268,6 +1582,33 @@
         "required": [
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "FileInput": {
+        "description": "发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。",
+        "properties": {
+          "content": {
+            "description": "文本内容（UTF-8）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_base64": {
+            "description": "二进制内容，base64",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "作品里的路径，如 `index.html`、`js/app.js`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
         ],
         "type": "object"
       },
@@ -1860,6 +2201,22 @@
         ],
         "type": "object"
       },
+      "NoteArtifact": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "live_version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "live_version"
+        ],
+        "type": "object"
+      },
       "NoteComment": {
         "properties": {
           "author": {
@@ -1942,7 +2299,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "page / database / row。",
+            "description": "page / database / row / artifact。",
             "type": "string"
           },
           "parent_id": {
@@ -2181,6 +2538,58 @@
         ],
         "type": "string"
       },
+      "PublishArtifactBody": {
+        "description": "发新版本。",
+        "properties": {
+          "base_version": {
+            "description": "基于哪一版改（要是最新版，不然 409 `version_conflict`，带 `live_version`）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "capabilities": {
+            "description": "同时换掉能力声明",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileInput"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PublishMode",
+            "description": "patch（默认）：没提到的文件保留；replace：只留这次给的"
+          },
+          "remove": {
+            "description": "要删的文件",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "type": "object"
+      },
+      "PublishMode": {
+        "description": "发新版本的方式。",
+        "enum": [
+          "patch",
+          "replace"
+        ],
+        "type": "string"
+      },
       "PutContent": {
         "properties": {
           "base": {
@@ -2221,6 +2630,26 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "PutStateBody": {
+        "properties": {
+          "if_rev": {
+            "description": "要对上的修订号；0 = 必须还不存在",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "任意 JSON（序列化后 ≤ 256 KB）",
+            "type": "object"
+          }
+        },
+        "required": [
+          "value"
+        ],
         "type": "object"
       },
       "PutViews": {
@@ -2517,6 +2946,19 @@
         ],
         "type": "object"
       },
+      "RestoreArtifactBody": {
+        "properties": {
+          "base_version": {
+            "description": "给了就要是最新版（不然 409）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Restored": {
         "properties": {
           "version": {
@@ -2741,7 +3183,7 @@
             ]
           },
           "kind": {
-            "description": "page / database / row",
+            "description": "page / database / row / artifact",
             "type": "string"
           },
           "page_id": {
@@ -2931,6 +3373,60 @@
         ],
         "type": "string"
       },
+      "StateEntry": {
+        "description": "共享状态里的一条。",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "rev": {
+            "description": "这个键的修订号，从 1 起，每次写 +1",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "description": "任意 JSON",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "rev",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "TextEdit": {
+        "description": "一处替换：`old_text` 在当时的文件里要恰好出现一次。",
+        "properties": {
+          "new_text": {
+            "type": "string"
+          },
+          "old_text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "old_text",
+          "new_text"
+        ],
+        "type": "object"
+      },
       "ThreadList": {
         "properties": {
           "threads": {
@@ -3000,6 +3496,35 @@
           "created_by",
           "created_at",
           "comments"
+        ],
+        "type": "object"
+      },
+      "Ticket": {
+        "description": "内容票据。",
+        "properties": {
+          "channel": {
+            "description": "宿主桥认运行时用的通道号",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "过期时间（unix 秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "description": "`index.html` 的完整地址（`{内容域名}/c/{票据}/index.html`）",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "url",
+          "channel",
+          "version",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -3343,6 +3868,62 @@
           "kind",
           "authors",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "VersionView": {
+        "description": "作品的一个版本。",
+        "properties": {
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef",
+                "description": "发布的人或 agent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "files": {
+            "description": "文件清单（按路径排；版本列表里不带）",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "size": {
+            "description": "所有文件合计（字节）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "created_at",
+          "file_count",
+          "size"
         ],
         "type": "object"
       },
@@ -3965,6 +4546,1339 @@
         "summary": "POST /agents/{id}/webhook-secret",
         "tags": [
           "agents"
+        ]
+      }
+    },
+    "/artifacts/{id}": {
+      "get": {
+        "operationId": "get_artifact",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "作品（最新版带文件清单）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/archive.zip": {
+      "get": {
+        "operationId": "artifact_archive",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "版本号，不给是最新版",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "zip"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "某一版打成 zip（附件）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/assets": {
+      "post": {
+        "description": "上传资源：请求体是文件。返回的 url 是页面里可用的相对地址 `__oaa/files/{id}/{name}`。作品没声明 assets 时网页会话得到 403 `capability_not_declared`。",
+        "operationId": "upload_artifact_asset",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "文件名（默认 file）",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {}
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetView"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "页面上传资源（`assets` 能力）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/capabilities": {
+      "put": {
+        "operationId": "put_artifact_capabilities",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilitiesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "换掉能力声明。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/edit": {
+      "post": {
+        "description": "按顺序替换，每段 old_text 必须在当时的文件里恰好出现一次，有一处不满足就整次不生效：422，`error.code = edit_not_applied`，`error.index`（第几段，从 0 数）、`error.reason`（not_found / ambiguous）。base_version 不是最新版：409 `version_conflict`。",
+        "operationId": "edit_artifact",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditArtifactBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionView"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没改成"
+          }
+        },
+        "summary": "改一处（几处），生成新版本。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/files": {
+      "get": {
+        "operationId": "list_artifact_files",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "版本号，不给是最新版",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFileList"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "文件清单。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/files/{path}": {
+      "get": {
+        "description": "文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 Range、ETag。",
+        "operationId": "get_artifact_file",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "作品里的路径",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "版本号，不给是最新版",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "文件内容"
+          },
+          "206": {
+            "description": "一段"
+          },
+          "304": {
+            "description": "没变"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "416": {
+            "description": "Range 不对"
+          }
+        },
+        "summary": "读一个文件的原始字节：一律是附件、`nosniff`、`CSP: sandbox`，HTML 按纯文本给（用户的 HTML 永远不在应用的源上渲染）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/state": {
+      "get": {
+        "description": "共享状态。作品没声明 state 时，网页会话得到 403 `capability_not_declared`（agent 不受限）。",
+        "operationId": "list_artifact_state",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "键的前缀，不给是全部",
+            "in": "path",
+            "name": "prefix",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactStateList"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "共享状态（以 prefix 开头的键）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/state/{key}": {
+      "delete": {
+        "operationId": "delete_artifact_state",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "键（网址编码）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "要对上的修订号（0 = 必须不存在）",
+            "in": "path",
+            "name": "if_rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "成功，没有内容"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          }
+        },
+        "summary": "删一个键。",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "operationId": "get_artifact_state",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "键（网址编码）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateEntry"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "一个键。",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "写一个键（rev 加一）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。值太大、键太多、合计太大：413 too_large。",
+        "operationId": "put_artifact_state",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "键（网址编码）",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateEntry"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "写一个键。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/ticket": {
+      "get": {
+        "description": "内容票据。`url` 是 `{内容域名}/c/{票据}/index.html`（iframe 的 src，sandbox 见 docs/m1-contract.md §4），`channel` 给宿主桥认运行时。票据只对这个作品的这一版有效。",
+        "operationId": "artifact_ticket",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "版本号，不给是最新版",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "内容票据：`url` 是 index.html 的完整地址，iframe 直接用；`channel` 给宿主桥。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/versions": {
+      "get": {
+        "operationId": "list_artifact_versions",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersionList"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "版本列表。",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。",
+        "operationId": "publish_artifact_version",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishArtifactBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionView"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "发新版本（成为最新版）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/versions/{seq}": {
+      "get": {
+        "operationId": "get_artifact_version",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "版本号",
+            "in": "path",
+            "name": "seq",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "某一版（带文件清单）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/versions/{seq}/restore": {
+      "post": {
+        "operationId": "restore_artifact_version",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "要恢复的版本",
+            "in": "path",
+            "name": "seq",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RestoreArtifactBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionView"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          }
+        },
+        "summary": "恢复某一版：生成新版本，文件和那一版一样。",
+        "tags": [
+          "artifacts"
         ]
       }
     },
@@ -8671,6 +10585,202 @@
         ]
       }
     },
+    "/workspaces/{ws}/artifacts": {
+      "post": {
+        "description": "建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。",
+        "operationId": "create_artifact",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateArtifactBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactView"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "建作品（第 1 版）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/workspaces/{ws}/artifacts/import": {
+      "post": {
+        "description": "导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。",
+        "operationId": "import_artifact",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "标题；不给用 index.html 的 `<title>`",
+            "in": "path",
+            "name": "title",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "放在哪个页面下面",
+            "in": "path",
+            "name": "parent_id",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/zip": {},
+            "text/html": {}
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactView"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "导入：请求体是 zip 或单个 HTML。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/workspaces/{ws}/databases": {
       "post": {
         "operationId": "create",
@@ -9860,6 +11970,97 @@
           }
         },
         "summary": "Agent 的 webhook：POST 到 Agent 设的地址；头 X-OAD-Timestamp（毫秒）、X-OAD-Signature: sha256=<hex(HMAC-SHA256(webhook_secret, \"<timestamp>.<body>\"))>、X-OAD-Delivery（通知编号）。回 2xx 算送到，否则退避重试"
+      }
+    },
+    "artifact.state": {
+      "post": {
+        "operationId": "artifact_state",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "by": {
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "deleted": {
+                    "type": "boolean"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "page_id": {
+                    "type": "string"
+                  },
+                  "rev": {
+                    "type": "integer"
+                  },
+                  "value": {}
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "收到"
+          }
+        },
+        "summary": "SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true"
+      }
+    },
+    "artifact.version": {
+      "post": {
+        "operationId": "artifact_version",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "author": {
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "page_id": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "收到"
+          }
+        },
+        "summary": "SSE：作品发了新版本（发布、改、恢复）"
       }
     },
     "comment.created": {

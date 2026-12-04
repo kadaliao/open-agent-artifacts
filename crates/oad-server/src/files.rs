@@ -423,7 +423,7 @@ pub(crate) async fn unfurl(
 }
 
 /// `bytes=a-b` / `bytes=a-` / `bytes=-n`（只认一段）。Err = 范围不对（416）。
-fn parse_range(h: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
+pub(crate) fn parse_range(h: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
     let spec = h.trim().strip_prefix("bytes=")?;
     if spec.contains(',') {
         return None; // 多段的不支持，给整份
@@ -443,7 +443,7 @@ fn parse_range(h: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
     })
 }
 
-fn disposition(name: &str, attachment: bool) -> HeaderValue {
+pub(crate) fn disposition(name: &str, attachment: bool) -> HeaderValue {
     let enc: String = name
         .bytes()
         .map(|b| {
