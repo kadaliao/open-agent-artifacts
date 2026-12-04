@@ -370,3 +370,35 @@ interface HostAdapter {
 9. **性能**：发布 1 MB 的作品服务器耗时 < 100ms；本机取票据 + 内容首字节 < 20ms；二进制增加 ≤ 2 MiB；
    `runtime.js` gzip ≤ 6 KB。
 10. **文档**：`docs/zh|en/artifacts.md`（agent 怎么发布、页面规则、运行时 API、安全模型、内容域名怎么配），配置文档加上新环境变量。
+
+## 9. 服务器实现时的调整
+
+实现时对上面约定的补充和改动（网页、运行时按这里的为准）：
+
+- **数据**：多一张 `artifact_blobs(page_id, hash)`（作品用过的所有内容哈希，随页面级联删），彻底删除时靠它判断 blob 是否还在用；
+  `artifacts` 多两列 `state_keys`、`state_bytes`（状态的键数和字节数，写状态时在同一个事务里维护），`artifact_state` 多一列 `size`。
+- **错误**：附加字段和 `code`、`message` 放在同一个 `error` 对象里（`error.live_version`、`error.index`、`error.reason`、
+  `error.current`、`error.capability`）。`edit_not_applied` 的 `index` 从 0 数。新错误码：`version_conflict`、`edit_not_applied`、
+  `rev_conflict`、`capability_not_declared`、`not_a_document`、`forbidden_origin`（openapi 的 `ErrorCode` 里有）。
+- **operationId**：作品接口的 operationId 都带 `artifact`（`create_artifact`、`publish_artifact_version`、`get_artifact_file`、
+  `artifact_ticket`、`put_artifact_state`……），避免和已有的 `get_file`、`restore_version` 重名；都在 `sdks/operations.json` 的 `skip` 里。
+- **路由**：`/artifacts/{id}/files/{*path}`、`/artifacts/{id}/state/{*key}` 在 OpenAPI 里写成 `{path}`、`{key}`。
+  `POST /artifacts/{id}/versions/{seq}/restore` 可以不带请求体；恢复出来的版本 `label` 是 `↺ v{seq}`。
+- **能力声明**：`capabilities` 可以写成对象 `{ "state": {} }` 或名字数组 `["state"]`，存成对象；不认识的名字 400。
+  资源上传（`assets`）和状态一样：网页会话要求声明了 `assets`，agent 不受限。
+- **接口读文件**：除了 HTML，JS、XML、SVG 这类能执行的类型也按 `text/plain; charset=utf-8` 给。
+- **内容服务**：HTML 的 ETag 是 `"{哈希}.{通道号前 12 位}"`（注入的脚本随票据变），别的文件 ETag 是哈希。
+  `/_oaa/host.js`（应用域名上）和 `/c/{ticket}/__oaa/runtime.js` 在网页构建产物里没有时给一段只打警告的脚本（200）。
+  应用域名上也有 `/healthz`。
+- **公开链接**：iframe 先不带 `src`，配置放在 `window.OAA_SHARE`（`channel`、`src`、`shareToken`、`page`、`artifact`、
+  `capabilities`、`visitor`）；页面先调 `OaaHost.createArtifactHost({ iframe, channel, info: { …, readonly: true },
+  adapter: OaaHost.createShareAdapter({ shareToken, page? }) })`，再设 `iframe.src`；`host.js` 不在时直接设 `src`（页面照样显示）。
+  `capabilities` 只含 `user` 和（声明了的话）`state`。带子页面的分享里的作品：状态接口 `GET /s/{token}/_/state?page={作品}&prefix=`。
+  状态条目的 `updated_by` 一律是 `null`（不对外暴露是谁写的）。
+- **环境变量**：`OAD_CONTENT_URL` 要求同时设 `OAD_PUBLIC_URL`，且域名不同；多租户模式（`OAD_TENANTS`）暂不支持内容域名，启动时报错。
+  `OAD_CONTENT_CSP_SOURCES` 只接受 CSP 来源的字符（字母数字和 `-._:/*`），防止注入别的指令。`OAD_CONTENT_TICKET_TTL` 最少 60 秒。
+- **MCP**：`read_page` 对作品返回提示（不是错误），`edit_page` / `rewrite_page` 返回 `not_a_document` 的说明；`page_history`
+  对作品列出作品的版本；`restore_version` 对作品恢复作品版本；`publish_artifact` 改已有作品时给了 `title` / `icon` 会顺带改。
+  `/mcp` 的请求体上限按作品大小上限放宽（`max_total × 4/3 + 1 MB`，至少 4 MB）。
+- **通知**：作品上的通知（webhook 正文、长轮询）多两个字段：`artifact: { id, live_version }`、`anchor`（页面给的锚点数据或 null）。
+- **Postgres 测试**：沿用现有的 `OAD_TEST_POSTGRES_URL`（不是 `OAD_TEST_PG_URL`）。
