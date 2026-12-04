@@ -1,0 +1,372 @@
+# M1 约定：平台层 + 自由 HTML 作品
+
+总计划见 `docs/pivot-plan.md`。这份文件是服务器、运行时、网页三边的接口约定，改约定先改这里。
+
+**目标**：agent 通过 MCP 发布一个 HTML 作品（可以多文件），团队成员在浏览器里打开、使用共享状态、评论，评论回到 agent；
+能公开分享；托管用户 HTML 是安全的。
+
+## 0. 分工
+
+| 部分 | 目录 | 负责 |
+|---|---|---|
+| 服务器 | `crates/oad-core`、`crates/oad-server`、`crates/oad-mcp`、迁移（SQLite + Postgres） | Rust |
+| 页面运行时和宿主桥 | `packages/artifact-runtime`（新包 `@open-agent-docs/artifact-runtime`） | JS |
+| 网页 | `apps/web` | 等前两部分合进来后再做 |
+| 端到端和安全测试、文档 | `apps/web/e2e`、`docs/` | 集成时做 |
+
+## 1. 数据
+
+新迁移 `007_artifacts.sql`，SQLite（`migrations/`）和 Postgres（`migrations_pg/`）各一份，语义相同。
+
+```sql
+-- pages.kind 新增取值 'artifact'（列已经有了，不用改表）
+
+CREATE TABLE artifacts (
+    page_id TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+    type_id TEXT,                          -- M3 起用；NULL = 自由 HTML 作品
+    live_version INTEGER NOT NULL,         -- artifact_versions.seq
+    capabilities TEXT NOT NULL DEFAULT '{}'-- 声明的能力，JSON 对象
+);
+
+CREATE TABLE artifact_versions (
+    page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,                  -- 从 1 起，每个作品内递增
+    files TEXT NOT NULL,                   -- JSON：[{ "path", "hash", "size", "mime" }]，按 path 排序
+    label TEXT,
+    created_by TEXT,                       -- users.id（人或 agent）
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (page_id, seq)
+);
+
+CREATE TABLE artifact_state (
+    page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,                   -- JSON
+    rev INTEGER NOT NULL,                  -- 这个键的修订号，从 1 起，每次写 +1
+    updated_by TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (page_id, key)
+);
+
+-- 评论锚点的扩展数据（作品上的评论用；文档评论照旧用 block_id / start / end / quote）
+ALTER TABLE comment_threads ADD COLUMN anchor_data TEXT;   -- JSON，≤ 4 KB
+```
+
+- 文件内容存现有 blob 存储（按 SHA-256 去重），版本里只记哈希。
+- 彻底删除（回收站 purge）时，作品的三张表随页面级联删掉；**blob 清理必须把所有作品版本引用的哈希当作“在用”**，
+  没有任何 `files`、`media`、作品版本引用的才删。
+- 资源上传（`assets` 能力）走现有 `files` 表，并写 `file_refs(page_id = 作品, file_id)`。
+
+### 限制（都可用环境变量改）
+
+| 项 | 默认 | 环境变量 |
+|---|---|---|
+| 单个文件 | `OAD_MAX_UPLOAD_MB`（现有，100 MB） | |
+| 一个版本所有文件合计 | 64 MB | `OAD_ARTIFACT_MAX_MB` |
+| 一个版本的文件数 | 2000 | |
+| 路径 | UTF-8，≤ 512 字节；不能以 `/` 开头或结尾；不能有空段、`.`、`..` 段、`\`、控制字符；不能以 `__oaa/` 开头（保留） | |
+| 必须有 | `index.html` | |
+| 状态：单个值 | 256 KB（JSON 序列化后） | |
+| 状态：每个作品合计 | 32 MB、10000 个键 | `OAD_STATE_MAX_MB` |
+| 状态：键 | 1–256 个字符，不含控制字符 | |
+| 内容票据有效期 | 12 小时 | `OAD_CONTENT_TICKET_TTL`（秒） |
+
+MIME 按扩展名（`mime_guess`），文本类型带 `; charset=utf-8`。
+
+## 2. 权限
+
+作品是树上的节点，沿用工作区角色：
+
+| 操作 | 要求 |
+|---|---|
+| 看、拿票据、读文件、读状态、读评论 | 工作区成员（viewer 起），或 `read` 范围的 agent |
+| 发布、编辑、恢复版本、声明能力、改标题、移动、删除 | editor 起，或 `write` 范围的 agent |
+| 写状态、上传资源、发评论 | 能看的成员都可以（viewer 也行：投票、报名这类页面要让所有人能写）；`read` 范围的 agent 不行 |
+| 公开链接的访客 | 只能看页面、读状态（作品声明了 `state` 时）；不能写，看不到评论 |
+
+页面里的能力还要求作品声明过（见 §5）。服务器在状态、资源接口上**也**检查声明：没声明 `state` 的作品，状态接口对网页会话
+返回 403 `capability_not_declared`；agent 的 token 不受此限（agent 可以先写数据再声明）。
+
+## 3. HTTP 接口
+
+都在 `/api/v1` 下，错误格式沿用现有的 `{ code, message, ... }`，错误信息中英双语（i18n 表）。都要有 utoipa 注解，
+`docs/openapi.json` 重新生成；`sdks/operations.json` 把这些新接口先放进 `skip`（说明“M5 加进 SDK”），保证 `check-operations` 通过。
+
+### 视图
+
+```jsonc
+// ArtifactView
+{
+  "id": "…", "workspace_id": "…", "parent_id": null, "title": "…", "icon": null,
+  "kind": "artifact", "type_id": null,
+  "live_version": 3,
+  "capabilities": { "state": {}, "user": {} },
+  "created_by": "…", "created_at": 0, "updated_at": 0,
+  "url": "https://docs.example.com/<id>",          // 网页里的地址
+  "version": VersionView                           // 最新版
+}
+// VersionView
+{
+  "seq": 3, "label": null, "created_at": 0,
+  "author": { "id": "…", "name": "Claude", "kind": "agent" },
+  "file_count": 2, "size": 12345,
+  "files": [{ "path": "index.html", "size": 1000, "mime": "text/html; charset=utf-8", "hash": "…" }]  // 列表接口里省略
+}
+// StateEntry
+{ "key": "votes/alice", "value": {…}, "rev": 2, "updated_at": 0, "updated_by": { "id", "name", "kind" } }
+// FileInput（发布时）：content 和 content_base64 恰好给一个
+{ "path": "index.html", "content": "<!DOCTYPE html>…" }
+```
+
+### 路由
+
+| 方法 路径 | 请求 | 回答 |
+|---|---|---|
+| `POST /workspaces/{ws}/artifacts` | `{ title, icon?, parent_id?, files: FileInput[], capabilities?, label? }` | 201 `ArtifactView` |
+| `POST /workspaces/{ws}/artifacts/import?title=&parent_id=` | 请求体是 zip（`application/zip`）或单个 HTML（`text/html`）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层 | 201 `ArtifactView` |
+| `GET /artifacts/{id}` | | `ArtifactView` |
+| `POST /artifacts/{id}/versions` | `{ base_version, files?: FileInput[], remove?: string[], mode?: "patch" \| "replace", label?, capabilities? }`。`patch`（默认）：没提到的文件保留；`replace`：只留这次给的 | 201 `VersionView`；`base_version` 不是最新版 → 409 `{ code: "version_conflict", live_version }` |
+| `POST /artifacts/{id}/edit` | `{ base_version, path?: "index.html", edits: [{ old_text, new_text }], label? }`。按顺序替换，每段 `old_text` 必须在**当时的**文件里恰好出现一次，有一处不满足就整次不生效 | 201 `VersionView`；422 `{ code: "edit_not_applied", index, reason: "not_found" \| "ambiguous" }`；409 同上 |
+| `GET /artifacts/{id}/versions` | | `{ versions: VersionView[] }`（新的在前，不带 files） |
+| `GET /artifacts/{id}/versions/{seq}` | | `VersionView`（带 files） |
+| `POST /artifacts/{id}/versions/{seq}/restore` | `{ base_version? }` | 201 `VersionView`（新版本，文件同 seq 那版） |
+| `GET /artifacts/{id}/files?version=` | | `{ version, files: [...] }` |
+| `GET /artifacts/{id}/files/{*path}?version=` | | 原始字节。**一律**带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML 也按 `text/plain; charset=utf-8` 给。永远不在应用的源上渲染用户 HTML |
+| `GET /artifacts/{id}/archive.zip?version=` | | zip，附件 |
+| `PUT /artifacts/{id}/capabilities` | `{ capabilities }` | `ArtifactView` |
+| `GET /artifacts/{id}/ticket?version=` | | `{ url, channel, version, expires_at }`（见 §4） |
+| `GET /artifacts/{id}/state?prefix=` | | `{ entries: StateEntry[] }`（按 key 排序） |
+| `GET /artifacts/{id}/state/{key}` | key 做 URL 编码 | `StateEntry`；没有 → 404 |
+| `PUT /artifacts/{id}/state/{key}` | `{ value, if_rev? }`。`if_rev: 0` 表示“必须还不存在” | `StateEntry`；对不上 → 409 `{ code: "rev_conflict", current: StateEntry \| null }` |
+| `DELETE /artifacts/{id}/state/{key}?if_rev=` | | 204；对不上 → 409 |
+| `POST /artifacts/{id}/assets?name=` | 请求体是文件，`Content-Type` 是它的类型 | 201 `{ id, name, size, mime, url }`。`url` 是相对页面可用的地址 `/c/{ticket}/__oaa/files/{id}/{name}` 中 `__oaa/files/{id}/{name}` 这一段（运行时补全成绝对地址） |
+
+现有接口对作品的行为：
+
+- `GET /workspaces/{ws}/pages` 列出作品（`kind: "artifact"`）。`PATCH /pages/{id}`（标题、图标）、移动、删除、回收站、恢复对作品照常可用。
+- `GET /pages/{id}/content` 对作品返回 409 `{ code: "not_a_document" }`，并提示用 `/artifacts/{id}`。
+- 评论接口 `/pages/{id}/comments` 对作品可用；建评论时可带 `anchor: { data: {...} }`（任意 JSON，≤ 4 KB，原样存进 `anchor_data` 并在 ThreadView 里返回 `anchor.data`）。
+- 分享：`POST /pages/{id}/share` 对作品可用（`include_children` 对作品无意义，忽略）。
+- 搜索：作品的标题和 `index.html` 的正文文字（去掉标签、`<script>`、`<style>`）进索引，`kind: "artifact"`，每次发布更新。
+- 历史接口 `/pages/{id}/versions` 不用于作品（返回 409 `not_a_document`），作品用 `/artifacts/{id}/versions`。
+
+### 事件（工作区 SSE，现有 `/workspaces/{ws}/events`）
+
+- `artifact.version`：`{ page_id, seq, author: { id, name, kind } }`
+- `artifact.state`：`{ page_id, key, rev, value?, deleted?, by: { id, name, kind } }`；`value` 序列化后 ≤ 8 KB 才带，否则客户端自己取。
+- 评论沿用现有事件。
+
+### 通知
+
+- 作品上**新建**一个评论串时：如果最新版的作者是 agent，叫这个 agent（和“评论 agent 写的内容”同一条规则，`notify` 参数照样能关或指定）。
+  @提及、回复沿用现有规则。
+- 通知的 prompt 写明：作品编号、最新版本号、评论内容和锚点；怎么做：`read_artifact` 读，`edit_artifact` / `publish_artifact`
+  带 `base_version` 改，`comment` 回复这个评论串。中英双语。
+
+## 4. 内容服务（安全的核心）
+
+### 地址和票据
+
+- 内容地址：`{content_base}/c/{ticket}/{path}`。
+  - `content_base`：配了 `OAD_CONTENT_URL`（如 `https://usercontent.example.com`）就用它，否则用应用自己的源（`OAD_PUBLIC_URL`，
+    没有就用请求的源）。
+  - 配了 `OAD_CONTENT_URL` 时，请求的 Host 是内容域名的，只服务 `/c/…` 和 `/healthz`，其余 404；应用域名上的 `/c/…` 也 404。
+- 票据：`{artifact_id}.{seq}.{viewer}.{exp}.{sig}`，全是 URL 安全字符。
+  - `viewer` 是 `u{用户id}` 或 `s{分享id}`。
+  - `exp` 是秒级时间戳。
+  - `sig` 用现有 `UrlSigner`（每个租户一把密钥）签 `art:{artifact_id}:{seq}:{viewer}:{exp}`。
+  - 校验：签名对、没过期、作品没被删；`viewer` 是分享时，分享没被撤销（这两项查询结果缓存 30 秒）。
+  - 票据只对它那个作品的那个版本有效。
+- `GET /artifacts/{id}/ticket?version=` 返回：
+  - `url`：`index.html` 的完整地址。
+  - `channel`：`HMAC(密钥, "chan:" + ticket)` 的前 32 个十六进制字符，宿主桥用它认运行时。
+  - `version`、`expires_at`。
+
+### `/c/{ticket}/{*path}` 的响应
+
+- 路径为空或以 `/` 结尾时按 `index.html`。文件不存在 → 404（纯文本，带同样的安全头）。
+- `__oaa/runtime.js`：运行时脚本（网页构建产物 `apps/web/dist/_oaa/runtime.js`，随二进制打包）。
+- `__oaa/files/{file_id}/{name}`：作品上传的资源，要求 `file_refs` 里有 (作品, file_id)。
+- 每个响应都带：
+  ```
+  Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox;
+      default-src 'self' data: blob:;
+      script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: {CDN};
+      style-src 'self' 'unsafe-inline' {CDN} https://fonts.googleapis.com;
+      font-src 'self' data: {CDN} https://fonts.gstatic.com;
+      img-src 'self' data: blob:;  media-src 'self' data: blob:;
+      connect-src 'self';  worker-src 'self' blob:;  frame-src 'self' blob: data:;
+      form-action 'none';  base-uri 'self';  object-src 'none';
+      frame-ancestors {应用的源和 OAD_ALLOWED_ORIGINS；同域名模式为 'self'}
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Access-Control-Allow-Origin: *          (不透明源里的 fetch 和 module script 需要；票据本身就是凭证)
+  Cache-Control: private, max-age=300
+  ```
+  `{CDN}` 默认是 `https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com`，
+  `OAD_CONTENT_CSP_SOURCES`（逗号分隔）追加；`OAD_CONTENT_CSP_SOURCES=none` 清空。
+- `text/html` 文件在返回前注入运行时：在第一个 `<head …>` 之后（大小写不敏感）插入
+  `<script src="/c/{ticket}/__oaa/runtime.js" data-oaa-channel="{channel}"></script>`；没有 `<head>` 就插在 `<html …>` 之后，
+  都没有就放在最前面（`<!DOCTYPE …>` 之后）。注入后的 HTML 不缓存到 blob。
+- 支持 `Range` 和 `ETag`（文件哈希）。不压缩已经压缩过的类型；其他按现有方式 br / gzip。
+
+### 守卫（`guard.rs`）
+
+- 带 `Origin: null` 的请求（沙箱页面发出的），除了 `/c/…`，不论读写一律拒绝（403 `forbidden_origin`）。
+- 会话 cookie 已经是 `SameSite=Lax`，不透明源的请求不会带它；这条要写进安全测试里确认。
+
+### 公开链接 `/s/{token}`（作品）
+
+- 服务器直接出一个精简的页面：标题栏（图标、标题、“由 Open Agent Docs 托管”），下面是全屏 iframe，
+  `sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"`，`src` 是以 `s{分享id}` 为 viewer 的票据地址。
+- 页面里加载 `/_oaa/host.js`（宿主桥的 IIFE 版，见 §5），用只读适配器：`user` 返回匿名访客；`state` 用
+  `GET /s/{token}/_/state?prefix=`（作品声明了 `state` 才有）；其他能力返回 `null`。
+- `noindex`，除非分享设了 `indexable`。
+
+## 5. 页面运行时和宿主桥（`packages/artifact-runtime`）
+
+### 产物
+
+- `dist/runtime.js`：页面里的运行时，IIFE，压缩后 gzip ≤ 6 KB，定义 `window.oaa`。网页构建时复制到 `apps/web/dist/_oaa/runtime.js`。
+- `dist/host.js`（ESM，给网页 import）和 `dist/host.iife.js`（`window.OaaHost`，网页构建时复制到 `apps/web/dist/_oaa/host.js`，给公开页面用）。
+- `dist/oaa.d.ts`：页面 API 的类型声明（`describe_capabilities` 会把它给 agent 看）。
+
+### 页面里的 API（`window.oaa`）
+
+```ts
+interface Oaa {
+  readonly version: '1'
+  /** 连上宿主后 resolve。不在宿主里（比如直接打开内容地址）时 reject OaaError('unavailable')。 */
+  ready: Promise<{ artifact: { id: string; title: string; version: number; live: boolean }; theme: 'light' | 'dark' }>
+  use(name: 'user'): Promise<UserCap | null>
+  use(name: 'state'): Promise<StateCap | null>
+  use(name: 'comments'): Promise<CommentsCap | null>
+  use(name: 'assets'): Promise<AssetsCap | null>
+  use(name: 'downloads'): Promise<DownloadsCap | null>
+  use(name: string): Promise<unknown | null>          // 没声明、不认识、当前环境不提供 → null
+  on(event: 'theme', cb: (theme: 'light' | 'dark') => void): () => void
+}
+type Person = { id: string; name: string; kind: 'user' | 'agent' | 'anonymous'; avatar?: string | null; role?: string | null }
+interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
+interface StateEntry { key: string; value: unknown; rev: number; updated_at: number; updated_by: Person | null }
+interface StateCap {
+  readonly readonly: boolean                          // 公开访客为 true
+  get(key: string): Promise<StateEntry | null>
+  set(key: string, value: unknown, opts?: { ifRev?: number }): Promise<StateEntry>
+  delete(key: string, opts?: { ifRev?: number }): Promise<void>
+  list(prefix?: string): Promise<StateEntry[]>
+  /** 订阅某个前缀（'' 是全部）的变化：别人（和自己）写入、删除都会收到。返回取消函数。 */
+  subscribe(prefix: string, cb: (change: { key: string; entry: StateEntry | null; by: Person | null }) => void): () => void
+}
+interface Thread { id: string; anchor: unknown | null; resolved: boolean; comments: { id: string; author: Person; body: string; created_at: number }[] }
+interface CommentsCap {
+  list(): Promise<Thread[]>
+  create(input: { body: string; anchor?: unknown }): Promise<Thread>
+  reply(threadId: string, body: string): Promise<Thread>
+  resolve(threadId: string, resolved?: boolean): Promise<Thread>
+  subscribe(cb: (threads: Thread[]) => void): () => void
+}
+interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<{ id: string; url: string; name: string; size: number; mime: string }> }
+interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
+class OaaError extends Error { code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'; current?: unknown }
+```
+
+运行时还负责：把 `data-theme` 设到 `<html>` 上并跟着宿主变；捕获页面未处理的错误，转给宿主（显示在作品页的“页面报错”里，
+方便人告诉 agent）。
+
+### 桥协议
+
+1. 运行时从自己的 `<script>`（`document.currentScript`）读 `data-oaa-channel`，向 `window.parent` 发
+   `{ oaa: 'hello', v: 1, channel }`（targetOrigin `'*'`）。没收到回应时每 250ms 重发，最多 20 次，之后 `ready` reject `unavailable`。
+2. 宿主只接受 `event.source === iframe.contentWindow` 且 `channel` 等于自己拿到的那个的 hello；建一个 `MessageChannel`，
+   发 `{ oaa: 'connect', v: 1, channel, info: { artifact, theme, capabilities: string[], viewer: Person } }`，带上 `port2`。
+   iframe 每次重新加载都要重新握手（宿主在 `load` 事件里重置）。
+3. 之后都走端口：请求 `{ id, method, params }`，回答 `{ id, result }` 或 `{ id, error: { code, message, current? } }`；
+   宿主主动推送 `{ event, data }`（`state`、`comments`、`theme`）。
+4. 方法：`user.me`、`user.members`、`state.get|set|delete|list|subscribe|unsubscribe`、`comments.list|create|reply|resolve|subscribe`、
+   `assets.upload`（Blob 直接结构化克隆）、`downloads.save`、`page.error`。宿主对未声明能力的方法回 `not_granted`。
+
+### 宿主桥（`host.js`）
+
+```ts
+function createArtifactHost(opts: {
+  iframe: HTMLIFrameElement
+  channel: string
+  info: { artifact: { id: string; title: string; version: number; live: boolean }; theme: 'light' | 'dark'; capabilities: string[]; viewer: Person }
+  adapter: HostAdapter
+  onPageError?: (e: { message: string; stack?: string }) => void
+}): { setTheme(t: 'light' | 'dark'): void; pushState(change: { key: string; entry: StateEntry | null; by: Person | null }): void; pushComments(): void; dispose(): void }
+
+interface HostAdapter {
+  me(): Promise<Person>; members(): Promise<Person[]>
+  stateGet(key: string): Promise<StateEntry | null>
+  stateSet(key: string, value: unknown, ifRev?: number): Promise<StateEntry>
+  stateDelete(key: string, ifRev?: number): Promise<void>
+  stateList(prefix: string): Promise<StateEntry[]>
+  commentsList?(): Promise<Thread[]>; commentCreate?(body: string, anchor?: unknown): Promise<Thread>
+  commentReply?(threadId: string, body: string): Promise<Thread>; commentResolve?(threadId: string, resolved: boolean): Promise<Thread>
+  upload?(file: Blob, name?: string): Promise<{ id: string; url: string; name: string; size: number; mime: string }>
+  readonly?: boolean
+}
+```
+
+`downloads.save` 由宿主在应用的源里建 object URL 触发下载（文件名做清洗）。`pushState` 由网页在收到 SSE `artifact.state`
+时调用，宿主按各个订阅的前缀分发；`value` 没带时宿主自己 `stateGet`。
+
+## 6. MCP 工具（`crates/oad-mcp`）
+
+描述和返回都要中英双语（按 agent 的 `locale`，现有测试检查每条描述都有英文）。
+
+| 工具 | 参数 | 返回 |
+|---|---|---|
+| `artifact_guide` | `topic?: "pages" \| "capabilities"` | 写页面的规则：一个完整的 HTML 文档；能加载什么（CSP 白名单，别的库要作为作品自己的文件发布）；沙箱里不能用的（alert/confirm/prompt、顶层导航、下载要用 `downloads` 能力、localStorage 可能不可用、Worker 只能用 blob: URL、fetch 只能取作品自己的文件）；怎么用运行时；发布和改版的规则（`base_version`、`edit_artifact` 适合小改）。`capabilities` 给出能力列表和 `oaa.d.ts` |
+| `describe_capabilities` | `capability?` | 不给：能力列表各一行；给了：这个能力的用法示例和它在 `oaa.d.ts` 里的那段 |
+| `publish_artifact` | `artifact_id?`, `base_version?`, `title?`, `icon?`, `parent_id?`, `files: [{ path, content?, content_base64? }]`, `remove?`, `mode?`, `capabilities?`, `label?` | 已发布 v{seq}、网页地址、`artifact_id`、`version`、文件清单 |
+| `edit_artifact` | `artifact_id`, `base_version`, `path?`, `edits: [{ old_text, new_text }]`, `label?` | 同上；失败时说明第几段、为什么，并提示先 `read_artifact` |
+| `read_artifact` | `artifact_id`, `path?`（默认 `index.html`）, `version?`, `offset?`, `limit?`（按行） | 摘要（标题、最新版、能力、文件清单）+ 文件原文；太长时给 `next_offset`。二进制文件只给大小和类型 |
+| `declare_capabilities` | `artifact_id`, `capabilities` | 声明后的能力 |
+| `artifact_state` | `artifact_id`, `action: "get" \| "set" \| "delete" \| "list"`, `key?`, `value?`, `if_rev?`, `prefix?` | 条目 |
+| `artifact_versions` | `artifact_id` | 版本列表（谁、何时、标签、文件数） |
+
+现有工具对作品：`list_pages` 列出作品并标出种类；`read_page` 遇到作品时提示用 `read_artifact`；`delete_page`、
+`restore_version`（作品上恢复版本）、`list_comments`、`comment`（作品上的锚点显示成一行 JSON 摘要）照常可用；`search_pages` 能搜到作品。
+
+## 7. 网页（第二批，前两部分合进来后做）
+
+- 侧栏：作品用专门的图标；点开进 `ArtifactView`。“新建”菜单加“上传 HTML / zip”。
+- `ArtifactView`：
+  - 顶栏：图标、可改的标题、版本标记（“v3 · Claude · 2 分钟前”，点开是版本列表：看某一版、恢复）、评论、分享、更多
+    （新标签页全屏打开、下载 zip、删除）。
+  - 主体：全高的 iframe，`sandbox` 同 §4 的公开页面，`allow="fullscreen; clipboard-write"`。
+  - 右侧评论栏：评论串（带锚点的显示锚点摘要），新评论可以 @agent。
+  - 收到 `artifact.version` 时，正在看最新版就在顶部显示“有新版本 v4（Claude）· 刷新”。
+  - 页面报错（`onPageError`）显示成一个小提示，点开能看错误、复制给 agent。
+- 主题跟着应用切换（`host.setTheme`）。
+- 移动端可用：顶栏收起、评论栏变底部抽屉。
+
+## 8. 验收
+
+自动化测试（Rust 集成测试 + Playwright e2e），全部通过才算完成：
+
+1. **发布**：MCP 发布 `index.html` + `data.json`，页面里 `fetch('data.json')` 能拿到；`edit_artifact` 改一处生成 v2；
+   `base_version` 过期返回冲突和最新版本号；有一段 `old_text` 出现两次时整次不生效、版本号不变。
+2. **投票**：作品声明 `state` + `user`；两个用户在两个浏览器里投票，1 秒内互相看到计数变化；agent 用 `artifact_state list` 读到结果。
+3. **安全**（每条一个用例）：
+   - 页面里 `document.cookie` 为空。
+   - `fetch('/api/v1/me')` 拿不到数据。
+   - `POST /api/v1/...` 被拒。
+   - 访问 `parent.document` 抛错。
+   - `top.location = ...` 无效。
+   - 直接打开内容地址时响应带 CSP `sandbox`（页面仍是不透明源）。
+   - 作品 A 的票据读不到作品 B 的文件；改动票据任何一段或过期都 403。
+   - 发布时路径 `../x`、`/x`、`a//b`、`__oaa/x` 被拒。
+   - 接口读出的 HTML 是附件、`text/plain`。
+   - 撤销分享后，用它的票据立刻（≤ 30 秒缓存）失效。
+4. **评论**：人在作品上发评论，作者 agent 收到通知（SSE / 轮询 / webhook 三种都测一种即可，另两种复用现有测试），agent 通过 MCP 回复。
+5. **公开链接**：不登录能打开，页面渲染；声明了 `state` 时能读不能写（`readonly: true`）；看不到评论。
+6. **版本**：能看旧版本（旧版票据），恢复生成新版本。
+7. **回收站**：删除、恢复作品；彻底删除后 blob 只在没人引用时删。
+8. **Postgres**：存储层的作品用例在 Postgres 下也过（`storage_pg.rs` 的方式，有 `OAD_TEST_PG_URL` 时跑）。
+9. **性能**：发布 1 MB 的作品服务器耗时 < 100ms；本机取票据 + 内容首字节 < 20ms；二进制增加 ≤ 2 MiB；
+   `runtime.js` gzip ≤ 6 KB。
+10. **文档**：`docs/zh|en/artifacts.md`（agent 怎么发布、页面规则、运行时 API、安全模型、内容域名怎么配），配置文档加上新环境变量。
