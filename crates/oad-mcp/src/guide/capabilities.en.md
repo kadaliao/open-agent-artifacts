@@ -50,7 +50,7 @@ if (state) {
   try {
     await state.set('counter', (one?.value ?? 0) + 1, { ifRev: one?.rev ?? 0 })
   } catch (e) {
-    if (e.code === 'conflict') { /* e.current is the current entry: re-read and retry */ }
+    if (e instanceof oaa.OaaError && e.code === 'conflict') { /* e.current is the current entry: re-read and retry */ }
   }
   await state.delete('todos/123')
   // Subscribe: writes and deletes by anyone (including you)
@@ -104,20 +104,24 @@ interface CommentsCap {
 ## assets
 
 Upload files (picked with `<input type="file">`, exported from a canvas…) and get a URL the page can use directly.
-Often combined with `state`: store the URL in state.
+Often combined with `state`: store `path` in state and use it when others open the page (`<img src="__oaa/files/…">`,
+relative to the artifact root).
 
 ```js
 const assets = await oaa.use('assets')
 input.onchange = async () => {
   const file = input.files[0]
-  const up = await assets.upload(file, { name: file.name })  // { id, url, name, size, mime }
+  const up = await assets.upload(file, { name: file.name })  // { id, url, path, name, size, mime }
   img.src = up.url
-  await state.set('photos/' + up.id, { url: up.url, name: up.name })
+  // Store path, not url: url carries the current viewer's ticket and won't open for others
+  await state.set('photos/' + up.id, { path: up.path, name: up.name })
 }
 ```
 
 ```ts
-interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<{ id: string; url: string; name: string; size: number; mime: string }> }
+/** url is absolute and carries the current viewer's ticket, for this page only; store path (`__oaa/files/<id>/<name>`, relative to the artifact root) for others */
+interface Asset { id: string; url: string; path: string; name: string; size: number; mime: string }
+interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<Asset> }
 ```
 
 ## downloads
@@ -150,6 +154,7 @@ interface Oaa {
   use(name: 'downloads'): Promise<DownloadsCap | null>
   use(name: string): Promise<unknown | null>          // not declared, unknown, or not provided here → null
   on(event: 'theme', cb: (theme: 'light' | 'dark') => void): () => void
+  readonly OaaError: { new (code: OaaError['code'], message?: string, current?: unknown): OaaError }
 }
 type Person = { id: string; name: string; kind: 'user' | 'agent' | 'anonymous'; avatar?: string | null; role?: string | null }
 interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
@@ -171,11 +176,14 @@ interface CommentsCap {
   resolve(threadId: string, resolved?: boolean): Promise<Thread>
   subscribe(cb: (threads: Thread[]) => void): () => void
 }
-interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<{ id: string; url: string; name: string; size: number; mime: string }> }
+/** url is absolute and carries the current viewer's ticket, for this page only; store path (`__oaa/files/<id>/<name>`, relative to the artifact root) for others */
+interface Asset { id: string; url: string; path: string; name: string; size: number; mime: string }
+interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<Asset> }
 interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
-declare class OaaError extends Error {
-  code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'
-  current?: unknown
+interface OaaError extends Error {
+  readonly name: 'OaaError'
+  readonly code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'
+  readonly current?: unknown
 }
 declare const oaa: Oaa
 ```

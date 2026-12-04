@@ -47,7 +47,7 @@ if (state) {
   try {
     await state.set('counter', (one?.value ?? 0) + 1, { ifRev: one?.rev ?? 0 })
   } catch (e) {
-    if (e.code === 'conflict') { /* e.current 是现在的值：重读再试 */ }
+    if (e instanceof oaa.OaaError && e.code === 'conflict') { /* e.current 是现在的值：重读再试 */ }
   }
   await state.delete('todos/123')
   // 订阅：别人和自己的写入、删除都会收到
@@ -98,20 +98,24 @@ interface CommentsCap {
 
 ## assets
 
-上传文件（`<input type="file">` 选的、canvas 导出的……），得到页面里能直接用的地址。常和 `state` 一起用：把地址存进状态。
+上传文件（`<input type="file">` 选的、canvas 导出的……），得到页面里能直接用的地址。常和 `state` 一起用：把 `path` 存进状态，
+别人打开页面时用它（`<img src="__oaa/files/…">`，相对作品根目录）。
 
 ```js
 const assets = await oaa.use('assets')
 input.onchange = async () => {
   const file = input.files[0]
-  const up = await assets.upload(file, { name: file.name })  // { id, url, name, size, mime }
+  const up = await assets.upload(file, { name: file.name })  // { id, url, path, name, size, mime }
   img.src = up.url
-  await state.set('photos/' + up.id, { url: up.url, name: up.name })
+  // 存 path，不存 url：url 带着当前访客的票据，别人打不开
+  await state.set('photos/' + up.id, { path: up.path, name: up.name })
 }
 ```
 
 ```ts
-interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<{ id: string; url: string; name: string; size: number; mime: string }> }
+/** url 是带当前访客票据的绝对地址，只给这个页面用；要存下来给别人看的用 path（`__oaa/files/<id>/<name>`，相对作品根目录） */
+interface Asset { id: string; url: string; path: string; name: string; size: number; mime: string }
+interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<Asset> }
 ```
 
 ## downloads
@@ -143,6 +147,7 @@ interface Oaa {
   use(name: 'downloads'): Promise<DownloadsCap | null>
   use(name: string): Promise<unknown | null>          // 没声明、不认识、当前环境不提供 → null
   on(event: 'theme', cb: (theme: 'light' | 'dark') => void): () => void
+  readonly OaaError: { new (code: OaaError['code'], message?: string, current?: unknown): OaaError }
 }
 type Person = { id: string; name: string; kind: 'user' | 'agent' | 'anonymous'; avatar?: string | null; role?: string | null }
 interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
@@ -164,11 +169,14 @@ interface CommentsCap {
   resolve(threadId: string, resolved?: boolean): Promise<Thread>
   subscribe(cb: (threads: Thread[]) => void): () => void
 }
-interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<{ id: string; url: string; name: string; size: number; mime: string }> }
+/** url 是带当前访客票据的绝对地址，只给这个页面用；要存下来给别人看的用 path（`__oaa/files/<id>/<name>`，相对作品根目录） */
+interface Asset { id: string; url: string; path: string; name: string; size: number; mime: string }
+interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<Asset> }
 interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
-declare class OaaError extends Error {
-  code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'
-  current?: unknown
+interface OaaError extends Error {
+  readonly name: 'OaaError'
+  readonly code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'
+  readonly current?: unknown
 }
 declare const oaa: Oaa
 ```
