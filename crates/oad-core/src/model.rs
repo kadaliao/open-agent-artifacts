@@ -112,7 +112,7 @@ pub struct Page {
     pub updated_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<i64>,
-    /// page / database / row。
+    /// page / database / row / artifact。
     #[serde(default = "page_kind")]
     pub kind: String,
 }
@@ -138,7 +138,7 @@ pub struct NewPage {
     pub created_by: Option<String>,
     /// 正文的初始状态（Yrs v1），存成第一份快照。
     pub initial_state: Vec<u8>,
-    /// page / database / row。
+    /// page / database / row / artifact。
     pub kind: String,
 }
 
@@ -228,6 +228,9 @@ pub struct Thread {
     pub created_at: i64,
     pub resolved_at: Option<i64>,
     pub resolved_by: Option<String>,
+    /// 锚点的扩展数据（作品上的评论用），JSON 原文。
+    #[serde(default)]
+    pub anchor_data: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
@@ -512,4 +515,80 @@ pub struct Invite {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<i64>,
     pub uses: i64,
+}
+
+/// 作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
+pub struct ArtifactFile {
+    /// 作品里的路径，如 `index.html`、`js/app.js`
+    pub path: String,
+    pub size: i64,
+    /// 按扩展名，文本类型带 `; charset=utf-8`
+    pub mime: String,
+    /// 内容的 SHA-256（十六进制）
+    pub hash: String,
+}
+
+/// 作品（pages 里 kind = artifact 的那一行之外的部分）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArtifactRow {
+    pub page_id: String,
+    /// M3 起用；None = 自由 HTML 作品
+    pub type_id: Option<String>,
+    pub live_version: i64,
+    /// 声明的能力（JSON 对象）
+    pub capabilities: serde_json::Value,
+}
+
+/// 作品的一个版本。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArtifactVersion {
+    pub page_id: String,
+    pub seq: i64,
+    /// 按 path 排好
+    pub files: Vec<ArtifactFile>,
+    pub label: Option<String>,
+    pub created_by: Option<String>,
+    pub created_at: i64,
+}
+
+/// 要发的新版本：文件（按 path 排好）、这些文件内容的信息（没记过的记进 blobs 表）、标签、作者；
+/// capabilities 给了就同时换掉能力声明（JSON 原文）。
+pub struct NewArtifactVersion {
+    pub files: Vec<ArtifactFile>,
+    pub blobs: Vec<BlobInfo>,
+    pub label: Option<String>,
+    pub created_by: Option<String>,
+    pub capabilities: Option<String>,
+}
+
+/// 作品共享状态里的一个键。
+#[derive(Clone, Debug, PartialEq)]
+pub struct StateRow {
+    pub key: String,
+    /// JSON 原文
+    pub value: String,
+    pub rev: i64,
+    pub updated_by: Option<String>,
+    pub updated_at: i64,
+}
+
+/// 写一个状态键：if_rev 给了就要对上（0 = 必须还不存在）；写完不能超过键数、总字节数的上限。
+pub struct StateWrite {
+    pub key: String,
+    /// JSON 原文
+    pub value: String,
+    pub if_rev: Option<i64>,
+    pub by: Option<String>,
+    pub max_keys: i64,
+    pub max_bytes: i64,
+}
+
+/// 写 / 删状态的结果。
+#[derive(Clone, Debug, PartialEq)]
+pub enum StateOutcome {
+    /// 成了：写完的那一条；删除时是删掉的那一条（本来就没有是 None）。
+    Done(Option<StateRow>),
+    /// rev 对不上：现在的值（不存在是 None）。
+    Conflict(Option<StateRow>),
 }

@@ -94,7 +94,7 @@ impl Core {
         limit: usize,
         cursor: Option<&str>,
     ) -> Result<(Vec<VersionMeta>, Option<String>)> {
-        self.page_for(page_id, who, false).await?;
+        self.doc_for(page_id, who, false).await?;
         self.hub.settle_if_loaded(page_id).await;
         let before = crate::parse_cursor(cursor)?;
         let limit = limit.clamp(1, 1000);
@@ -121,7 +121,7 @@ impl Core {
         v: i64,
         who: &Principal,
     ) -> Result<(VersionMeta, Node)> {
-        self.page_for(page_id, who, false).await?;
+        self.doc_for(page_id, who, false).await?;
         let (meta, snap) = self.version_row(page_id, v).await?;
         let node = self
             .hub
@@ -139,7 +139,7 @@ impl Core {
         to: Option<i64>,
         who: &Principal,
     ) -> Result<Vec<BlockDiff>> {
-        self.page_for(page_id, who, false).await?;
+        self.doc_for(page_id, who, false).await?;
         let (_, from_snap) = self.version_row(page_id, v).await?;
         let to_snap = match to {
             Some(t) => Some(self.version_row(page_id, t).await?.1),
@@ -222,7 +222,7 @@ impl Core {
         who: &Principal,
         lang: crate::i18n::Lang,
     ) -> Result<VersionMeta> {
-        self.page_for(page_id, who, true).await?;
+        self.doc_for(page_id, who, true).await?;
         let (meta, node) = self.version_content(page_id, v, who).await?;
         let vid = self
             .hub
@@ -247,7 +247,7 @@ impl Core {
         who: &Principal,
         label: Option<String>,
     ) -> Result<VersionMeta> {
-        self.page_for(page_id, who, true).await?;
+        self.doc_for(page_id, who, true).await?;
         let label = label
             .map(|l| l.trim().chars().take(100).collect::<String>())
             .filter(|l| !l.is_empty());

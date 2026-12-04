@@ -859,7 +859,7 @@ impl<E: Engine> Storage for SqlStore<E> {
         self.write(move |c| {
             let mut tx = c.transaction()?;
             tx.execute(
-                &format!("INSERT INTO comment_threads ({THREAD_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
+                &format!("INSERT INTO comment_threads ({THREAD_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
                 params![
                     t.id,
                     t.page_id,
@@ -870,7 +870,8 @@ impl<E: Engine> Storage for SqlStore<E> {
                     t.created_by,
                     t.created_at,
                     t.resolved_at,
-                    t.resolved_by
+                    t.resolved_by,
+                    t.anchor_data
                 ],
             )?;
             insert_comment(&mut tx, &first)?;
@@ -1946,7 +1947,8 @@ impl<E: Engine> Storage for SqlStore<E> {
         let id = id.to_string();
         self.write(move |c| {
             let mut tx = c.transaction()?;
-            let root = get_page(&mut tx, &id)?.ok_or_else(|| Error::NotFound(format!("页面 {id} 不存在")))?;
+            let root = get_page(&mut tx, &id)?
+                .ok_or_else(|| Error::NotFound(format!("页面 {id} 不存在")))?;
             if root.deleted_at.is_none() {
                 return Err(Error::BadRequest("要先移到回收站才能彻底删除".into()));
             }
@@ -1961,9 +1963,16 @@ impl<E: Engine> Storage for SqlStore<E> {
                 st.query_map(params![&id], |r| r.get(0))?
             };
             let mut files: Vec<String> = Vec::new();
+            let mut art: Vec<String> = Vec::new();
             for pid in &ids {
-                let mut st = tx.prepare_cached("SELECT file_id FROM file_refs WHERE page_id = ?1")?;
-                files.extend(st.query_map(params![pid], |r| r.get::<String>(0))?);
+                {
+                    let mut st =
+                        tx.prepare_cached("SELECT file_id FROM file_refs WHERE page_id = ?1")?;
+                    files.extend(st.query_map(params![pid], |r| r.get::<String>(0))?);
+                }
+                let mut st =
+                    tx.prepare_cached("SELECT hash FROM artifact_blobs WHERE page_id = ?1")?;
+                art.extend(st.query_map(params![pid], |r| r.get::<String>(0))?);
             }
             for pid in &ids {
                 tx.execute("DELETE FROM pages WHERE id = ?1", params![pid])?;
@@ -1973,23 +1982,33 @@ impl<E: Engine> Storage for SqlStore<E> {
             files.dedup();
             let mut blobs = Vec::new();
             for f in files {
-                let used: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM file_refs WHERE file_id = ?1)", params![&f], |r| r.get(0))?;
+                let used: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM file_refs WHERE file_id = ?1)",
+                    params![&f],
+                    |r| r.get(0),
+                )?;
                 if used {
                     continue;
                 }
                 let Some(hash) = tx
-                    .query_row("SELECT hash FROM files WHERE id = ?1", params![&f], |r| r.get::<String>(0))
+                    .query_row("SELECT hash FROM files WHERE id = ?1", params![&f], |r| {
+                        r.get::<String>(0)
+                    })
                     .optional()?
                 else {
                     continue;
                 };
                 tx.execute("DELETE FROM files WHERE id = ?1", params![&f])?;
-                let shared: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM files WHERE hash = ?1) OR EXISTS (SELECT 1 FROM media WHERE hash = ?1)",
-                    params![&hash],
-                    |r| r.get(0),
-                )?;
-                if !shared {
+                if !blob_in_use(&mut tx, &hash)? {
+                    tx.execute("DELETE FROM blobs WHERE hash = ?1", params![&hash])?;
+                    blobs.push(hash);
+                }
+            }
+            // 作品版本用的内容（页面删了，artifact_blobs 里它的行已经跟着删了）
+            art.sort();
+            art.dedup();
+            for hash in art {
+                if !blobs.contains(&hash) && !blob_in_use(&mut tx, &hash)? {
                     tx.execute("DELETE FROM blobs WHERE hash = ?1", params![&hash])?;
                     blobs.push(hash);
                 }
@@ -2430,6 +2449,366 @@ impl<E: Engine> Storage for SqlStore<E> {
         })
         .await
     }
+
+    async fn create_artifact(
+        &self,
+        page: NewPage,
+        v: NewArtifactVersion,
+    ) -> Result<(Page, ArtifactRow, ArtifactVersion)> {
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let page = insert_page(&mut tx, page, None)?;
+            let caps = v.capabilities.clone().unwrap_or_else(|| "{}".into());
+            tx.prepare_cached(
+                "INSERT INTO artifacts (page_id, type_id, live_version, capabilities) VALUES (?1, NULL, 1, ?2)",
+            )?
+            .execute(params![&page.id, caps])?;
+            let ver = insert_artifact_version(&mut tx, &page.id, 1, v)?;
+            let row = get_artifact(&mut tx, &page.id)?
+                .ok_or_else(|| Error::Internal("刚建的作品不见了".into()))?;
+            tx.commit()?;
+            Ok((page, row, ver))
+        })
+        .await
+    }
+
+    async fn artifact(&self, page_id: &str) -> Result<Option<ArtifactRow>> {
+        let id = page_id.to_string();
+        self.read(move |c| get_artifact(c, &id)).await
+    }
+
+    async fn add_artifact_version(
+        &self,
+        page_id: &str,
+        base: Option<i64>,
+        v: NewArtifactVersion,
+    ) -> Result<(ArtifactRow, ArtifactVersion)> {
+        let id = page_id.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            live_page(&mut tx, &id)?;
+            let row = get_artifact(&mut tx, &id)?
+                .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
+            if let Some(b) = base
+                && b != row.live_version
+            {
+                return Err(version_conflict(b, row.live_version));
+            }
+            let seq: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM artifact_versions WHERE page_id = ?1",
+                params![&id],
+                |r| r.get(0),
+            )?;
+            let caps = v.capabilities.clone();
+            let ver = insert_artifact_version(&mut tx, &id, seq, v)?;
+            match caps {
+                Some(caps) => tx.execute(
+                    "UPDATE artifacts SET live_version = ?2, capabilities = ?3 WHERE page_id = ?1",
+                    params![&id, seq, caps],
+                )?,
+                None => tx.execute(
+                    "UPDATE artifacts SET live_version = ?2 WHERE page_id = ?1",
+                    params![&id, seq],
+                )?,
+            };
+            tx.execute(
+                "UPDATE pages SET updated_at = ?2 WHERE id = ?1",
+                params![&id, ver.created_at],
+            )?;
+            let row = get_artifact(&mut tx, &id)?
+                .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
+            tx.commit()?;
+            Ok((row, ver))
+        })
+        .await
+    }
+
+    async fn artifact_versions(&self, page_id: &str) -> Result<Vec<ArtifactVersion>> {
+        let id = page_id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {ART_VERSION_COLS} FROM artifact_versions WHERE page_id = ?1 ORDER BY seq DESC"
+            ))?
+            .query_map(params![id], artifact_version_row)?)
+        })
+        .await
+    }
+
+    async fn artifact_version(&self, page_id: &str, seq: i64) -> Result<Option<ArtifactVersion>> {
+        let id = page_id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {ART_VERSION_COLS} FROM artifact_versions WHERE page_id = ?1 AND seq = ?2"
+            ))?
+            .query_row(params![id, seq], artifact_version_row)
+            .optional()?)
+        })
+        .await
+    }
+
+    async fn set_artifact_capabilities(&self, page_id: &str, caps: &str) -> Result<ArtifactRow> {
+        let (id, caps) = (page_id.to_string(), caps.to_string());
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            live_page(&mut tx, &id)?;
+            let n = tx.execute(
+                "UPDATE artifacts SET capabilities = ?2 WHERE page_id = ?1",
+                params![&id, caps],
+            )?;
+            if n == 0 {
+                return Err(Error::NotFound(format!("作品 {id} 不存在")));
+            }
+            tx.execute(
+                "UPDATE pages SET updated_at = ?2 WHERE id = ?1",
+                params![&id, ids::now_ms()],
+            )?;
+            let row = get_artifact(&mut tx, &id)?
+                .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
+            tx.commit()?;
+            Ok(row)
+        })
+        .await
+    }
+
+    async fn state_get(&self, page_id: &str, key: &str) -> Result<Option<StateRow>> {
+        let (id, key) = (page_id.to_string(), key.to_string());
+        self.read(move |c| get_state(c, &id, &key)).await
+    }
+
+    async fn state_list(&self, page_id: &str, prefix: &str) -> Result<Vec<StateRow>> {
+        let (id, prefix) = (page_id.to_string(), prefix.to_string());
+        self.read(move |c| {
+            if prefix.is_empty() {
+                return Ok(c
+                    .prepare_cached(&format!(
+                        "SELECT {STATE_COLS} FROM artifact_state WHERE page_id = ?1 ORDER BY key"
+                    ))?
+                    .query_map(params![id], state_row)?);
+            }
+            // 按字符数截前缀比较（SQLite、Postgres 的 substr 都按字符）
+            let n = prefix.chars().count() as i64;
+            Ok(c.prepare_cached(&format!(
+                "SELECT {STATE_COLS} FROM artifact_state WHERE page_id = ?1 AND substr(key, 1, ?3) = ?2 ORDER BY key"
+            ))?
+            .query_map(params![id, prefix, n], state_row)?)
+        })
+        .await
+    }
+
+    async fn state_put(&self, page_id: &str, w: StateWrite) -> Result<StateOutcome> {
+        let id = page_id.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let (keys, bytes): (i64, i64) = tx
+                .query_row(
+                    "SELECT state_keys, state_bytes FROM artifacts WHERE page_id = ?1",
+                    params![&id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
+            let cur = get_state(&mut tx, &id, &w.key)?;
+            if let Some(want) = w.if_rev
+                && want != cur.as_ref().map_or(0, |s| s.rev)
+            {
+                return Ok(StateOutcome::Conflict(cur));
+            }
+            let size = w.value.len() as i64;
+            let old = cur.as_ref().map_or(0, |s| s.value.len() as i64);
+            let (keys2, bytes2) = (keys + i64::from(cur.is_none()), bytes - old + size);
+            if keys2 > w.max_keys && cur.is_none() {
+                return Err(Error::coded(
+                    413,
+                    "too_large",
+                    format!("共享状态最多 {} 个键", w.max_keys),
+                    serde_json::Value::Null,
+                ));
+            }
+            if bytes2 > w.max_bytes && size > old {
+                return Err(Error::coded(
+                    413,
+                    "too_large",
+                    format!("共享状态合计不能超过 {} 字节", w.max_bytes),
+                    serde_json::Value::Null,
+                ));
+            }
+            let rev = cur.as_ref().map_or(1, |s| s.rev + 1);
+            let now = ids::now_ms();
+            if cur.is_some() {
+                tx.prepare_cached(
+                    "UPDATE artifact_state SET size = ?3, value = ?4, rev = ?5, updated_by = ?6, updated_at = ?7
+                     WHERE page_id = ?1 AND key = ?2",
+                )?
+                .execute(params![&id, &w.key, size, &w.value, rev, &w.by, now])?;
+            } else {
+                tx.prepare_cached(
+                    "INSERT INTO artifact_state (page_id, key, size, value, rev, updated_by, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )?
+                .execute(params![&id, &w.key, size, &w.value, rev, &w.by, now])?;
+            }
+            tx.prepare_cached(
+                "UPDATE artifacts SET state_keys = ?2, state_bytes = ?3 WHERE page_id = ?1",
+            )?
+            .execute(params![&id, keys2, bytes2])?;
+            tx.commit()?;
+            Ok(StateOutcome::Done(Some(StateRow {
+                key: w.key,
+                value: w.value,
+                rev,
+                updated_by: w.by,
+                updated_at: now,
+            })))
+        })
+        .await
+    }
+
+    async fn state_delete(
+        &self,
+        page_id: &str,
+        key: &str,
+        if_rev: Option<i64>,
+    ) -> Result<StateOutcome> {
+        let (id, key) = (page_id.to_string(), key.to_string());
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let cur = get_state(&mut tx, &id, &key)?;
+            if let Some(want) = if_rev
+                && want != cur.as_ref().map_or(0, |s| s.rev)
+            {
+                return Ok(StateOutcome::Conflict(cur));
+            }
+            if let Some(s) = &cur {
+                tx.execute(
+                    "DELETE FROM artifact_state WHERE page_id = ?1 AND key = ?2",
+                    params![&id, &key],
+                )?;
+                tx.execute(
+                    "UPDATE artifacts SET state_keys = state_keys - 1, state_bytes = state_bytes - ?2 WHERE page_id = ?1",
+                    params![&id, s.value.len() as i64],
+                )?;
+            }
+            tx.commit()?;
+            Ok(StateOutcome::Done(cur))
+        })
+        .await
+    }
+
+    async fn share(&self, id: &str) -> Result<Option<Share>> {
+        let id = id.to_string();
+        self.read(move |c| {
+            Ok(
+                c.prepare_cached(&format!("SELECT {SHARE_COLS} FROM shares WHERE id = ?1"))?
+                    .query_row(params![id], share_row)
+                    .optional()?,
+            )
+        })
+        .await
+    }
+}
+
+/// 还有没有文件、转存图片、作品版本用这份内容。
+fn blob_in_use(tx: &mut Conn, hash: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM files WHERE hash = ?1) OR EXISTS (SELECT 1 FROM media WHERE hash = ?1)
+         OR EXISTS (SELECT 1 FROM artifact_blobs WHERE hash = ?1)",
+        params![hash],
+        |r| r.get(0),
+    )?)
+}
+
+const ART_VERSION_COLS: &str = "page_id, seq, files, label, created_by, created_at";
+
+fn artifact_version_row(r: &Row) -> RowResult<ArtifactVersion> {
+    let files: String = r.get(2)?;
+    Ok(ArtifactVersion {
+        page_id: r.get(0)?,
+        seq: r.get(1)?,
+        // 清单是服务器自己写的；读不出来当空的（不让一个坏行拖垮整个列表）
+        files: serde_json::from_str(&files).unwrap_or_default(),
+        label: r.get(3)?,
+        created_by: r.get(4)?,
+        created_at: r.get(5)?,
+    })
+}
+
+fn get_artifact(c: &mut Conn, id: &str) -> Result<Option<ArtifactRow>> {
+    Ok(c.prepare_cached(
+        "SELECT page_id, type_id, live_version, capabilities FROM artifacts WHERE page_id = ?1",
+    )?
+    .query_row(params![id], |r| {
+        let caps: String = r.get(3)?;
+        Ok(ArtifactRow {
+            page_id: r.get(0)?,
+            type_id: r.get(1)?,
+            live_version: r.get(2)?,
+            capabilities: serde_json::from_str(&caps).unwrap_or_else(|_| serde_json::json!({})),
+        })
+    })
+    .optional()?)
+}
+
+/// 写一个版本：没记过的内容记进 blobs，用到的哈希记进 artifact_blobs（彻底删除时据此判断 blob 还在不在用）。
+fn insert_artifact_version(
+    tx: &mut Conn,
+    page_id: &str,
+    seq: i64,
+    v: NewArtifactVersion,
+) -> Result<ArtifactVersion> {
+    let now = ids::now_ms();
+    for b in &v.blobs {
+        tx.prepare_cached(
+            "INSERT OR IGNORE INTO blobs (hash, size, mime, width, height, blurhash, duration_ms, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?
+        .execute(params![b.hash, b.size, b.mime, b.width, b.height, b.blurhash, b.duration_ms, now])?;
+    }
+    for f in &v.files {
+        tx.prepare_cached("INSERT OR IGNORE INTO artifact_blobs (page_id, hash) VALUES (?1, ?2)")?
+            .execute(params![page_id, f.hash])?;
+    }
+    let files = serde_json::to_string(&v.files).map_err(|e| Error::Internal(e.to_string()))?;
+    tx.prepare_cached(&format!(
+        "INSERT INTO artifact_versions ({ART_VERSION_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+    ))?
+    .execute(params![page_id, seq, files, v.label, v.created_by, now])?;
+    Ok(ArtifactVersion {
+        page_id: page_id.to_string(),
+        seq,
+        files: v.files,
+        label: v.label,
+        created_by: v.created_by,
+        created_at: now,
+    })
+}
+
+fn version_conflict(base: i64, live: i64) -> Error {
+    Error::coded(
+        409,
+        "version_conflict",
+        format!("base_version {base} 不是最新版（最新是 v{live}），先读最新版再改"),
+        serde_json::json!({ "live_version": live }),
+    )
+}
+
+const STATE_COLS: &str = "key, value, rev, updated_by, updated_at";
+
+fn state_row(r: &Row) -> RowResult<StateRow> {
+    Ok(StateRow {
+        key: r.get(0)?,
+        value: r.get(1)?,
+        rev: r.get(2)?,
+        updated_by: r.get(3)?,
+        updated_at: r.get(4)?,
+    })
+}
+
+fn get_state(c: &mut Conn, page_id: &str, key: &str) -> Result<Option<StateRow>> {
+    Ok(c.prepare_cached(&format!(
+        "SELECT {STATE_COLS} FROM artifact_state WHERE page_id = ?1 AND key = ?2"
+    ))?
+    .query_row(params![page_id, key], state_row)
+    .optional()?)
 }
 
 const AGENT_COLS: &str = "id, workspace_id, name, about, scope, webhook, webhook_secret, created_by, created_at, last_used_at, revoked_at";
@@ -2458,7 +2837,7 @@ fn get_agent(c: &mut Conn, id: &str) -> Result<Option<Agent>> {
     )
 }
 
-const THREAD_COLS: &str = "id, page_id, block_id, anchor_start, anchor_end, quote, created_by, created_at, resolved_at, resolved_by";
+const THREAD_COLS: &str = "id, page_id, block_id, anchor_start, anchor_end, quote, created_by, created_at, resolved_at, resolved_by, anchor_data";
 
 fn thread_row(r: &Row) -> RowResult<Thread> {
     Ok(Thread {
@@ -2472,6 +2851,7 @@ fn thread_row(r: &Row) -> RowResult<Thread> {
         created_at: r.get(7)?,
         resolved_at: r.get(8)?,
         resolved_by: r.get(9)?,
+        anchor_data: r.get(10)?,
     })
 }
 

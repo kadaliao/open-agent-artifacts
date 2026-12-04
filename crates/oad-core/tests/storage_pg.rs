@@ -109,7 +109,7 @@ async fn migrate_users_pages() {
             sc.name
         ))
         .await;
-    assert_eq!(v[0].get::<_, i64>(0), 5);
+    assert_eq!(v[0].get::<_, i64>(0), 7);
 
     // 邮箱不分大小写
     let u = s
@@ -382,4 +382,189 @@ async fn require_tls_is_enforced() {
     let sep = if url.contains('?') { '&' } else { '?' };
     let r = oad_core::storage::pg::Postgres::connect(&format!("{url}{sep}sslmode=require")).await;
     assert!(r.is_err(), "测试用的库没开 TLS，应该连不上");
+}
+
+fn blob(hash: &str, size: i64) -> BlobInfo {
+    BlobInfo {
+        hash: hash.into(),
+        size,
+        mime: "text/html; charset=utf-8".into(),
+        width: None,
+        height: None,
+        blurhash: None,
+        duration_ms: None,
+    }
+}
+
+fn art_version(files: &[(&str, &str)], by: &str) -> NewArtifactVersion {
+    NewArtifactVersion {
+        files: files
+            .iter()
+            .map(|(p, h)| ArtifactFile {
+                path: (*p).into(),
+                size: 10,
+                mime: "text/html; charset=utf-8".into(),
+                hash: (*h).into(),
+            })
+            .collect(),
+        blobs: files.iter().map(|(_, h)| blob(h, 10)).collect(),
+        label: None,
+        created_by: Some(by.into()),
+        capabilities: None,
+    }
+}
+
+fn put(key: &str, value: &str, if_rev: Option<i64>, max_keys: i64) -> StateWrite {
+    StateWrite {
+        key: key.into(),
+        value: value.into(),
+        if_rev,
+        by: None,
+        max_keys,
+        max_bytes: 1 << 20,
+    }
+}
+
+/// 作品：版本、冲突、能力、共享状态（修订号、上限、前缀）、彻底删除时 blob 的引用计数。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn artifacts() {
+    let url = need_pg!();
+    let sc = Schema::new(&url);
+    let s = sc.open().await;
+    let u = s
+        .create_user(NewUser {
+            name: "A".into(),
+            email: None,
+            password_hash: None,
+            external_id: None,
+            kind: PrincipalKind::User,
+        })
+        .await
+        .unwrap();
+    let ws = s.create_workspace("w").await.unwrap();
+    let mut np = new_page(&ws.id, None, "作品");
+    np.kind = "artifact".into();
+    let (page, row, v1) = s
+        .create_artifact(np, art_version(&[("index.html", "h1")], &u.id))
+        .await
+        .unwrap();
+    assert_eq!(
+        (page.kind.as_str(), row.live_version, v1.seq),
+        ("artifact", 1, 1)
+    );
+    assert_eq!(row.capabilities, serde_json::json!({}));
+
+    // 新版本：base 对得上才写
+    let (row, v2) = s
+        .add_artifact_version(
+            &page.id,
+            Some(1),
+            art_version(&[("index.html", "h2"), ("a.js", "h3")], &u.id),
+        )
+        .await
+        .unwrap();
+    assert_eq!((row.live_version, v2.seq, v2.files.len()), (2, 2, 2));
+    let err = s
+        .add_artifact_version(
+            &page.id,
+            Some(1),
+            art_version(&[("index.html", "h4")], &u.id),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "version_conflict");
+    let vs = s.artifact_versions(&page.id).await.unwrap();
+    assert_eq!(vs.iter().map(|v| v.seq).collect::<Vec<_>>(), vec![2, 1]);
+    assert_eq!(
+        s.artifact_version(&page.id, 1)
+            .await
+            .unwrap()
+            .unwrap()
+            .files[0]
+            .hash,
+        "h1"
+    );
+    let row = s
+        .set_artifact_capabilities(&page.id, r#"{"state":{}}"#)
+        .await
+        .unwrap();
+    assert_eq!(row.capabilities, serde_json::json!({ "state": {} }));
+
+    // 共享状态
+    let k = |o: StateOutcome| match o {
+        StateOutcome::Done(r) => (true, r),
+        StateOutcome::Conflict(r) => (false, r),
+    };
+    let (ok, r) = k(s
+        .state_put(&page.id, put("votes/a", "1", Some(0), 3))
+        .await
+        .unwrap());
+    assert!(ok && r.unwrap().rev == 1);
+    let (ok, cur) = k(s
+        .state_put(&page.id, put("votes/a", "2", Some(0), 3))
+        .await
+        .unwrap());
+    assert!(!ok && cur.unwrap().value == "1");
+    let (ok, r) = k(s
+        .state_put(&page.id, put("votes/a", "2", Some(1), 3))
+        .await
+        .unwrap());
+    assert!(ok && r.unwrap().rev == 2);
+    s.state_put(&page.id, put("votes/b", "3", None, 3))
+        .await
+        .unwrap();
+    s.state_put(&page.id, put("other", "4", None, 3))
+        .await
+        .unwrap();
+    let err = s
+        .state_put(&page.id, put("more", "5", None, 3))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "too_large");
+    let list = s.state_list(&page.id, "votes/").await.unwrap();
+    assert_eq!(
+        list.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
+        vec!["votes/a", "votes/b"]
+    );
+    assert_eq!(s.state_list(&page.id, "").await.unwrap().len(), 3);
+    let (ok, _) = k(s.state_delete(&page.id, "votes/b", Some(9)).await.unwrap());
+    assert!(!ok);
+    let (ok, gone) = k(s.state_delete(&page.id, "votes/b", Some(1)).await.unwrap());
+    assert!(ok && gone.is_some());
+    assert!(s.state_get(&page.id, "votes/b").await.unwrap().is_none());
+    // 删掉一个之后又能写新键
+    s.state_put(&page.id, put("more", "5", None, 3))
+        .await
+        .unwrap();
+
+    // 另一个作品也用 h2；普通文件用 h1
+    let mut np = new_page(&ws.id, None, "另一个");
+    np.kind = "artifact".into();
+    let (other, _, _) = s
+        .create_artifact(np, art_version(&[("index.html", "h2")], &u.id))
+        .await
+        .unwrap();
+    s.create_file(FileRow {
+        id: "f1".into(),
+        workspace_id: ws.id.clone(),
+        name: "x.html".into(),
+        created_by: None,
+        created_at: 0,
+        blob: blob("h1", 10),
+    })
+    .await
+    .unwrap();
+    let doc = s.create_page(new_page(&ws.id, None, "页")).await.unwrap();
+    s.add_file_refs(&doc.id, vec!["f1".into()]).await.unwrap();
+
+    // 彻底删除：h3 没人用了，删；h2 另一个作品在用、h1 文件在用，留着
+    s.delete_page(&page.id).await.unwrap();
+    let (_, blobs) = s.purge_page(&page.id).await.unwrap();
+    assert_eq!(blobs, vec!["h3".to_string()]);
+    assert!(s.artifact(&page.id).await.unwrap().is_none());
+    assert!(s.state_list(&page.id, "").await.unwrap().is_empty());
+    assert!(s.blob("h2").await.unwrap().is_some());
+    s.delete_page(&other.id).await.unwrap();
+    let (_, blobs) = s.purge_page(&other.id).await.unwrap();
+    assert_eq!(blobs, vec!["h2".to_string()]);
 }

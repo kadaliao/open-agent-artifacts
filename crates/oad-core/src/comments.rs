@@ -15,12 +15,17 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// 评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。
+/// 作品上的评论用 `data`（页面自己定的任意 JSON，≤ 4 KB）。
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq, utoipa::ToSchema)]
 pub struct Anchor {
     pub block_id: Option<String>,
     pub start: Option<String>,
     pub end: Option<String>,
     pub quote: Option<String>,
+    /// 作品上的锚点：任意 JSON（≤ 4 KB），原样存、原样返回
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub data: Option<Value>,
 }
 
 /// 评论时叫谁。
@@ -163,7 +168,11 @@ fn excerpt(s: &str, n: usize) -> String {
 }
 
 impl Core {
-    async fn author_ref(&self, cache: &mut HashMap<String, AuthorRef>, id: &str) -> AuthorRef {
+    pub(crate) async fn author_ref(
+        &self,
+        cache: &mut HashMap<String, AuthorRef>,
+        id: &str,
+    ) -> AuthorRef {
         if let Some(a) = cache.get(id) {
             return a.clone();
         }
@@ -205,12 +214,18 @@ impl Core {
                 deleted_at: c.deleted_at,
             });
         }
-        let anchor = (t.block_id.is_some() || t.quote.is_some()).then(|| Anchor {
-            block_id: t.block_id.clone(),
-            start: t.anchor_start.clone(),
-            end: t.anchor_end.clone(),
-            quote: t.quote.clone(),
-        });
+        let data = t
+            .anchor_data
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<Value>(d).ok());
+        let anchor =
+            (t.block_id.is_some() || t.quote.is_some() || data.is_some()).then(|| Anchor {
+                block_id: t.block_id.clone(),
+                start: t.anchor_start.clone(),
+                end: t.anchor_end.clone(),
+                quote: t.quote.clone(),
+                data,
+            });
         let resolved_by = match &t.resolved_by {
             Some(r) => Some(self.author_ref(cache, r).await),
             None => None,
@@ -253,7 +268,7 @@ impl Core {
         Ok(out)
     }
 
-    /// 评论所在的串和页面；能看页面就能看评论，写评论要有写权限。
+    /// 评论所在的串和页面；能看页面就能看评论，写评论要有写权限（作品上能看就能写，read 范围的 agent 除外）。
     async fn thread_for(
         &self,
         thread_id: &str,
@@ -265,8 +280,25 @@ impl Core {
             .thread(thread_id)
             .await?
             .ok_or_else(|| Error::NotFound(format!("评论串 {thread_id} 不存在")))?;
-        let (page, _) = self.page_for(&t.page_id, who, write).await?;
+        let page = self.comment_page(&t.page_id, who, write).await?;
         Ok((t, page))
+    }
+
+    /// 评论用的页面权限：文档要写权限才能写评论；作品上能看的成员都能写（投票、报名这类页面所有人都要能参与），
+    /// read 范围的 agent 不行。
+    async fn comment_page(&self, page_id: &str, who: &Principal, write: bool) -> Result<Page> {
+        let (page, role) = self.page_for(page_id, who, false).await?;
+        if write {
+            let ok = if page.kind == crate::artifacts::KIND {
+                who.kind != PrincipalKind::Agent || role.can_write()
+            } else {
+                role.can_write()
+            };
+            if !ok {
+                return Err(Error::Forbidden("只读权限".into()));
+            }
+        }
+        Ok(page)
     }
 
     fn emit_thread(
@@ -293,9 +325,19 @@ impl Core {
         body: &str,
         notify: NotifySpec,
     ) -> Result<ThreadView> {
-        let (page, _) = self.page_for(page_id, who, true).await?;
+        let page = self.comment_page(page_id, who, true).await?;
         let body = check_body(body)?;
         let anchor = anchor.unwrap_or_default();
+        let anchor_data = match &anchor.data {
+            None | Some(Value::Null) => None,
+            Some(d) => {
+                let s = d.to_string();
+                if s.len() > 4096 {
+                    return Err(Error::BadRequest("anchor.data 太大了（最多 4 KB）".into()));
+                }
+                Some(s)
+            }
+        };
         let now = now_ms();
         let t = Thread {
             id: new_id(),
@@ -308,6 +350,7 @@ impl Core {
             created_at: now,
             resolved_at: None,
             resolved_by: None,
+            anchor_data,
         };
         let c = Comment {
             id: new_id(),
@@ -527,6 +570,20 @@ impl Core {
                 return Ok(got);
             }
         }
+        // 作品：最新版的作者是 agent 就叫它
+        if page.kind == crate::artifacts::KIND
+            && let Some(row) = self.storage.artifact(&page.id).await?
+            && let Some(v) = self
+                .storage
+                .artifact_version(&page.id, row.live_version)
+                .await?
+            && let Some(author) = v.created_by
+        {
+            let got = pick(vec![author]).await?;
+            if !got.is_empty() {
+                return Ok(got);
+            }
+        }
         if let Some(b) = &t.block_id
             && let Some((PrincipalKind::Agent, id)) = self.block_author(&page.id, b).await?
         {
@@ -565,11 +622,21 @@ impl Core {
             .agents_to_call(page, t, c, who, &spec, prior, &mentioned)
             .await?;
         let url = self.notes.page_url(&page.id);
+        let artifact = if page.kind == crate::artifacts::KIND {
+            self.storage.artifact(&page.id).await?
+        } else {
+            None
+        };
         let mut rows = Vec::new();
         for a in agents {
             let lang = self.lang_of(&a.id).await;
-            let prompt = prompt_for(page, t, c, who, !prior.is_empty(), lang);
-            let data = json!({
+            let prompt = match &artifact {
+                Some(row) => {
+                    artifact_prompt(page, row.live_version, t, c, who, !prior.is_empty(), lang)
+                }
+                None => prompt_for(page, t, c, who, !prior.is_empty(), lang),
+            };
+            let mut data = json!({
                 "agent": { "id": a.id, "name": a.name },
                 "type": "comment",
                 "page": { "id": page.id, "title": page.title, "url": url },
@@ -579,6 +646,14 @@ impl Core {
                 "quote": t.quote,
                 "prompt": prompt,
             });
+            if let Some(row) = &artifact {
+                data["artifact"] = json!({ "id": page.id, "live_version": row.live_version });
+                data["anchor"] = t
+                    .anchor_data
+                    .as_deref()
+                    .and_then(|d| serde_json::from_str::<Value>(d).ok())
+                    .unwrap_or(Value::Null);
+            }
             rows.push(NewNotification {
                 workspace_id: page.workspace_id.clone(),
                 owner_id: a.id.clone(),
@@ -757,6 +832,61 @@ fn prompt_for(
 处理完用 comment(thread_id: \"{thread}\", resolve: true) 把这串标成已解决。"
     };
     s.push_str(&tr(zh, &[("page", &page.id), ("thread", &t.id)]));
+    s
+}
+
+/// 作品上的评论写给 Agent 的一段话。
+fn artifact_prompt(
+    page: &Page,
+    live: i64,
+    t: &Thread,
+    c: &Comment,
+    who: &Principal,
+    is_reply: bool,
+    lang: Lang,
+) -> String {
+    let tr =
+        |zh: &str, args: &[(&str, &str)]| crate::i18n::t_in(&[crate::i18n::CORE], lang, zh, args);
+    let title = if page.title.is_empty() {
+        tr("（无标题）", &[])
+    } else {
+        page.title.clone()
+    };
+    let v = live.to_string();
+    let args = [
+        ("who", who.name.as_str()),
+        ("title", title.as_str()),
+        ("id", page.id.as_str()),
+        ("v", v.as_str()),
+    ];
+    let mut s = if is_reply {
+        tr(
+            "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上回复了评论：",
+            &args,
+        )
+    } else {
+        tr(
+            "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上写了评论：",
+            &args,
+        )
+    };
+    s.push('\n');
+    if let Some(d) = t.anchor_data.as_deref().filter(|d| !d.is_empty()) {
+        s.push_str(&tr(
+            "锚点（页面给的数据）：{anchor}",
+            &[("anchor", &excerpt(d, 500))],
+        ));
+        s.push('\n');
+    }
+    s.push_str(&tr("评论：{body}", &[("body", &excerpt(&c.body, 2000))]));
+    s.push_str("\n\n");
+    s.push_str(&tr(
+        "先用 read_artifact(artifact_id: \"{id}\") 看作品现在的样子（要看这串之前的对话用 list_comments）。\
+要改作品：小改用 edit_artifact(artifact_id, base_version: {v}, edits)，大改用 publish_artifact(artifact_id, base_version: {v}, files)；\
+版本冲突就重新 read_artifact 再改。回复评论用 comment(thread_id: \"{thread}\", body: \"...\")；\
+处理完用 comment(thread_id: \"{thread}\", resolve: true) 把这串标成已解决。",
+        &[("id", &page.id), ("v", &v), ("thread", &t.id)],
+    ));
     s
 }
 
