@@ -57,6 +57,25 @@ export const isDark = () => {
   const t = getTheme()
   return t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
 }
+/** 现在实际是浅色还是深色：看 <html data-theme>（设置里选的、嵌入时宿主给的），没有就跟系统 */
+export const resolvedTheme = (): 'light' | 'dark' => {
+  const d = document.documentElement.dataset.theme
+  if (d === 'light' || d === 'dark') return d
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+/** 订阅 resolvedTheme 的变化（作品页把主题转给 iframe 里的页面） */
+export function useResolvedTheme(): 'light' | 'dark' {
+  return useSyncExternalStore((l) => {
+    const mo = new MutationObserver(l)
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    mq.addEventListener('change', l)
+    return () => {
+      mo.disconnect()
+      mq.removeEventListener('change', l)
+    }
+  }, resolvedTheme)
+}
 /** ⌘⇧L：浅色、深色来回换 */
 export const toggleTheme = () => applyTheme(isDark() ? 'light' : 'dark')
 

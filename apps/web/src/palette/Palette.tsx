@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, type Me, type SearchHit } from '../api'
 import { getLocale, setLocale } from '../i18n'
+import { ArtifactIcon } from '../icons'
 import { navigate, onCommand, pagePath, recentPages, runCommand, toggleTheme, type Command } from '../lib'
 import { usePages, type PageStore } from '../store'
 import { t, type AppStrings } from '../strings'
@@ -117,7 +118,8 @@ export function Palette({ store, me, pageId, onClose }: { store: PageStore; me: 
     close()
     setTimeout(() => runCommand(c), 0)
   }
-  const onPage = !!pageId && byId.get(pageId)?.kind !== 'database'
+  // 页面历史只给文档（作品的版本在作品页顶栏的版本标记里）
+  const onPage = !!pageId && byId.get(pageId)?.kind !== 'database' && byId.get(pageId)?.kind !== 'artifact'
   const cmds: Cmd[] = [
     { id: 'new', label: 'cmdNewPage', kw: 'new page create xinjian yemian', icon: '+', run: cmd('newPage') },
     { id: 'newdb', label: 'cmdNewDatabase', kw: 'new database table create shujuku', icon: '▦', run: cmd('newDatabase') },
@@ -171,7 +173,7 @@ export function Palette({ store, me, pageId, onClose }: { store: PageStore; me: 
           icon: h.icon ?? byId.get(h.page_id)?.icon,
           kind: h.kind,
           snippet: h.snippet,
-          hint: [h.kind === 'row' ? t('kindRow') : h.kind === 'database' ? t('kindDatabase') : parentTitle(h.page_id), h.more > 0 ? t('moreHits', { n: h.more }) : ''].filter(Boolean).join(' · ') || undefined,
+          hint: [h.kind === 'row' ? t('kindRow') : h.kind === 'database' ? t('kindDatabase') : h.kind === 'artifact' ? t('kindArtifact') : parentTitle(h.page_id), h.more > 0 ? t('moreHits', { n: h.more }) : ''].filter(Boolean).join(' · ') || undefined,
           run: () => go(h.page_id, h.block_id),
         })
     }
@@ -261,7 +263,7 @@ export function Palette({ store, me, pageId, onClose }: { store: PageStore; me: 
                       onClick={it.run}
                     >
                       <span className="palette-ico" aria-hidden>
-                        {it.icon || (it.kind === 'database' ? '▦' : it.kind === 'row' ? '▤' : <DocIco />)}
+                        {it.icon || (it.kind === 'database' ? '▦' : it.kind === 'row' ? '▤' : it.kind === 'artifact' ? <ArtifactIcon /> : <DocIco />)}
                       </span>
                       <span className="palette-main">
                         <span className="palette-title">{it.section === 'results' && it.snippet && it.snippet.replace(/<\/?mark>/g, '') === it.title ? <Snippet html={it.snippet} /> : it.title}</span>

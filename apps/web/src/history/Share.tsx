@@ -1,4 +1,5 @@
 // 分享：生成只读的公开链接（可带子页面、可让搜索引擎收录），复制、打开、停止分享。挂在顶栏“分享”按钮下面。
+// 作品（artifact）也用它：没有“包括子页面”（服务器忽略），说明文字换成作品的。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type Share } from '../api'
@@ -8,7 +9,7 @@ import { t } from '../strings'
 
 const abs = (u: string) => (u.startsWith('http') ? u : location.origin + u)
 
-export function ShareDialog({ pageId, canWrite, anchor, onClose }: { pageId: string; canWrite: boolean; anchor: DOMRect | null; onClose: () => void }) {
+export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { pageId: string; canWrite: boolean; anchor: DOMRect | null; onClose: () => void; artifact?: boolean }) {
   useLocale()
   const [share, setShare] = useState<Share | null | undefined>(undefined)
   const [opts, setOpts] = useState({ include_children: false, indexable: false })
@@ -92,7 +93,7 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose }: { pageId: str
         </span>
         <div className="share-text">
           <b>{share ? t('sharePublic') : t('shareTitle')}</b>
-          <span className="muted">{t('shareHint')}</span>
+          <span className="muted">{artifact ? t('artShareHint') : t('shareHint')}</span>
         </div>
       </div>
       {share === undefined ? (
@@ -107,14 +108,16 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose }: { pageId: str
       ) : (
         canWrite && (
           <button className="btn btn-primary btn-block" disabled={busy} onClick={() => publish()}>
-            {t('sharePublish')}
+            {artifact ? t('artSharePublish') : t('sharePublish')}
           </button>
         )
       )}
-      <label className="share-opt">
-        <span>{t('shareIncludeChildren')}</span>
-        <input type="checkbox" className="share-switch" checked={opts.include_children} disabled={!canWrite || busy} onChange={() => toggle('include_children')} />
-      </label>
+      {!artifact && (
+        <label className="share-opt">
+          <span>{t('shareIncludeChildren')}</span>
+          <input type="checkbox" className="share-switch" checked={opts.include_children} disabled={!canWrite || busy} onChange={() => toggle('include_children')} />
+        </label>
+      )}
       <label className="share-opt">
         <span>{t('shareIndexable')}</span>
         <input type="checkbox" className="share-switch" checked={opts.indexable} disabled={!canWrite || busy} onChange={() => toggle('indexable')} />

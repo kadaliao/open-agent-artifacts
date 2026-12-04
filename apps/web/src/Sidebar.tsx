@@ -1,9 +1,9 @@
 // 侧栏：页面树。新建、重命名、拖动排序和移进别的页面、删除；别人（或 Agent）改了会通过 SSE 实时更新。
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Me, type Page } from './api'
-import { Logo, SidebarIcon } from './icons'
+import { ArtifactIcon, Logo, SidebarIcon, UploadIcon } from './icons'
 import { applyTheme, colorFor, initials, navigate, onCommand, pagePath, runCommand, storageGet, storageSet, useTheme, type Theme } from './lib'
-import { buildTree, createAndOpen, usePages, type PageStore, type TreeNode } from './store'
+import { buildTree, createAndOpen, uploadAndOpen, usePages, type PageStore, type TreeNode } from './store'
 import { useLocale } from './i18n'
 import { t } from './strings'
 
@@ -63,6 +63,26 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
       }),
     [], // eslint-disable-line react-hooks/exhaustive-deps
   )
+  // 上传 HTML / zip 建作品：选文件的框只有一个，记着这次要放在谁下面
+  const fileInput = useRef<HTMLInputElement>(null)
+  const uploadParent = useRef<string | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const pickUpload = (parent: string | null) => {
+    uploadParent.current = parent
+    fileInput.current?.click()
+  }
+  const upload = async (file: File) => {
+    const parent = uploadParent.current
+    if (parent) toggle(parent, true)
+    setUploading(true)
+    try {
+      await uploadAndOpen(store, file, parent)
+    } catch (e) {
+      window.alert(t('uploadArtifactFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    } finally {
+      setUploading(false)
+    }
+  }
   const remove = async (id: string) => {
     const page = store.pages.get(id)
     if (!window.confirm(t('deleteConfirm', { title: page?.title || t('untitled') }))) return
@@ -139,6 +159,26 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
           {t('newDatabase')}
         </button>
       )}
+      {canWrite && (
+        <button className="side-new side-new-artifact" disabled={uploading} onClick={() => pickUpload(null)} data-action="upload-artifact">
+          <span className="side-new-plus" aria-hidden>
+            <UploadIcon />
+          </span>
+          {uploading ? t('uploading') : t('uploadArtifact')}
+        </button>
+      )}
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        accept=".html,.htm,.zip,text/html,application/zip"
+        data-testid="upload-artifact-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f) upload(f)
+        }}
+      />
 
       <div className="side-label">{t('pages')}</div>
       <nav className="tree" aria-label={t('pages')} onDragEnd={() => setDrag(null)}>
@@ -235,6 +275,15 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
             }}
           >
             {t('newSubDatabase')}
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              pickUpload(menu.id)
+              setMenu(null)
+            }}
+          >
+            {t('uploadArtifactInside')}
           </button>
           <button
             role="menuitem"
@@ -353,7 +402,7 @@ const TreeItem = memo(function TreeItem(p: ItemProps) {
           </svg>
         </button>
         <span className="tree-icon" aria-hidden>
-          {page.icon || (page.kind === 'database' ? <TableIcon /> : <DocIcon />)}
+          {page.icon || (page.kind === 'database' ? <TableIcon /> : page.kind === 'artifact' ? <ArtifactIcon /> : <DocIcon />)}
         </span>
         {p.renaming === page.id ? (
           <RenameInput initial={page.title} onDone={(v) => p.onRenameDone(page.id, v)} />

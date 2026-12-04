@@ -3,8 +3,10 @@
 // - 页面（导航）先问网络，断网用缓存的 index.html（文档内容本来就在 IndexedDB 里）；
 // - 读接口（/me、页面列表、页面信息、库的行……）先问网络，断网用上次的结果；
 // - 文件、缩略图先读缓存。
+// - 作品的内容（/c/{票据}/…）和运行时（/_oaa/…）一律不管、不缓存：它们是沙箱里的用户页面，票据会过期，
+//   而且 iframe 里打开作品也是一次导航，走导航回退的话作品的 HTML 会被当成首页存进缓存。
 // 改了缓存的做法就改 VERSION，旧的缓存会被清掉。
-const VERSION = 'v2'
+const VERSION = 'v3'
 const SHELL = 'oad-shell-' + VERSION
 const ASSETS = 'oad-assets-' + VERSION
 const API = 'oad-api-' + VERSION
@@ -92,13 +94,15 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
   const p = url.pathname
+  // 作品的内容和运行时：直接走网络（不 respondWith）
+  if (p.startsWith('/c/') || p.startsWith('/_oaa/')) return
   if (p.startsWith('/assets/')) return e.respondWith(cacheFirst(req, ASSETS))
   if (/^\/api\/v1\/(files|media)\//.test(p)) return e.respondWith(cacheFirst(req, MEDIA, MAX_MEDIA))
   if (p.startsWith('/api/')) {
     if (API_OK.some((r) => r.test(p))) e.respondWith(networkFirst(req, API, null, MAX_API))
     return
   }
-  // 公开分享页是服务器出的，不归这里
+  // 公开分享页是服务器出的，不归这里（嵌入模式的网页自己也在 iframe 里，所以不按 destination 分）
   if (req.mode === 'navigate' && !p.startsWith('/s/')) return e.respondWith(networkFirst(req, SHELL, '/'))
   if (/\.(png|svg|webmanifest|ico)$/.test(p)) return e.respondWith(cacheFirst(req, SHELL))
 })

@@ -3,9 +3,12 @@ import { useSyncExternalStore } from 'react'
 import { api, eventsUrl, type Page } from './api'
 import { forgetPages, navigate, pagePath } from './lib'
 import { EMBED_AUTH } from './token'
+import { artifactPage, importArtifact } from './artifact/api'
+import { importType, titleFromFile } from './artifact/util'
+import { t } from './strings'
 
-/** 交给订阅的人的事件（评论栏、收件箱、数据库） */
-const BUS_EVENTS = ['comment.created', 'comment.updated', 'comment.deleted', 'thread.updated', 'notification', 'db.changed', 'db.schema']
+/** 交给订阅的人的事件（评论栏、收件箱、数据库、作品页） */
+const BUS_EVENTS = ['comment.created', 'comment.updated', 'comment.deleted', 'thread.updated', 'notification', 'db.changed', 'db.schema', 'artifact.version', 'artifact.state']
 
 type Listener = () => void
 
@@ -203,6 +206,22 @@ export function buildTree(pages: Page[]): TreeNode[] {
       .sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : 1))
       .map((page) => ({ page, children: make(page.id) }))
   return make(null)
+}
+
+/** 上传一个 HTML 或 zip 建成作品，放进侧栏，打开它。文件类型不对时抛错（带给人看的说明） */
+export async function uploadAndOpen(store: PageStore, file: File, parent: string | null = null) {
+  const type = importType(file)
+  if (!type) throw new Error(t('uploadArtifactBad'))
+  const a = await importArtifact(store.ws, file, type, { title: titleFromFile(file.name), parent_id: parent })
+  // 服务器的 page.created 可能先到了（带着真的位置）：别用空位置盖掉
+  const known = store.pages.get(a.id)
+  store.upsert({ ...artifactPage(a), ...(known ? { position: known.position } : {}) })
+  api.page(a.id).then(
+    (p) => store.upsert({ ...p, kind: 'artifact' }),
+    () => {},
+  )
+  navigate(pagePath(a.id))
+  return a
 }
 
 /** 新建一页或一个库，放进侧栏，打开它 */

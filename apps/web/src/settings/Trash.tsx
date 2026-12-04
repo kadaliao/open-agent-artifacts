@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, ApiError, type Page, type TrashItem } from '../api'
 import { fmtAgo, useLocale } from '../i18n'
+import { ArtifactIcon } from '../icons'
 import { navigate, pagePath } from '../lib'
 import type { PageStore } from '../store'
 import { t } from '../strings'
@@ -85,7 +86,7 @@ export default function TrashPage({ store, canWrite, sidebarCollapsed, onExpandS
           {shown.map((x) => (
             <div key={x.id} className="trash-item" data-id={x.id}>
               <span className="trash-ico" aria-hidden>
-                {x.icon || (x.kind === 'database' ? '▦' : x.kind === 'row' ? '▤' : (
+                {x.icon || (x.kind === 'database' ? '▦' : x.kind === 'row' ? '▤' : x.kind === 'artifact' ? <ArtifactIcon /> : (
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                     <path d="M4 1.75h5.2L12.5 5v8.25c0 .55-.45 1-1 1H4c-.55 0-1-.45-1-1v-10.5c0-.55.45-1 1-1z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
                     <path d="M9 1.9V5.2h3.3M5.5 8h5M5.5 10.5h3.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
