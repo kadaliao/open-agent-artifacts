@@ -183,6 +183,7 @@ struct Setup {
     notify: NotifyConfig,
     max_upload: usize,
     server: ServerConfig,
+    artifacts: oad_core::artifacts::Limits,
 }
 
 /// 建一套服务：存储、文件、Core；本地登录时按 OAD_ADMIN_* 建管理员。
@@ -209,6 +210,7 @@ async fn build_core(
     )
     .await
     .map_err(|e| e.to_string())?;
+    core.artifacts.set_limits(setup.artifacts);
     if matches!(setup.auth, AuthConfig::Local) {
         match (env.get("OAD_ADMIN_EMAIL"), env.get("OAD_ADMIN_PASSWORD")) {
             (Some(email), Some(pw)) => {
@@ -245,6 +247,75 @@ async fn build_core(
         }
     }
     Ok(core)
+}
+
+/// 作品的内容域名 `OAD_CONTENT_URL`：只要协议和主机（可以带端口），去掉末尾的 `/`。
+fn content_url(env: &Env, public_url: Option<&str>) -> Result<Option<String>, String> {
+    let Some(u) = env.get("OAD_CONTENT_URL").filter(|u| !u.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let u = u.trim().trim_end_matches('/').to_string();
+    let rest = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))
+        .ok_or("OAD_CONTENT_URL 要是 http(s)://主机名，比如 https://usercontent.example.com")?;
+    if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
+        return Err("OAD_CONTENT_URL 只写协议和主机名（可以带端口），不要带路径".into());
+    }
+    let Some(app) = public_url else {
+        return Err("设了 OAD_CONTENT_URL 时也要设 OAD_PUBLIC_URL（应用自己的地址）".into());
+    };
+    let host = |x: &str| {
+        x.split_once("://")
+            .map(|(_, h)| h.split('/').next().unwrap_or("").to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    if host(app) == host(&u) {
+        return Err("OAD_CONTENT_URL 要用和 OAD_PUBLIC_URL 不同的域名".into());
+    }
+    if env.get("OAD_TENANTS").is_some() {
+        return Err("多租户模式（OAD_TENANTS）暂不支持 OAD_CONTENT_URL".into());
+    }
+    Ok(Some(u))
+}
+
+/// 作品页面能从哪些地方加载脚本、样式、字体：默认几个常用 CDN，`OAD_CONTENT_CSP_SOURCES`（逗号分隔）追加，
+/// `none` 清空默认的。只认 CSP 的来源写法（`https://主机`、`*.主机` 之类），防止注入别的指令。
+fn csp_sources(env: &Env, defaults: Vec<String>) -> Result<Vec<String>, String> {
+    let mut out = defaults;
+    for s in env.list("OAD_CONTENT_CSP_SOURCES") {
+        if s.eq_ignore_ascii_case("none") {
+            out.clear();
+            continue;
+        }
+        let ok = s
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:/*".contains(c))
+            && s.chars().any(|c| c.is_ascii_alphanumeric());
+        if !ok {
+            return Err(format!(
+                "OAD_CONTENT_CSP_SOURCES 里的 {s:?} 不是合法的来源（比如 https://cdn.example.com）"
+            ));
+        }
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    Ok(out)
+}
+
+/// 作品的限制：`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_CONTENT_TICKET_TTL`。
+fn artifact_limits(env: &Env) -> Result<oad_core::artifacts::Limits, String> {
+    let d = oad_core::artifacts::Limits::default();
+    let max_mb: u64 = env.num("OAD_ARTIFACT_MAX_MB", d.max_total >> 20, "正整数（MB）")?;
+    let state_mb: i64 = env.num("OAD_STATE_MAX_MB", d.state_max_bytes >> 20, "正整数（MB）")?;
+    let ttl: u64 = env.num("OAD_CONTENT_TICKET_TTL", d.ticket_ttl, "正整数（秒）")?;
+    Ok(oad_core::artifacts::Limits {
+        max_total: max_mb.max(1) << 20,
+        state_max_bytes: state_mb.max(1) << 20,
+        ticket_ttl: ttl.max(60),
+        ..d
+    })
 }
 
 /// `OAD_TENANTS`：`host:<base 域名>`（`<租户>.<base>`，base 本身是 `main` 租户）或 `header:<请求头名>`
@@ -354,6 +425,8 @@ pub async fn start(env: &Env) -> Result<Running, String> {
         warn!(host = %host, "不登录模式监听在非本机地址上，任何能连上的人都能读写");
     }
     let mode = env.get("OAD_AUTH").unwrap_or_else(|| "local".into());
+    let content_url = content_url(env, public_url.as_deref())?;
+    let content_csp_sources = csp_sources(env, ServerConfig::default().content_csp_sources)?;
     let mut setup = Setup {
         env: env.clone(),
         auth: auth.clone(),
@@ -369,8 +442,11 @@ pub async fn start(env: &Env) -> Result<Running, String> {
             signed_url_ttl: env
                 .num::<u64>("OAD_SIGNED_URL_TTL", 86400, "正整数（秒）")?
                 .max(1),
+            content_url,
+            content_csp_sources,
             ..ServerConfig::default()
         },
+        artifacts: artifact_limits(env)?,
     };
     // 单租户：一套；多租户：用到哪个租户建哪个，数据在 <数据目录>/tenants/<租户>/
     let cores: Arc<std::sync::Mutex<Vec<Arc<Core>>>> = Arc::default();
