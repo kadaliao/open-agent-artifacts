@@ -1,14 +1,24 @@
-// 作品页面的 iframe 和宿主桥（docs/m1-contract.md §5）：拿票据 → 先建宿主（createArtifactHost）再设 src →
-// 工作区 SSE 里这个作品的状态变化、评论变化推给页面 → 主题跟着应用 → 卸载、换版本时 dispose。
+// 作品页面的 iframe 和宿主桥（docs/m1-contract.md §5、docs/m2-contract.md §6）：拿票据 → 先建宿主（createArtifactHost）再设 src →
+// 工作区 SSE 里这个作品的状态、记录（db）、评论的变化和工作区数据库的变化推给页面 → 主题跟着应用 → 卸载、换版本时 dispose。
 // 每张票据一个新的 iframe（key 换掉）：改已有 iframe 的 src 会在浏览器历史里多出一条，按“后退”会退到上一版。
-import { createArtifactHost, createHttpAdapter, stateChangeFromEvent, type ArtifactHost } from '@open-agent-docs/artifact-runtime/host'
+// 作品声明了 room 时，顶栏的“正在看的人”和页面共用宿主的房间连接（onPeers）；每个宿主一条，换票据时跟着换。
+import {
+  capabilityInfo,
+  createArtifactHost,
+  createHttpAdapter,
+  dbChangeFromEvent,
+  stateChangeFromEvent,
+  type ArtifactHost,
+  type Peer,
+  type Person,
+} from '@open-agent-docs/artifact-runtime/host'
 import { useEffect, useRef, useState } from 'react'
 import { authHeaders, type Me } from '../api'
 import { useResolvedTheme } from '../lib'
 import type { PageStore } from '../store'
 import { t } from '../strings'
-import { EMBED_AUTH } from '../token'
-import { getTicket, type Artifact, type Ticket } from './api'
+import { EMBED_AUTH, getToken } from '../token'
+import { getTicket, type Artifact, type ArtifactPerson, type Ticket } from './api'
 
 export interface PageError {
   message: string
@@ -20,8 +30,13 @@ const COMMENT_EVENTS = ['comment.created', 'comment.updated', 'comment.deleted',
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const pageOf = (d: any): string | undefined => d?.page_id ?? d?.thread?.page_id ?? d?.comment?.page_id
 
-// 跨域嵌入（JWT）时 cookie 用不了：宿主桥的请求也带上 Authorization
+// 跨域嵌入（JWT）时 cookie 用不了：宿主桥的请求也带上 Authorization，房间的 WebSocket 带 ?token=（每次连都取最新的）
 const authedFetch: typeof fetch = (input, init = {}) => fetch(input, { ...init, headers: { ...(init.headers as Record<string, string>), ...authHeaders() } })
+const embedOpts = () => (EMBED_AUTH ? { fetch: authedFetch, token: getToken } : {})
+
+/** ArtifactView.agent → 宿主的 Person */
+const hostPerson = (p: ArtifactPerson | null | undefined): Person | null =>
+  p ? { id: p.id, name: p.name, kind: p.kind === 'agent' ? 'agent' : 'user', avatar: p.avatar ?? null, role: null } : null
 
 export const SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'
 
@@ -38,10 +53,15 @@ interface Props {
   onPageError?: (e: PageError) => void
   /** 拿到票据了（票据上的版本号可能比手里的作品信息新） */
   onTicket?: (t: Ticket) => void
+  /**
+   * 房间里的人（作品声明了 room 时；给了这个才开房间连接）。null：换了宿主（换版本、重新加载、卸载），
+   * 新的房间连接还没给名单——外面先留着上一次的，别闪。
+   */
+  onPeers?: (peers: Peer[] | null) => void
   className?: string
 }
 
-export function ArtifactFrame({ artifact, version, me, role = null, store, reloadKey = 0, onPageError, onTicket, className }: Props) {
+export function ArtifactFrame({ artifact, version, me, role = null, store, reloadKey = 0, onPageError, onTicket, onPeers, className }: Props) {
   const ref = useRef<HTMLIFrameElement>(null)
   const host = useRef<ArtifactHost | null>(null)
   // n：第几次加载。同一张票据重新加载时也换一个新的 iframe
@@ -51,8 +71,8 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
   const [loaded, setLoaded] = useState(false)
   const theme = useResolvedTheme()
   // 建宿主时用最新的值，但它们变了不用重建宿主
-  const latest = useRef({ theme, artifact, onPageError, onTicket })
-  latest.current = { theme, artifact, onPageError, onTicket }
+  const latest = useRef({ theme, artifact, onPageError, onTicket, onPeers })
+  latest.current = { theme, artifact, onPageError, onTicket, onPeers }
   const [retry, setRetry] = useState(0)
 
   // 1. 票据。看最新版时按“已知的最新版本号”找记着的票据；作品信息更新了（来了新版本）不自动换，
@@ -80,7 +100,8 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     const iframe = ref.current
     if (!ticket || !iframe) return
     const a = latest.current.artifact
-    const adapter = createHttpAdapter({ artifactId: a.id, workspaceId: a.workspace_id || store.ws, ...(EMBED_AUTH ? { fetch: authedFetch } : {}) })
+    const adapter = createHttpAdapter({ artifactId: a.id, workspaceId: a.workspace_id || store.ws, ...embedOpts() })
+    const caps = capabilityInfo(a.capabilities)
     const h = createArtifactHost({
       iframe,
       channel: ticket.channel,
@@ -88,16 +109,24 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
       info: {
         artifact: { id: a.id, title: a.title, version: ticket.version, live: version === null || ticket.version === a.live_version },
         theme: latest.current.theme,
-        capabilities: Object.keys(a.capabilities ?? {}),
         viewer: { id: me.user.id, name: me.user.name, kind: 'user', avatar: me.user.avatar ?? null, role },
+        // 声明的能力和 db 集合的规则、databases 的库；agent 的目标、服务器有没有模型（M1 的服务器没有这两个字段：拿不到 agent、sample）
+        ...caps,
+        agent: hostPerson(a.agent),
+        features: a.features,
       },
       onPageError: (e) => latest.current.onPageError?.({ ...e, at: Date.now() }),
     })
     host.current = h
     iframe.src = ticket.url
+    // 顶栏的“正在看的人”：和页面共用这个宿主的房间连接
+    const peers = caps.capabilities.includes('room') && latest.current.onPeers ? (p: Peer[]) => latest.current.onPeers?.(p) : null
+    const offPeers = peers ? h.onPeers(peers) : null
     return () => {
+      offPeers?.()
       h.dispose()
       if (host.current === h) host.current = null
+      if (peers) latest.current.onPeers?.(null)
     }
   }, [ticket]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -106,11 +135,17 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     host.current?.setTheme(theme)
   }, [theme])
 
-  // 4. 工作区 SSE：状态变化、评论变化
+  // 4. 工作区 SSE：状态、记录（db 的行）、评论的变化；工作区数据库的变化（宿主只推给订阅了那个库的页面）
   useEffect(() => {
     const offs = [
       store.on('artifact.state', (d) => {
         if (d?.page_id === artifact.id) host.current?.pushState(stateChangeFromEvent(d))
+      }),
+      store.on('artifact.db', (d) => {
+        if (d?.page_id === artifact.id) host.current?.pushDb(dbChangeFromEvent(d))
+      }),
+      store.on('db.changed', (d) => {
+        if (typeof d?.db_id === 'string') host.current?.pushDatabase(d.db_id, d.seq)
       }),
       ...COMMENT_EVENTS.map((e) =>
         store.on(e, (d) => {

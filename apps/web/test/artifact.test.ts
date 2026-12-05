@@ -1,6 +1,8 @@
-// 作品页面的纯函数（src/artifact/util.ts）
-import { describe, expect, it } from 'vitest'
-import { anchorSummary, errorReport, fullOf, fullPath, importType, ticketFresh, titleFromFile, toMs, versionLabel } from '../src/artifact/util'
+// 作品页面的纯函数（src/artifact/util.ts）和“更多 → 能力”的列表（src/artifact/caps.ts）
+import { afterAll, describe, expect, it } from 'vitest'
+import { describeCapabilities } from '../src/artifact/caps'
+import { anchorSummary, errorReport, fullOf, fullPath, importType, requestOf, threadAnchorLabel, ticketFresh, titleFromFile, toMs, versionLabel, viewersOf } from '../src/artifact/util'
+import { setLocale } from '../src/i18n'
 
 describe('toMs', () => {
   it('keeps milliseconds and converts seconds', () => {
@@ -109,5 +111,82 @@ describe('full-screen route', () => {
     expect(fullOf('/p/abc/full?version=2')).toEqual({ id: 'abc', version: 2 })
     expect(fullOf('/p/abc')).toBeNull()
     expect(fullOf('/p/abc/fuller')).toBeNull()
+  })
+})
+
+describe('page requests in the comments (requestOf / threadAnchorLabel)', () => {
+  it('recognises request anchors and returns their data', () => {
+    expect(requestOf({ data: { kind: 'request', data: { color: 'blue' } } })).toEqual({ data: { color: 'blue' } })
+    expect(requestOf({ data: { kind: 'request' } })).toEqual({ data: null })
+    expect(requestOf({ data: { kind: 'note', data: 1 } })).toBeNull()
+    expect(requestOf({ data: 'request' })).toBeNull()
+    expect(requestOf(null)).toBeNull()
+    expect(requestOf({ start: 'x' })).toBeNull()
+  })
+  it('a request shows the summary of its data (nothing without data); other anchors as before', () => {
+    expect(threadAnchorLabel({ data: { kind: 'request', data: { color: 'blue' } } })).toBe('{"color":"blue"}')
+    expect(threadAnchorLabel({ data: { kind: 'request', data: { label: '第 3 行' } } })).toBe('第 3 行')
+    expect(threadAnchorLabel({ data: { kind: 'request', data: null } })).toBeNull()
+    expect(threadAnchorLabel({ data: { label: '第三张卡片', selector: '#c3' } })).toBe('第三张卡片')
+    expect(threadAnchorLabel(null)).toBeNull()
+  })
+})
+
+describe('viewersOf', () => {
+  const p = (id: string, name: string, kind = 'user') => ({ conn: id + Math.random(), person: { id, name, kind } })
+  it('one entry per person, without me, in join order', () => {
+    const peers = [p('u2', 'Bob'), p('u1', 'Me'), p('u3', 'Cat'), p('u2', 'Bob'), p('u1', 'Me'), p('a1', 'Claude', 'agent')]
+    expect(viewersOf(peers, 'u1').map((x) => x.name)).toEqual(['Bob', 'Cat', 'Claude'])
+  })
+  it('an agent with the same id as me is someone else; empty ids are skipped', () => {
+    expect(viewersOf([p('u1', 'Bot', 'agent'), p('', 'Nobody')], 'u1').map((x) => x.name)).toEqual(['Bot'])
+  })
+})
+
+describe('describeCapabilities', () => {
+  afterAll(() => setLocale('zh', { persist: false }))
+  const declared = {
+    sample: {},
+    user: {},
+    db: { collections: { signups: { read: 'all', write: 'own' }, config: { read: 'editors', write: 'none' }, odd: { read: 'sometimes' } } },
+    telepathy: {},
+    databases: { ids: ['db1', 'db2'], write: true },
+    agent: { name: 'Claude' },
+    room: {},
+  }
+  it('known capabilities first in a fixed order, unknown ones last', () => {
+    setLocale('zh', { persist: false })
+    expect(describeCapabilities(declared).map((c) => c.name)).toEqual(['user', 'db', 'room', 'databases', 'agent', 'sample', 'telepathy'])
+    expect(describeCapabilities(['state', 'user']).map((c) => c.name)).toEqual(['user', 'state'])
+    expect(describeCapabilities(null)).toEqual([])
+  })
+  it('spells out collections, databases, the agent and whether sample works (zh)', () => {
+    setLocale('zh', { persist: false })
+    const items = describeCapabilities(declared, { agent: { name: 'Claude' }, sample: false, dbTitle: (id) => (id === 'db1' ? '任务库' : null) })
+    const by = (n: string) => items.find((c) => c.name === n)!
+    expect(by('db').lines).toEqual([
+      { label: 'signups', code: true, text: '能看作品的人都能读；谁都能新建，只能改、删自己建的' },
+      { label: 'config', code: true, text: '有编辑权限的人才能读；页面不能写' },
+      { label: 'odd', code: true, text: '读："sometimes"；写：—' },
+    ])
+    expect(by('databases').text).toContain('读写')
+    expect(by('databases').lines).toEqual([{ label: '任务库', text: 'db1' }, { label: 'db2', code: true }])
+    expect(by('agent').text).toContain('Claude')
+    expect(by('agent').note).toBeUndefined()
+    expect(by('sample').note).toBe('服务器没配置模型，现在用不了。')
+    expect(by('telepathy')).toMatchObject({ title: null, text: '这个版本的网页不认识这个能力。' })
+    // 找不到 agent：写出指定的名字和用不了的原因
+    const missing = describeCapabilities({ agent: { name: 'Claude' } }, { agent: null })[0]
+    expect(missing.lines).toEqual([{ label: '指定的 agent：Claude' }])
+    expect(missing.note).toBe('现在找不到能接请求的 agent，页面里用不了。')
+    expect(describeCapabilities({ db: {} })[0].text).toBe('没有列出集合，页面读写不了。')
+  })
+  it('English', () => {
+    setLocale('en', { persist: false })
+    const items = describeCapabilities(declared, { agent: { name: 'Claude' }, sample: true })
+    expect(items.find((c) => c.name === 'db')!.lines[0].text).toBe('anyone who can see the artifact can read; anyone can add rows, but only change or delete their own')
+    expect(items.find((c) => c.name === 'room')!.title).toBe('Who’s here')
+    expect(items.find((c) => c.name === 'sample')!.note).toBeUndefined()
+    expect(items.find((c) => c.name === 'databases')!.text).toMatch(/^Reads and writes/)
   })
 })

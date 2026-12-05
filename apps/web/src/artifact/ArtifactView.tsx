@@ -1,5 +1,7 @@
-// 作品页（docs/m1-contract.md §7）：顶栏（图标、可改的标题、版本标记和版本列表、页面报错、评论、分享、更多）+ 全高的沙箱 iframe + 右侧评论栏。
+// 作品页（docs/m1-contract.md §7、docs/m2-contract.md §7）：顶栏（图标、可改的标题、版本标记和版本列表、正在看的人、页面报错、评论、分享、
+// 更多）+ 全高的沙箱 iframe + 右侧评论栏（页面发来的请求带“来自页面”）。“更多 → 能力”列出作品声明的能力。
 // 另有 ArtifactFull：/p/{id}/full，只有 iframe 和宿主桥（新标签页全屏打开）。
+import { capabilityInfo, type Peer } from '@open-agent-docs/artifact-runtime/host'
 import { CommentsPanel, usePageComments } from '@open-agent-docs/editor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, authHeaders, client, type Me, type Person, type Thread } from '../api'
@@ -14,9 +16,11 @@ import { usePages, type PageStore } from '../store'
 import { t } from '../strings'
 import { EMBED_AUTH } from '../token'
 import { archiveUrl, getArtifact, listVersions, restoreVersion, type Artifact, type ArtifactVersion, type Ticket, type VersionEvent } from './api'
+import { describeCapabilities } from './caps'
 import { ArtifactFrame, type PageError } from './frame'
 import { Popover } from './Popover'
-import { anchorSummary, errorReport, fullPath, toMs, versionLabel } from './util'
+import { errorReport, fullPath, requestOf, threadAnchorLabel, toMs, versionLabel } from './util'
+import { Viewers } from './Viewers'
 import './artifact.css'
 
 export interface ArtifactViewProps {
@@ -30,6 +34,10 @@ export interface ArtifactViewProps {
 
 const NO_AUTHORS: Record<string, Person> = {}
 const MAX_ERRORS = 100
+/** 换了宿主（新的房间连接）以后，上一次的“正在看的人”最多留多久 */
+const PEERS_GRACE_MS = 5000
+
+type PopKind = 'versions' | 'more' | 'errors' | 'share' | 'caps'
 
 /** 拉作品信息；404 → missing。开着时被删了（侧栏、别人、agent）也算 missing */
 function useArtifact(id: string, store: PageStore) {
@@ -106,7 +114,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
   const [newer, setNewer] = useState<VersionEvent | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [errors, setErrors] = useState<PageError[]>([])
-  const [pop, setPop] = useState<{ kind: 'versions' | 'more' | 'errors' | 'share'; at: DOMRect } | null>(null)
+  const [pop, setPop] = useState<{ kind: PopKind; at: DOMRect } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef(0)
   const say = (s: string) => {
@@ -127,7 +135,20 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
   }, [wantThread])
   const people = usePeople(store.ws, me, NO_AUTHORS, threads)
   const openCount = threads.filter((x) => !x.resolved_at).length
-  const anchorLabel = useCallback((th: Thread) => anchorSummary((th.anchor as { data?: unknown } | null | undefined)?.data), [])
+  const anchorLabel = useCallback((th: Thread) => threadAnchorLabel(th.anchor), [])
+  // 页面发来的请求（docs/m2-contract.md §4）：标“来自页面”，解决了标“已完成”
+  const threadTag = useCallback((th: Thread) => (requestOf(th.anchor) ? t(th.resolved_at ? 'artRequestDone' : 'artFromPage') : null), [])
+
+  // ---- 正在看的人（作品声明了 room 时）：换宿主时先留着上一次的，新的连接一直没给名单才清掉 ----
+  const hasRoom = useMemo(() => capabilityInfo(artifact?.capabilities).capabilities.includes('room'), [artifact?.capabilities])
+  const [peers, setPeers] = useState<Peer[]>([])
+  const peersTimer = useRef(0)
+  const onPeers = useCallback((list: Peer[] | null) => {
+    clearTimeout(peersTimer.current)
+    if (list) setPeers(list)
+    else peersTimer.current = window.setTimeout(() => setPeers([]), PEERS_GRACE_MS)
+  }, [])
+  useEffect(() => () => clearTimeout(peersTimer.current), [])
 
   useEffect(() => {
     document.title = (title || t('untitled')) + ' · ' + t('appName')
@@ -212,7 +233,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
   if (missing) return <Missing />
 
   const shown: ArtifactVersion | null = version === null ? (artifact?.version ?? (artifact ? { seq: artifact.live_version, created_at: 0 } : null)) : (viewed ?? { seq: version, created_at: 0 })
-  const toggle = (kind: 'versions' | 'more' | 'errors' | 'share') => (e: React.MouseEvent<HTMLElement>) => {
+  const toggle = (kind: PopKind) => (e: React.MouseEvent<HTMLElement>) => {
     // 位置要马上量：setPop 的函数可能晚一点才跑，那时 currentTarget 已经是 null
     const at = e.currentTarget.getBoundingClientRect()
     setPop((p) => (p?.kind === kind ? null : { kind, at }))
@@ -243,6 +264,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
           )}
         </div>
         <div className="topbar-right">
+          {hasRoom && <Viewers peers={peers} me={me.user.id} />}
           {errors.length > 0 && (
             <button className={'topbar-btn art-errors-btn' + (pop?.kind === 'errors' ? ' is-on' : '')} onClick={toggle('errors')} data-tool="page-errors" title={t('artErrors')}>
               <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
@@ -294,7 +316,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
       <div className="page-body">
         <div className="art-stage">
           {artifact ? (
-            <ArtifactFrame artifact={artifact} version={version} me={me} role={role} store={store} reloadKey={reloadKey} onPageError={onPageError} onTicket={onTicket} />
+            <ArtifactFrame artifact={artifact} version={version} me={me} role={role} store={store} reloadKey={reloadKey} onPageError={onPageError} onTicket={onTicket} onPeers={onPeers} />
           ) : error ? (
             <div className="art-frame-error" role="alert">
               <p>{t('artLoadFailed', { msg: error })}</p>
@@ -338,6 +360,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
             canWrite
             composer
             anchorLabel={anchorLabel}
+            threadTag={threadTag}
             emptyText={t('artCommentsEmpty')}
             docVersion={0}
             onClose={() => {
@@ -418,6 +441,9 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
           >
             {t('artReload')}
           </button>
+          <button role="menuitem" data-action="capabilities" onClick={() => setPop({ kind: 'caps', at: pop.at })}>
+            {t('artCaps')}
+          </button>
           {canWrite && (
             <>
               <div className="menu-sep" />
@@ -428,6 +454,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
           )}
         </Popover>
       )}
+      {pop?.kind === 'caps' && artifact && <CapsPop anchor={pop.at} artifact={artifact} store={store} onClose={closePop} />}
       {pop?.kind === 'share' && <ShareDialog pageId={pageId} canWrite={canWrite} anchor={pop.at} onClose={closePop} artifact />}
     </div>
   )
@@ -521,6 +548,50 @@ function VersionsPop({ anchor, artifact, viewing, onPick, onClose }: { anchor: D
             </button>
           ))}
         </div>
+      )}
+    </Popover>
+  )
+}
+
+/** 更多 → 能力：作品声明的能力，只读，每个一句说明和具体设置（docs/m2-contract.md §7） */
+function CapsPop({ anchor, artifact, store, onClose }: { anchor: DOMRect; artifact: Artifact; store: PageStore; onClose: () => void }) {
+  useLocale()
+  const pages = usePages(store)
+  const items = useMemo(() => {
+    const titles = new Map(pages.map((p) => [p.id, p.title]))
+    return describeCapabilities(artifact.capabilities, { agent: artifact.agent, sample: !!artifact.features?.sample, dbTitle: (id) => titles.get(id) })
+  }, [artifact, pages])
+  return (
+    <Popover anchor={anchor} onClose={onClose} label={t('artCaps')} className="art-caps" align="right">
+      <div className="art-pop-head">
+        <b>{t('artCaps')}</b>
+        <span className="muted">{items.length ? t('artCapsHint') : t('artCapsEmpty')}</span>
+      </div>
+      {items.length > 0 && (
+        <ul className="art-caps-list">
+          {items.map((c) => (
+            <li key={c.name} className="art-cap" data-cap={c.name}>
+              <div className="art-cap-head">
+                <span className="art-cap-title">{c.title ?? c.name}</span>
+                <code className="art-cap-name">{c.name}</code>
+              </div>
+              <div className="art-cap-text">{c.text}</div>
+              {c.lines.length > 0 && (
+                <ul className="art-cap-lines">
+                  {c.lines.map((l, i) => (
+                    <li key={i}>
+                      <span className={'art-cap-label' + (l.code ? ' is-code' : '') + (l.text ? '' : ' is-whole')} title={l.label}>
+                        {l.label}
+                      </span>
+                      {l.text && <span className="muted">{l.text}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {c.note && <div className="art-cap-note">{c.note}</div>}
+            </li>
+          ))}
+        </ul>
       )}
     </Popover>
   )

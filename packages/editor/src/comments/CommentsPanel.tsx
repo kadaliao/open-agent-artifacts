@@ -64,6 +64,8 @@ interface Props {
   composer?: boolean
   /** 评论串锚点的一行摘要（作品上的锚点是页面自己存的 JSON）：给了字符串就显示在引用的位置 */
   anchorLabel?: (thread: Thread) => string | null | undefined
+  /** 评论串的小标记，放在锚点摘要前面（比如作品页面发来的请求：“来自页面”）；串解决了换成完成的颜色 */
+  threadTag?: (thread: Thread) => string | null | undefined
   /** 没有评论时的提示（默认是“选中正文里的文字……”） */
   emptyText?: string
 }
@@ -153,6 +155,7 @@ function Panel(p: Props) {
             active={th.id === p.active}
             lost={!!threadAnchor(th).start && !!p.editor && !threadRange(p.editor, th.id)}
             anchorText={p.anchorLabel?.(th) ?? null}
+            tag={p.threadTag?.(th) ?? null}
             me={p.me}
             candidates={p.candidates}
             nameOf={p.nameOf}
@@ -174,6 +177,7 @@ interface CardProps {
   active: boolean
   lost: boolean
   anchorText: string | null
+  tag: string | null
   me: Me
   candidates: Candidate[]
   nameOf: (kind: string, id: string) => string
@@ -182,7 +186,7 @@ interface CardProps {
   onActivate: () => void
 }
 
-const ThreadCard = memo(function ThreadCard({ thread, active, lost, anchorText, me, candidates, nameOf, canWrite, reload, onActivate }: CardProps) {
+const ThreadCard = memo(function ThreadCard({ thread, active, lost, anchorText, tag, me, candidates, nameOf, canWrite, reload, onActivate }: CardProps) {
   useLocale()
   const client = useOadClient()
   const a = threadAnchor(thread)
@@ -196,10 +200,14 @@ const ThreadCard = memo(function ThreadCard({ thread, active, lost, anchorText, 
   return (
     <div className={'oad-thread' + (active ? ' oad-is-active' : '') + (resolved ? ' oad-is-resolved' : '')} data-thread-id={thread.id} onClick={onActivate}>
       <div className="oad-thread-top">
+        {tag && <span className="oad-thread-tag">{tag}</span>}
         {anchorText ? (
           <div className="oad-thread-quote oad-is-anchor" title={anchorText}>
             {anchorText}
           </div>
+        ) : tag ? (
+          // 有标记、没有摘要：标记就够了，不再写“整页评论”
+          <span className="oad-thread-fill" />
         ) : a.start ? (
           <div className={'oad-thread-quote' + (lost ? ' oad-is-lost' : '')} title={lost ? t('anchorLost') : undefined}>
             {a.quote || '…'}

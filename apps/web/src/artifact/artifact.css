@@ -115,6 +115,14 @@
 .art-narrow {
   display: none !important;
 }
+/* 正在看的人（.presence / .avatars 是文档页顶栏那一套）：新来的人轻轻弹出来 */
+.art-viewers .avatar {
+  animation: oad-pop 0.16s ease-out;
+}
+.art-viewers img.avatar {
+  object-fit: cover;
+  background: var(--oad-bg-3);
+}
 
 /* ---------- 提示条 ---------- */
 .art-notice {
@@ -395,6 +403,81 @@
   word-break: break-all;
 }
 
+/* 更多 → 能力 */
+.art-caps {
+  width: 400px;
+  max-height: min(80vh, 680px);
+}
+.art-caps-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 4px 4px;
+  list-style: none;
+}
+.art-cap {
+  padding: 8px 8px 9px;
+  border-top: 1px solid var(--oad-line);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.art-cap-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 1px;
+}
+.art-cap-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.art-cap-name {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--oad-bg-2);
+  color: var(--oad-fg-2);
+  font: 11px/17px var(--oad-mono);
+}
+.art-cap-text {
+  color: var(--oad-fg-2);
+}
+/* 名字一列对齐，说明一列；只有名字的那行占满两列 */
+.art-cap-lines {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: fit-content(45%) 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: baseline;
+}
+.art-cap-lines li {
+  display: contents;
+}
+.art-cap-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.art-cap-label.is-code {
+  font: 11.5px/1.55 var(--oad-mono);
+}
+.art-cap-label.is-whole {
+  grid-column: 1 / -1;
+}
+.art-cap-lines .muted {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.art-cap-note {
+  margin-top: 4px;
+  color: var(--warn);
+}
+
 /* ---------- 全屏（/p/{id}/full） ---------- */
 .art-full {
   position: fixed;
@@ -455,7 +538,8 @@
     max-width: calc(100vw - 16px);
   }
   .art-versions,
-  .art-errors-pop {
+  .art-errors-pop,
+  .art-caps {
     width: calc(100vw - 16px);
   }
 }
@@ -468,7 +552,8 @@
 @media (prefers-reduced-motion: reduce) {
   .art-frame-loading,
   .page.is-artifact .oad-comments,
-  .art-newer {
+  .art-newer,
+  .art-viewers .avatar {
     animation: none;
   }
 }

@@ -1,4 +1,5 @@
-// 作品页面用的纯函数：版本标记、锚点摘要、票据是否还能用、页面报错的文字、上传文件的类型。不碰 DOM，单元测试在 test/artifact.test.ts。
+// 作品页面用的纯函数：版本标记、锚点摘要（含页面发来的请求）、顶栏正在看的人、票据是否还能用、页面报错的文字、上传文件的类型。
+// 不碰 DOM，单元测试在 test/artifact.test.ts。
 
 /** 服务器的时间戳：现有接口是毫秒；秒级的（比秒级票据的 exp 习惯写法）也认，小于 1e12 的当秒 */
 export const toMs = (t: number | null | undefined): number => (!t ? 0 : t < 1e12 ? t * 1000 : t)
@@ -49,6 +50,43 @@ export function anchorSummary(data: unknown, max = 80): string | null {
   }
   s = oneLine(s)
   return s ? clip(s, max) : null
+}
+
+/**
+ * 页面发来的请求（docs/m2-contract.md §4）：评论串的锚点是 `{ data: { kind: 'request', data } }`。
+ * 是请求就给出它带的 data（没带是 null），不是返回 null。
+ */
+export function requestOf(anchor: unknown): { data: unknown } | null {
+  const d = (anchor as { data?: unknown } | null | undefined)?.data
+  if (!d || typeof d !== 'object' || Array.isArray(d) || (d as { kind?: unknown }).kind !== 'request') return null
+  return { data: (d as { data?: unknown }).data ?? null }
+}
+
+/** 评论串锚点在评论栏里的一行摘要：页面发来的请求用它带的 data（没带就不显示），别的用页面存的 anchor.data */
+export function threadAnchorLabel(anchor: unknown): string | null {
+  const r = requestOf(anchor)
+  return anchorSummary(r ? r.data : (anchor as { data?: unknown } | null | undefined)?.data)
+}
+
+export interface ViewerLike {
+  id: string
+  name: string
+  kind?: string
+  avatar?: string | null
+}
+
+/**
+ * 房间里的连接（`{ conn, person }`）→ 顶栏上显示的人：同一个人开了几个标签页只算一次；自己不显示
+ * （和文档页顶栏的“正在看”一样，自己不算在头像里）；按进房间的先后，没有 id 的跳过。
+ */
+export function viewersOf<P extends ViewerLike>(peers: readonly { person: P }[], me: string): P[] {
+  const seen = new Map<string, P>()
+  for (const { person: p } of peers) {
+    if (!p?.id || (p.id === me && p.kind !== 'agent')) continue
+    const k = (p.kind === 'agent' ? 'a:' : 'u:') + p.id
+    if (!seen.has(k)) seen.set(k, p)
+  }
+  return [...seen.values()]
 }
 
 export interface TicketLike {
