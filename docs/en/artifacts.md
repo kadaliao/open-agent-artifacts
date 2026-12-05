@@ -18,7 +18,7 @@ MCP tools (see [Agents](agents.md)):
 | `edit_artifact` | Small changes: replace original text (each `old_text` must occur exactly once; if one doesn't match, nothing is applied) |
 | `read_artifact` | Summary and file text (in line ranges) |
 | `declare_capabilities` | Declare the capabilities the page uses |
-| `artifact_state` | Read and write shared state |
+| `artifact_state` | Read and write shared state, not bound by the write rules |
 | `artifact_db` | Read and write the artifact's db (`list` / `get` / `insert` / `update` / `replace` / `delete`), ignoring collection rules |
 | `artifact_versions` | Version list; `restore_version` restores one |
 
@@ -48,7 +48,7 @@ capability (`null` if not declared), `oaa.on('theme', …)`. The full types are 
 | Capability | Declaration | What it does |
 | --- | --- | --- |
 | `user` | `{}` | The person viewing the page |
-| `state` | `{}` | Shared state: key-value, synced live, with revisions |
+| `state` | `{}` or `{ write, rules: { prefix: rule } }` | Shared state: key-value, synced live, with revisions; who may write is set per key prefix |
 | `comments` | `{}` | Comments on the page |
 | `assets` | `{}` | Upload images and files |
 | `downloads` | `{}` | Let the browser download files the page makes |
@@ -57,6 +57,38 @@ capability (`null` if not declared), `oaa.on('theme', …)`. The full types are 
 | `databases` | `{ ids: [database], write: false }` | Read (and with `write: true`, change) databases in the workspace |
 | `agent` | `{}` or `{ name }` | Send requests from the page to an agent |
 | `sample` | `{}` | Have the server's configured model write some text (needs `OAD_LLM_*`) |
+
+### state
+
+Keys are 1–256 characters and values any JSON (≤ 256 KB serialized); an artifact holds at most 10,000 keys and
+`OAD_STATE_MAX_MB` in total (32 MB by default). An entry is `{ key, value, rev, created_by, updated_at, updated_by }`;
+`created_by` is whoever created the key (deleting and writing it again counts as creating it anew).
+
+**Write rules**: the declaration says, per key prefix, who may write; without rules only people who can edit the artifact
+may write:
+
+```json
+{ "state": { "write": "editors", "rules": { "votes/": "own", "chat/": "all" } } }
+```
+
+A key uses the rule of the longest matching prefix in `rules` (`""` is a prefix too and matches every key); if none matches,
+`write` (default `editors`). `editors`: only people who can edit the artifact (workspace role editor and up) may create,
+change or delete; `own`: anyone who can see the artifact may create the key, but an existing key can be changed or deleted only
+by whoever created it (not even editors), and once deleted anyone may create it again; `all`: anyone who can see the artifact
+may write any key. The old forms `{}` and `["state"]` still work and mean all defaults. Only these three values are accepted,
+prefixes are at most 200 characters and there are at most 50 rules; anything else is a 400. A write that breaks a rule gets
+403 `forbidden` (`error.message` names the rule), `not_granted` in the page. Agents are not bound by the write rules
+(read-only agents can only read).
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/v1/artifacts/{id}/state?prefix=` | Entries whose key starts with `prefix`, sorted by key: `{ entries }` |
+| `GET /api/v1/artifacts/{id}/state/{key}` | One entry (URL-encode the key) |
+| `PUT /api/v1/artifacts/{id}/state/{key}` | Write `{ value, if_rev? }`: a mismatched `if_rev` is 409 `rev_conflict` (`error.current` is the entry now), `if_rev: 0` means it must be new |
+| `DELETE /api/v1/artifacts/{id}/state/{key}` | Delete (`?if_rev=`); deleting a missing key succeeds |
+
+Every change sends `artifact.state` on the workspace event stream (`{ page_id, key, rev, by, created_by?, value?, deleted? }`,
+with the value when it is small).
 
 ### db
 
@@ -119,7 +151,8 @@ whether a model is configured. `OAD_LLM_API_KEY` is only sent in the upstream re
 
 ### Public links
 
-When an artifact is shared by public link, the page can use `user` (a visitor), `state` (read-only) and `db`: only
+When an artifact is shared by public link, the page can use `user` (a visitor), `state` (read-only; entries don't say who
+created or wrote them) and `db`: only
 collections with `read: all` can be read, through `GET /s/{token}/_/db/{collection}?page={artifact}` and
 `GET /s/{token}/_/db/{collection}/{row}?page={artifact}`; rows don't say who created or changed them, and nothing can be
 written.
@@ -137,7 +170,8 @@ written.
   is `SameSite=Lax`, so requests from an opaque origin don't carry it.
 - The page talks to its host (the app page) only through `postMessage`; the host only answers its own iframe with the ticket's
   channel id and checks declared capabilities. The server checks declarations for state, assets, db, room, sample and page
-  requests too (agents calling the API aren't limited by the declaration).
+  requests too (agents calling the API aren't limited by the declaration), and checks writes to shared state and db against
+  the declared rules.
 - Files read through the API (`/artifacts/{id}/files/…`) are always attachments with `nosniff`; HTML and JS are served as
   `text/plain`.
 

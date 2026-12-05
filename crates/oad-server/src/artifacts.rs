@@ -598,7 +598,8 @@ pub(crate) struct PutStateBody {
 
 /// 写一个键。
 #[utoipa::path(put, operation_id = "put_artifact_state", path = "/artifacts/{id}/state/{key}", tag = "artifacts",
-    description = "写一个键（rev 加一）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。\
+    description = "写一个键（rev 加一；新建时记下建的人 created_by）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。\
+网页会话按声明里 state 的写入规则（`write`、`rules`：editors / own / all，默认 editors），违反了 403 `forbidden`（`error.message` 说明是哪条规则）；agent 不受规则限制。\
 值太大、键太多、合计太大：413 too_large。",
     params(("id" = String, Path, description = "作品"), ("key" = String, Path, description = "键（网址编码）")),
     request_body = PutStateBody,
@@ -637,6 +638,7 @@ pub(crate) struct IfRevQuery {
 
 /// 删一个键。
 #[utoipa::path(delete, operation_id = "delete_artifact_state", path = "/artifacts/{id}/state/{key}", tag = "artifacts",
+    description = "删一个键（本来就没有也算成功）。写入规则和写一样：违反了 403 `forbidden`；if_rev 对不上 409 `rev_conflict`。",
     params(("id" = String, Path, description = "作品"), ("key" = String, Path, description = "键（网址编码）"), IfRevQuery),
     responses((status = 204), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody),
         (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]

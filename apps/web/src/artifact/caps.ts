@@ -1,5 +1,5 @@
 // “更多 → 能力”（docs/m2-contract.md §7）：作品的能力声明 → 只读列表，每个能力一句说明，带上具体设置
-// （db 的集合和读写规则、databases 的库名、agent 交给谁、sample 能不能用）。单元测试在 test/artifact.test.ts。
+// （state 的写入规则、db 的集合和读写规则、databases 的库名、agent 交给谁、sample 能不能用）。单元测试在 test/artifact.test.ts。
 import { t } from '../strings'
 
 export interface CapItem {
@@ -29,10 +29,11 @@ type Known = (typeof ORDER)[number]
 
 const READ = { all: 'capReadAll', own: 'capReadOwn', editors: 'capReadEditors', none: 'capReadNone' } as const
 const WRITE = { all: 'capWriteAll', own: 'capWriteOwn', editors: 'capWriteEditors', none: 'capWriteNone' } as const
+const STATE_WRITE = { all: 'capStateAll', own: 'capStateOwn', editors: 'capWriteEditors' } as const
 
 /** 一条规则的说明；不认识的值照原样写出来 */
-function rule(kind: 'read' | 'write', v: unknown): string {
-  const map: Record<string, Parameters<typeof t>[0]> = kind === 'read' ? READ : WRITE
+function rule(kind: 'read' | 'write' | 'state', v: unknown): string {
+  const map: Record<string, Parameters<typeof t>[0]> = kind === 'read' ? READ : kind === 'write' ? WRITE : STATE_WRITE
   if (typeof v === 'string' && Object.hasOwn(map, v)) return t(map[v])
   return t('capRuleRaw', { what: t(kind === 'read' ? 'capRead' : 'capWrite'), rule: v === undefined ? '—' : JSON.stringify(v) })
 }
@@ -55,8 +56,18 @@ function describe(name: Known, v: unknown, ctx: CapContext): CapItem {
   switch (name) {
     case 'user':
       return base('capUser', t('capUserText'))
-    case 'state':
-      return base('capState', t('capStateText'))
+    case 'state': {
+      // 写入规则（docs/m1-contract.md §9）：每个前缀一行（按前缀排），最后是没有前缀对得上时的 write（不写是 editors）
+      const s = obj(v)
+      const rules = Object.entries(obj(s.rules)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      const it = base('capState', t('capStateText'))
+      it.lines = rules.map(([p, r]) => (p ? { label: p, code: true, text: rule('state', r) } : { label: t('capStateAllKeys'), text: rule('state', r) }))
+      if (!Object.hasOwn(obj(s.rules), '')) {
+        const write = s.write == null ? t('capWriteEditors') + t('capStateDefault') : rule('state', s.write)
+        it.lines.push({ label: t(rules.length ? 'capStateOtherKeys' : 'capStateAllKeys'), text: write })
+      }
+      return it
+    }
     case 'comments':
       return base('capComments', t('capCommentsText'))
     case 'assets':

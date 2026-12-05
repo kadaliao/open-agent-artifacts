@@ -2588,6 +2588,7 @@ dependencies = [
  "postgres",
  "reqwest",
  "rmcp",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

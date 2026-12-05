@@ -1,9 +1,9 @@
 // M2 的五个能力（docs/m2-contract.md）：运行时 ↔ 宿主 ↔ 内存适配器。模拟的父窗口和 iframe（test/fakes.ts），端口是真的 MessageChannel。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AdapterError } from '../src/host/errors.ts'
-import { capabilityInfo, createArtifactHost, type ArtifactHost, type HostAdapter, type HostInfo } from '../src/host/host.ts'
+import { capabilityInfo, createArtifactHost, stateReadonlyFor, type ArtifactHost, type HostAdapter, type HostInfo } from '../src/host/host.ts'
 import type { DatabaseChange, OaaError, Peer, RoomMessage, RowChange } from '../src/oaa.d.ts'
-import type { Row } from '../src/types.ts'
+import type { Person, Row } from '../src/types.ts'
 import { alice, bob, claude, dbRow, frames, memoryAdapter, tick } from './fakes.ts'
 
 const artifact = { id: 'art1', title: 'Team', version: 2, live: true }
@@ -107,7 +107,7 @@ describe('提供哪些能力', () => {
     expect(await oaa.use('db')).not.toBeNull()
   })
 
-  it('capabilityInfo：声明（对象或数组）→ capabilities、db、databases', () => {
+  it('capabilityInfo：声明（对象或数组）→ capabilities、state 的写入规则、db、databases', () => {
     expect(
       capabilityInfo({
         state: {},
@@ -117,12 +117,18 @@ describe('提供哪些能力', () => {
       }),
     ).toEqual({
       capabilities: ['state', 'db', 'databases', 'agent'],
+      state: { write: 'editors', rules: {} },
       db: { signups: { read: 'all', write: 'own' } },
       databases: { ids: ['d1', '7'], write: true },
     })
-    expect(capabilityInfo(['state', 'room'])).toEqual({ capabilities: ['state', 'room'], db: null, databases: null })
-    expect(capabilityInfo(null)).toEqual({ capabilities: [], db: null, databases: null })
+    expect(capabilityInfo(['state', 'room'])).toEqual({ capabilities: ['state', 'room'], state: { write: 'editors', rules: {} }, db: null, databases: null })
+    expect(capabilityInfo(null)).toEqual({ capabilities: [], state: null, db: null, databases: null })
     expect(capabilityInfo({ databases: { ids: ['x'] } }).databases).toEqual({ ids: ['x'], write: false })
+    // 规则：不认识的按 editors 算
+    expect(capabilityInfo({ state: { write: 'all', rules: { 'votes/': 'own', 'x/': 'nope' } } }).state).toEqual({
+      write: 'all',
+      rules: { 'votes/': 'own', 'x/': 'editors' },
+    })
   })
 })
 
@@ -668,6 +674,53 @@ describe('sample', () => {
     expect(await code(llm.sample('x'))).toMatchObject({ code: 'failed', message: 'model failed' })
     next = new AdapterError('not_configured', 'no model', { status: 503 })
     expect(await code(llm.sample('x'))).toMatchObject({ code: 'unavailable' })
+  })
+})
+
+describe('共享状态的写入规则（state.write / state.rules）', () => {
+  const stateFor = async (viewer: Person, state: HostInfo['state']) => {
+    const { oaa } = await ready({ caps: ['state'], info: { viewer, state } })
+    return (await oaa.use('state'))!
+  }
+
+  it('readonly：只读成员 + 声明里没有 own / all → true；有 own / all、编辑者、不知道规则或角色 → false', async () => {
+    expect((await stateFor(bob, capabilityInfo({ state: {} }).state)).readonly).toBe(true)
+    expect((await stateFor(bob, { write: 'editors', rules: { 'config/': 'editors' } })).readonly).toBe(true)
+    expect((await stateFor(bob, capabilityInfo({ state: { rules: { 'votes/': 'own' } } }).state)).readonly).toBe(false)
+    expect((await stateFor(bob, { write: 'all', rules: {} })).readonly).toBe(false)
+    expect((await stateFor(alice, { write: 'editors', rules: {} })).readonly).toBe(false)
+    expect((await stateFor(bob, undefined)).readonly).toBe(false)
+    expect((await stateFor({ ...bob, role: null }, { write: 'editors', rules: {} })).readonly).toBe(false)
+    expect(stateReadonlyFor(bob, { write: 'editors', rules: { '': 'own' } })).toBe(false)
+    expect(stateReadonlyFor(bob, null)).toBe(false)
+  })
+
+  it('公开访客照旧只读：写 read_only', async () => {
+    const { oaa } = await ready({ caps: ['state'], readonly: true, info: { state: { write: 'all', rules: {} } } })
+    const state = (await oaa.use('state'))!
+    expect(state.readonly).toBe(true)
+    expect(await code(state.set('k', 1))).toMatchObject({ code: 'read_only' })
+  })
+
+  it('宿主不预先挡：写照样交给适配器，服务器的 403 forbidden → not_granted（带上是哪条规则）', async () => {
+    const mem = memoryAdapter()
+    const msg = '只有对作品有编辑权限的人能写状态 tally（声明里 state.write 是 editors）'
+    const adapter: HostAdapter = {
+      ...mem.adapter,
+      stateSet: async (k) => {
+        mem.calls.push(`set ${k}`)
+        throw new AdapterError('forbidden', msg, { status: 403 })
+      },
+      stateDelete: async () => {
+        throw new AdapterError('forbidden', msg, { status: 403 })
+      },
+    }
+    const { oaa } = await ready({ caps: ['state'], adapter, info: { viewer: bob, state: { write: 'editors', rules: {} } } })
+    const state = (await oaa.use('state'))!
+    expect(state.readonly).toBe(true)
+    expect(await code(state.set('tally', 1))).toMatchObject({ code: 'not_granted', message: msg })
+    expect(await code(state.delete('tally'))).toMatchObject({ code: 'not_granted', message: msg })
+    expect(mem.calls).toContain('set tally')
   })
 })
 

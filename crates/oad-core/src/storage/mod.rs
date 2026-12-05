@@ -341,14 +341,16 @@ pub trait Storage: Send + Sync + 'static {
     async fn state_get(&self, page_id: &str, key: &str) -> Result<Option<StateRow>>;
     /// 以 prefix 开头的（空串是全部），按 key 排。
     async fn state_list(&self, page_id: &str, prefix: &str) -> Result<Vec<StateRow>>;
-    /// 写一个键（rev 加一）。超过键数、总字节数上限：413 `too_large`。
+    /// 写一个键（rev 加一；新建时记下建的人）。超过键数、总字节数上限：413 `too_large`。
+    /// 给了 `w.owner` 而键已经有了、不是他建的：[`StateOutcome::NotOwner`]（先于 if_rev 检查）。
     async fn state_put(&self, page_id: &str, w: StateWrite) -> Result<StateOutcome>;
-    /// 删一个键；if_rev 给了要对上（0 = 必须不存在）。
+    /// 删一个键；if_rev 给了要对上（0 = 必须不存在）。owner 和 [`Storage::state_put`] 的一样。
     async fn state_delete(
         &self,
         page_id: &str,
         key: &str,
         if_rev: Option<i64>,
+        owner: Option<&str>,
     ) -> Result<StateOutcome>;
     /// 分享（按编号，撤销了的也给）。
     async fn share(&self, id: &str) -> Result<Option<Share>>;

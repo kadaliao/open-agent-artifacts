@@ -1382,7 +1382,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "读写作品的共享状态（页面里 state 能力用的那份数据，键 → JSON）。action：list（按 prefix 列出）、get（给 key）、set（给 key、value，可带 if_rev：只有现在的修订号是它才写，0 表示必须还不存在）、delete（给 key，可带 if_rev）。写入会实时推给打开着页面的人。"
+        description = "读写作品的共享状态（页面里 state 能力用的那份数据，键 → JSON）。action：list（按 prefix 列出）、get（给 key）、set（给 key、value，可带 if_rev：只有现在的修订号是它才写，0 表示必须还不存在）、delete（给 key，可带 if_rev）。agent 不受声明里 state 的写入规则限制（只读权限的 agent 只能读）。写入会实时推给打开着页面的人。"
     )]
     async fn artifact_state(
         &self,

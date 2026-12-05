@@ -380,19 +380,23 @@ func (m ArtifactFileList) MarshalJSON() ([]byte, error) {
 
 // ArtifactStateEvent 是接口里的一个模型（docs/openapi.json）。
 type ArtifactStateEvent struct {
-	By      Opt[ArtifactStateEventBy] `json:"by"`
-	Deleted Opt[bool]                 `json:"deleted"`
-	Key     Opt[string]               `json:"key"`
-	PageID  Opt[string]               `json:"page_id"`
-	Rev     Opt[int]                  `json:"rev"`
-	Value   Opt[any]                  `json:"value"`
+	By        Opt[ArtifactStateEventBy]        `json:"by"`
+	CreatedBy Opt[ArtifactStateEventCreatedBy] `json:"created_by"`
+	Deleted   Opt[bool]                        `json:"deleted"`
+	Key       Opt[string]                      `json:"key"`
+	PageID    Opt[string]                      `json:"page_id"`
+	Rev       Opt[int]                         `json:"rev"`
+	Value     Opt[any]                         `json:"value"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m ArtifactStateEvent) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 6)
+	o := make(map[string]any, 7)
 	if m.By.IsSet() {
 		o["by"] = m.By
+	}
+	if m.CreatedBy.IsSet() {
+		o["created_by"] = m.CreatedBy
 	}
 	if m.Deleted.IsSet() {
 		o["deleted"] = m.Deleted
@@ -421,6 +425,28 @@ type ArtifactStateEventBy struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m ArtifactStateEventBy) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.ID.IsSet() {
+		o["id"] = m.ID
+	}
+	if m.Kind.IsSet() {
+		o["kind"] = m.Kind
+	}
+	if m.Name.IsSet() {
+		o["name"] = m.Name
+	}
+	return json.Marshal(o)
+}
+
+// ArtifactStateEventCreatedBy 是接口里的一个模型（docs/openapi.json）。
+type ArtifactStateEventCreatedBy struct {
+	ID   Opt[string] `json:"id"`
+	Kind Opt[string] `json:"kind"`
+	Name Opt[string] `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactStateEventCreatedBy) MarshalJSON() ([]byte, error) {
 	o := make(map[string]any, 3)
 	if m.ID.IsSet() {
 		o["id"] = m.ID
@@ -3170,7 +3196,8 @@ const (
 
 // StateEntry 共享状态里的一条。
 type StateEntry struct {
-	Key string `json:"key"`
+	CreatedBy Opt[AuthorRef] `json:"created_by"`
+	Key       string         `json:"key"`
 	// Rev 这个键的修订号，从 1 起，每次写 +1
 	Rev       int64          `json:"rev"`
 	UpdatedAt int64          `json:"updated_at"`
@@ -3181,7 +3208,10 @@ type StateEntry struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m StateEntry) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 5)
+	o := make(map[string]any, 6)
+	if m.CreatedBy.IsSet() {
+		o["created_by"] = m.CreatedBy
+	}
 	o["key"] = m.Key
 	o["rev"] = m.Rev
 	o["updated_at"] = m.UpdatedAt

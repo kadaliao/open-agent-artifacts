@@ -569,6 +569,8 @@ pub struct StateRow {
     /// JSON 原文
     pub value: String,
     pub rev: i64,
+    /// 建这个键的人（删掉再建算新建）
+    pub created_by: Option<String>,
     pub updated_by: Option<String>,
     pub updated_at: i64,
 }
@@ -579,7 +581,10 @@ pub struct StateWrite {
     /// JSON 原文
     pub value: String,
     pub if_rev: Option<i64>,
+    /// 写的人（新建时也记成建的人）
     pub by: Option<String>,
+    /// 写入规则是 `own` 时：键已经有了的话，要是这个人建的（否则 [`StateOutcome::NotOwner`]）
+    pub owner: Option<String>,
     pub max_keys: i64,
     pub max_bytes: i64,
 }
@@ -591,6 +596,8 @@ pub enum StateOutcome {
     Done(Option<StateRow>),
     /// rev 对不上：现在的值（不存在是 None）。
     Conflict(Option<StateRow>),
+    /// 给了 owner，键却是别人建的：现在的值。什么都没改。
+    NotOwner(StateRow),
 }
 
 /// 作品 db 能力里的一行（存储里的样子）。

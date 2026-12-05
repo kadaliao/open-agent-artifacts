@@ -47,9 +47,11 @@
 
 - **先声明再用**：`publish_artifact(…, capabilities: {"state": {}, "user": {}})` 或 `declare_capabilities`。
   没声明的能力 `oaa.use()` 返回 `null`。
-- 能力：`user`（当前的人、成员列表）、`state`（共享状态：所有人看到同一份，实时同步）、`comments`（评论）、
+- 能力：`user`（当前的人、成员列表）、`state`（共享状态：所有人看到同一份，实时同步；默认只有对作品有编辑权限的人能写，
+  要让大家都能写就按键的前缀声明规则，如 `{"state": {"rules": {"votes/": "own"}}}`）、`comments`（评论）、
   `assets`（上传文件）、`downloads`（下载文件）。用法看 `artifact_guide(topic: "capabilities")` 或 `describe_capabilities`。
-- 页面在没有能力时也要能显示：`use()` 返回 `null`；公开链接的访客是只读的（`state.readonly === true`，写会失败）。
+- 页面在没有能力时也要能显示：`use()` 返回 `null`；公开链接的访客是只读的（`state.readonly === true`，写会失败）；
+  写入规则不让写的人写状态会抛 `not_granted`，要接住并提示。
 - 主题：`<html>` 上有 `data-theme="light"` 或 `"dark"`，跟着应用切换；CSS 用 `[data-theme="dark"] …` 写深色样式，
   JS 用 `oaa.on('theme', t => …)`。
 - 页面里没捕获的错误会显示给打开它的人，他们可以转给你；写代码时注意边界情况（空数据、网络失败）。
@@ -107,7 +109,11 @@
       document.getElementById('opts').onclick = async e => {
         const o = e.target.dataset.o
         if (!o || state.readonly) return
-        await state.set('votes/' + me.id, o)
+        try {
+          await state.set('votes/' + me.id, o)   // 键里是自己的 id：votes/ 的规则是 own，只能改自己那一票
+        } catch (err) {
+          document.getElementById('note').textContent = err.code === 'not_granted' ? '没有投票的权限' : '没投上：' + err.message
+        }
       }
       state.subscribe('votes/', refresh)
       if (state.readonly) document.getElementById('note').textContent = '只读：登录后才能投票'
@@ -118,5 +124,6 @@
 </html>
 ```
 
-发布：`publish_artifact(title: "午饭吃什么", files: [{ path: "index.html", content: … }], capabilities: { "state": {}, "user": {} })`。
-之后用 `artifact_state(artifact_id, action: "list", prefix: "votes/")` 读结果。
+发布：`publish_artifact(title: "午饭吃什么", files: [{ path: "index.html", content: … }], capabilities: { "state": { "rules": { "votes/": "own" } }, "user": {} })`。
+`votes/` 的规则是 `own`：能看作品的人都能投（建自己的 `votes/<id>`），只有建它的人能改、删，别人的票动不了；
+不写规则时共享状态只有对作品有编辑权限的人能写，只读成员投不了。之后用 `artifact_state(artifact_id, action: "list", prefix: "votes/")` 读结果。

@@ -4,6 +4,7 @@
 //!
 //! 页面在沙箱里跑：内容地址 `/c/{票据}/{路径}`，票据 `{作品}.{版本}.{看的人}.{过期}.{签名}` 只对那个作品的那个版本有效，
 //! 见 [`Core::artifact_ticket`]、[`Core::verify_ticket`]。共享状态是键 → JSON（带修订号 rev），见 [`Core::state_set`]。
+use crate::artifact_db::Rule;
 use crate::comments::AuthorRef;
 use crate::events::{Event, EventKind};
 use crate::model::*;
@@ -219,7 +220,10 @@ pub struct StateEntry {
     pub value: Value,
     /// 这个键的修订号，从 1 起，每次写 +1
     pub rev: i64,
+    /// 建这个键的人（删掉再建算新建；写入规则 `own` 按它判断；公开链接里是 null）
+    pub created_by: Option<AuthorRef>,
     pub updated_at: i64,
+    /// 最后写的人（公开链接里是 null）
     pub updated_by: Option<AuthorRef>,
 }
 
@@ -418,9 +422,10 @@ pub fn normalize_capabilities(v: &Value) -> Result<Value> {
             ));
         }
     }
-    // M2 的几个有自己的设置：检查并补全
+    // 有自己的设置的：检查并补全
     for (k, x) in out.iter_mut() {
         match k.as_str() {
+            "state" => *x = normalize_state(x)?,
             "db" => *x = crate::artifact_db::normalize_db(x)?,
             "databases" => *x = normalize_databases(x)?,
             "agent" => *x = normalize_agent(x)?,
@@ -432,6 +437,134 @@ pub fn normalize_capabilities(v: &Value) -> Result<Value> {
         return Err(Error::BadRequest("能力声明太大了".into()));
     }
     Ok(v)
+}
+
+/// `state` 的写入规则最多几条、前缀最长几个字符。
+const MAX_STATE_RULES: usize = 50;
+const MAX_STATE_PREFIX: usize = 200;
+
+/// `state`：`{ write?, rules? }`（都不写是 `{}`，等于全用默认）。`rules` 是键的前缀 → 规则，`write` 是没有前缀对得上时的规则
+/// （默认 editors）。规则只认 editors、own、all（agent 本来就不受限，没有 none）。只留这两项，`rules` 空的不留。
+fn normalize_state(v: &Value) -> Result<Value> {
+    fn rule(x: &Value) -> Option<&'static str> {
+        match x.as_str()? {
+            "editors" => Some("editors"),
+            "own" => Some("own"),
+            "all" => Some("all"),
+            _ => None,
+        }
+    }
+    let mut out = serde_json::Map::new();
+    match v.get("write") {
+        None | Some(Value::Null) => {}
+        Some(x) => {
+            let r = rule(x).ok_or_else(|| {
+                Error::BadRequest(format!("state.write 不认识：{x}（能用 editors、own、all）"))
+            })?;
+            out.insert("write".into(), json!(r));
+        }
+    }
+    match v.get("rules") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(m)) => {
+            if m.len() > MAX_STATE_RULES {
+                return Err(Error::BadRequest(format!(
+                    "state.rules 最多 {MAX_STATE_RULES} 条"
+                )));
+            }
+            let mut rules = serde_json::Map::new();
+            for (p, x) in m {
+                if p.chars().count() > MAX_STATE_PREFIX {
+                    return Err(Error::BadRequest(format!(
+                        "state.rules 的前缀最长 {MAX_STATE_PREFIX} 个字符"
+                    )));
+                }
+                let quoted = json!(p);
+                let r = rule(x).ok_or_else(|| {
+                    Error::BadRequest(format!(
+                        "state.rules 里前缀 {quoted} 的规则不认识：{x}（能用 editors、own、all）"
+                    ))
+                })?;
+                rules.insert(p.clone(), json!(r));
+            }
+            if !rules.is_empty() {
+                out.insert("rules".into(), Value::Object(rules));
+            }
+        }
+        Some(_) => {
+            return Err(Error::BadRequest(
+                "state.rules 要是对象：键的前缀 → 规则，如 {\"votes/\": \"own\"}".into(),
+            ));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// 一个状态键的写入规则是从声明的哪里来的（错误信息里说明是哪条）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StateRuleFrom {
+    /// `rules` 里的这个前缀
+    Prefix(String),
+    /// `write`
+    Write,
+    /// 都没写：默认的 editors
+    Default,
+}
+
+/// 写这个键用哪条规则：`rules` 里对得上的最长前缀；没有对得上的用 `write`；都没写是 editors。只会是 all、own、editors。
+pub fn state_rule(caps: &Value, key: &str) -> (Rule, StateRuleFrom) {
+    let parse = |v: &Value| match v.as_str() {
+        Some("all") => Rule::All,
+        Some("own") => Rule::Own,
+        _ => Rule::Editors,
+    };
+    let st = caps.get("state");
+    let best = st
+        .and_then(|s| s.get("rules"))
+        .and_then(Value::as_object)
+        .and_then(|m| {
+            m.iter()
+                .filter(|(p, _)| key.starts_with(p.as_str()))
+                .max_by_key(|(p, _)| p.len())
+        });
+    if let Some((p, r)) = best {
+        return (parse(r), StateRuleFrom::Prefix(p.clone()));
+    }
+    match st.and_then(|s| s.get("write")) {
+        Some(w) if !w.is_null() => (parse(w), StateRuleFrom::Write),
+        _ => (Rule::Editors, StateRuleFrom::Default),
+    }
+}
+
+/// 违反 editors 规则：说明是哪条规则。
+fn state_editors_only(key: &str, from: &StateRuleFrom) -> Error {
+    Error::Forbidden(match from {
+        StateRuleFrom::Prefix(p) => {
+            let p = json!(p);
+            format!(
+                "只有对作品有编辑权限的人能写状态 {key}（声明里 state.rules 的前缀 {p} 是 editors）"
+            )
+        }
+        StateRuleFrom::Write => {
+            format!("只有对作品有编辑权限的人能写状态 {key}（声明里 state.write 是 editors）")
+        }
+        StateRuleFrom::Default => format!(
+            "只有对作品有编辑权限的人能写状态 {key}（共享状态默认是 editors，声明里的 state.write、state.rules 可以放开）"
+        ),
+    })
+}
+
+/// 违反 own 规则（键是别人建的）：说明是哪条规则。
+fn state_not_owner(key: &str, from: &StateRuleFrom) -> Error {
+    Error::Forbidden(match from {
+        StateRuleFrom::Prefix(p) => {
+            let p = json!(p);
+            format!(
+                "状态 {key} 是别人建的，只有建它的人能改、删（声明里 state.rules 的前缀 {p} 是 own）"
+            )
+        }
+        _ => format!("状态 {key} 是别人建的，只有建它的人能改、删（声明里 state.write 是 own）"),
+    })
 }
 
 /// `databases`：`{ ids: [库的 page_id], write: bool }`。
@@ -743,14 +876,17 @@ async fn state_view(
     s: StateRow,
     cache: &mut HashMap<String, AuthorRef>,
 ) -> StateEntry {
-    let updated_by = match &s.updated_by {
+    let mut person = async |u: &Option<String>| match u {
         Some(u) => Some(core.author_ref(cache, u).await),
         None => None,
     };
+    let created_by = person(&s.created_by).await;
+    let updated_by = person(&s.updated_by).await;
     StateEntry {
         value: serde_json::from_str(&s.value).unwrap_or(Value::Null),
         key: s.key,
         rev: s.rev,
+        created_by,
         updated_at: s.updated_at,
         updated_by,
     }
@@ -782,6 +918,26 @@ impl Core {
             return Err(Error::Forbidden("只读权限".into()));
         }
         Ok(())
+    }
+
+    /// 共享状态的写入规则（声明里 state 的 write / rules，见 [`state_rule`]）。agent 不受限。
+    /// 规则是 own 时给出 Some(自己)：键已经有了的话要是自己建的（存储在写的同一个事务里查）。
+    fn state_write_check(
+        who: &Principal,
+        role: Role,
+        row: &ArtifactRow,
+        key: &str,
+    ) -> Result<(Option<String>, StateRuleFrom)> {
+        let (rule, from) = state_rule(&row.capabilities, key);
+        if who.kind == PrincipalKind::Agent {
+            return Ok((None, from));
+        }
+        match rule {
+            Rule::All => Ok((None, from)),
+            Rule::Own => Ok((Some(who.user_id.clone()), from)),
+            Rule::Editors if role.can_write() => Ok((None, from)),
+            _ => Err(state_editors_only(key, &from)),
+        }
     }
 
     /// 网页会话要求作品声明过这个能力；agent 不受限（可以先写数据再声明）。
@@ -1635,6 +1791,7 @@ impl Core {
     }
 
     /// 写一个键。if_rev 给了要对上（0 = 必须还不存在），对不上 409 `rev_conflict`（带 current）。
+    /// 网页会话按声明里的写入规则（[`state_rule`]），违反了 403 `forbidden`。
     pub async fn state_set(
         &self,
         id: &str,
@@ -1647,6 +1804,7 @@ impl Core {
         Self::take_part(who, role)?;
         Self::require_declared(who, &row, "state")?;
         check_key(key)?;
+        let (owner, from) = Self::state_write_check(who, role, &row, key)?;
         let lim = self.artifacts.limits();
         let raw = value.to_string();
         if raw.len() > lim.state_value_max {
@@ -1664,6 +1822,7 @@ impl Core {
                     value: raw,
                     if_rev,
                     by: Some(who.user_id.clone()),
+                    owner,
                     max_keys: lim.state_max_keys,
                     max_bytes: lim.state_max_bytes,
                 },
@@ -1672,15 +1831,16 @@ impl Core {
         match out {
             StateOutcome::Done(Some(s)) => {
                 let e = state_view(self, s, &mut HashMap::new()).await;
-                self.emit_state(&page, &e.key, e.rev, Some(&e.value), who);
+                self.emit_state(&page, &e.key, e.rev, Some(&e), who);
                 Ok(e)
             }
             StateOutcome::Done(None) => Err(Error::Internal("写状态没有结果".into())),
             StateOutcome::Conflict(cur) => Err(self.rev_conflict(key, cur).await),
+            StateOutcome::NotOwner(_) => Err(state_not_owner(key, &from)),
         }
     }
 
-    /// 删一个键（本来就没有也算成功）。
+    /// 删一个键（本来就没有也算成功）。写入规则和 [`Core::state_set`] 一样。
     pub async fn state_delete(
         &self,
         id: &str,
@@ -1692,13 +1852,19 @@ impl Core {
         Self::take_part(who, role)?;
         Self::require_declared(who, &row, "state")?;
         check_key(key)?;
-        match self.storage.state_delete(id, key, if_rev).await? {
+        let (owner, from) = Self::state_write_check(who, role, &row, key)?;
+        match self
+            .storage
+            .state_delete(id, key, if_rev, owner.as_deref())
+            .await?
+        {
             StateOutcome::Done(Some(s)) => {
                 self.emit_state(&page, key, s.rev, None, who);
                 Ok(())
             }
             StateOutcome::Done(None) => Ok(()),
             StateOutcome::Conflict(cur) => Err(self.rev_conflict(key, cur).await),
+            StateOutcome::NotOwner(_) => Err(state_not_owner(key, &from)),
         }
     }
 
@@ -1714,17 +1880,28 @@ impl Core {
         Error::coded(409, "rev_conflict", msg, json!({ "current": current }))
     }
 
-    /// `artifact.state` 事件：值序列化后 ≤ 8 KB 才带；删除时带 `deleted: true`。
-    fn emit_state(&self, page: &Page, key: &str, rev: i64, value: Option<&Value>, who: &Principal) {
+    /// `artifact.state` 事件：写入时带建的人（`created_by`），值序列化后 ≤ 8 KB 才带值；删除时带 `deleted: true`。
+    fn emit_state(
+        &self,
+        page: &Page,
+        key: &str,
+        rev: i64,
+        entry: Option<&StateEntry>,
+        who: &Principal,
+    ) {
         let mut data = json!({
             "page_id": page.id,
             "key": key,
             "rev": rev,
             "by": { "id": who.user_id, "name": who.name, "kind": who.kind },
         });
-        match value {
-            Some(v) if v.to_string().len() <= 8 << 10 => data["value"] = v.clone(),
-            Some(_) => {}
+        match entry {
+            Some(e) => {
+                data["created_by"] = json!(e.created_by);
+                if e.value.to_string().len() <= 8 << 10 {
+                    data["value"] = e.value.clone();
+                }
+            }
             None => data["deleted"] = json!(true),
         }
         self.events.emit(Event {
@@ -1905,6 +2082,48 @@ mod tests {
         assert_eq!(mime_for("a.png"), "image/png");
         assert!(mime_for("data.json").starts_with("application/json"));
         assert_eq!(mime_for("x.unknownext"), "application/octet-stream");
+    }
+
+    #[test]
+    fn state_rules() {
+        let caps = |s: Value| normalize_capabilities(&json!({ "state": s })).unwrap();
+        // 只留 write、rules；空的 rules 不留；不认识的值 400
+        assert_eq!(caps(json!({})), json!({ "state": {} }));
+        assert_eq!(
+            caps(json!({ "write": "all", "rules": {}, "x": 1 })),
+            json!({ "state": { "write": "all" } })
+        );
+        for bad in [
+            json!({ "write": "none" }),
+            json!({ "write": null, "rules": { "a": "nobody" } }),
+            json!({ "rules": "votes/" }),
+        ] {
+            assert!(
+                normalize_capabilities(&json!({ "state": bad })).is_err(),
+                "{bad}"
+            );
+        }
+        // 最长前缀；没有对得上的用 write；都没写是 editors
+        let c =
+            caps(json!({ "write": "own", "rules": { "a/": "all", "a/b/": "editors", "": "own" } }));
+        let rule = |k: &str| state_rule(&c, k);
+        assert_eq!(
+            rule("a/b/c"),
+            (Rule::Editors, StateRuleFrom::Prefix("a/b/".into()))
+        );
+        assert_eq!(rule("a/c"), (Rule::All, StateRuleFrom::Prefix("a/".into())));
+        assert_eq!(rule("z"), (Rule::Own, StateRuleFrom::Prefix("".into())));
+        let c = caps(json!({ "write": "all", "rules": { "votes/": "own" } }));
+        assert_eq!(state_rule(&c, "votes"), (Rule::All, StateRuleFrom::Write));
+        assert_eq!(
+            state_rule(&json!({ "state": {} }), "k"),
+            (Rule::Editors, StateRuleFrom::Default)
+        );
+        // 没声明 state（agent 先写数据）：也是默认
+        assert_eq!(
+            state_rule(&json!({}), "k"),
+            (Rule::Editors, StateRuleFrom::Default)
+        );
     }
 
     #[test]

@@ -23,9 +23,14 @@ export interface StateEntry {
   key: string
   value: unknown
   rev: number
+  /** 建这个键的人（写入规则 `own` 按它判断；公开链接里是 null） */
+  created_by: Person | null
   updated_at: number
   updated_by: Person | null
 }
+
+/** 共享状态的写入规则（声明里 `state.write` / `state.rules` 的值） */
+export type StateRule = 'editors' | 'own' | 'all'
 
 export interface StateChange {
   key: string

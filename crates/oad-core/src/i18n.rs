@@ -751,6 +751,47 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
         "State {key} has changed (now rev {rev})",
     ),
     ("状态 {key} 现在不存在", "State {key} doesn't exist now"),
+    // 共享状态的写入规则（state 的 write / rules）
+    (
+        "state.write 不认识：{x}（能用 editors、own、all）",
+        "Unknown state.write rule: {x} (use editors, own or all)",
+    ),
+    (
+        "state.rules 最多 {n} 条",
+        "state.rules can have at most {n} rules",
+    ),
+    (
+        "state.rules 的前缀最长 {n} 个字符",
+        "Prefixes in state.rules can be at most {n} characters",
+    ),
+    (
+        "state.rules 里前缀 {p} 的规则不认识：{x}（能用 editors、own、all）",
+        "Unknown rule for prefix {p} in state.rules: {x} (use editors, own or all)",
+    ),
+    (
+        "state.rules 要是对象：键的前缀 → 规则，如 {\"votes/\": \"own\"}",
+        "state.rules must be an object mapping key prefixes to rules, e.g. {\"votes/\": \"own\"}",
+    ),
+    (
+        "只有对作品有编辑权限的人能写状态 {key}（声明里 state.rules 的前缀 {p} 是 editors）",
+        "Only people who can edit the artifact can write state {key} (the declared state.rules prefix {p} is editors)",
+    ),
+    (
+        "只有对作品有编辑权限的人能写状态 {key}（声明里 state.write 是 editors）",
+        "Only people who can edit the artifact can write state {key} (the declared state.write is editors)",
+    ),
+    (
+        "只有对作品有编辑权限的人能写状态 {key}（共享状态默认是 editors，声明里的 state.write、state.rules 可以放开）",
+        "Only people who can edit the artifact can write state {key} (shared state defaults to editors; state.write and state.rules in the declaration can open it up)",
+    ),
+    (
+        "状态 {key} 是别人建的，只有建它的人能改、删（声明里 state.rules 的前缀 {p} 是 own）",
+        "State {key} was created by someone else; only its creator can change or delete it (the declared state.rules prefix {p} is own)",
+    ),
+    (
+        "状态 {key} 是别人建的，只有建它的人能改、删（声明里 state.write 是 own）",
+        "State {key} was created by someone else; only its creator can change or delete it (the declared state.write is own)",
+    ),
     (
         "anchor.data 太大了（最多 4 KB）",
         "anchor.data is too large (at most 4 KB)",

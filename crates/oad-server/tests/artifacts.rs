@@ -697,25 +697,25 @@ async fn state_permissions_and_events() {
     )
     .await;
     assert_eq!(st, 400);
-    let (st, v) = json(
-        as_user(c.put(api("/capabilities")), "alice")
-            .json(&json!({ "capabilities": { "state": {}, "user": {}, "assets": {} } })),
-    )
-    .await;
+    let caps = json!({ "state": { "rules": { "votes/": "own", "notes/": "all" } }, "user": {}, "assets": {} });
+    let (st, v) =
+        json(as_user(c.put(api("/capabilities")), "alice").json(&json!({ "capabilities": caps })))
+            .await;
     assert_eq!(st, 200, "{v}");
-    assert_eq!(
-        v["capabilities"],
-        json!({ "state": {}, "user": {}, "assets": {} })
-    );
+    assert_eq!(v["capabilities"], caps);
 
-    // viewer 也能写状态（投票）
+    // viewer 能投自己的票（votes/ 是 own）
     let (st, v) =
         json(as_user(c.put(api("/state/votes/carol")), "carol").json(&json!({ "value": "面" })))
             .await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(
-        (v["rev"].as_i64(), v["updated_by"]["name"].as_str()),
-        (Some(1), Some("carol"))
+        (
+            v["rev"].as_i64(),
+            v["updated_by"]["name"].as_str(),
+            v["created_by"]["name"].as_str()
+        ),
+        (Some(1), Some("carol"), Some("carol"))
     );
     // if_rev: 0 = 必须还不存在
     let (st, e) = json(
@@ -846,6 +846,7 @@ async fn state_permissions_and_events() {
                 && d["rev"] == 2
                 && d["value"] == "饭"
                 && d["by"]["name"] == "carol"
+                && d["created_by"]["name"] == "carol"
         });
         let del = evs
             .iter()
@@ -902,6 +903,384 @@ async fn state_permissions_and_events() {
     )
     .await;
     assert!(!err, "{t}");
+    s.stop().await;
+}
+
+/// 共享状态的写入规则：默认 editors（只读成员写不了）、own（谁都能建自己的键，改、删只有建它的人，编辑者也不行，删了能重建）、
+/// all、最长前缀、`""` 前缀、错误信息说明是哪条规则；agent（REST 的 token、MCP）不受限，只读的 agent 照旧不能写；声明校验。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn state_write_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    let ws = s.ws_id();
+    // alice 是所有者，bob 是 editor，carol、dave 改成 viewer
+    let mut ids = Vec::new();
+    for u in ["alice", "bob", "carol", "dave"] {
+        let (_, me) = json(as_user(c.get(s.api("/me")), u)).await;
+        ids.push(me["user"]["id"].as_str().unwrap().to_string());
+    }
+    for i in [2, 3] {
+        let (st, v) = json(
+            as_user(
+                c.patch(s.api(&format!("/workspaces/{ws}/members/{}", ids[i]))),
+                "alice",
+            )
+            .json(&json!({ "role": "viewer" })),
+        )
+        .await;
+        assert_eq!(st, 200, "{v}");
+    }
+    let a = create(
+        as_user(c.post(s.api(&format!("/workspaces/{ws}/artifacts"))), "alice"),
+        json!({ "title": "规则", "files": [{ "path": "index.html", "content": html("规则", "") }], "capabilities": ["state"] }),
+    )
+    .await;
+    assert_eq!(a["capabilities"], json!({ "state": {} }));
+    let id = a["id"].as_str().unwrap().to_string();
+    let api = |p: &str| s.api(&format!("/artifacts/{id}{p}"));
+    let declare = async |caps: Value| {
+        let (st, v) = json(
+            as_user(c.put(api("/capabilities")), "alice").json(&json!({ "capabilities": caps })),
+        )
+        .await;
+        assert_eq!(st, 200, "{v}");
+        v["capabilities"].clone()
+    };
+    let put = async |who: &str, key: &str, value: Value| {
+        json(as_user(c.put(api(&format!("/state/{key}"))), who).json(&json!({ "value": value })))
+            .await
+    };
+    let del = async |who: &str, key: &str| {
+        let r = as_user(c.delete(api(&format!("/state/{key}"))), who)
+            .send()
+            .await
+            .unwrap();
+        let st = r.status().as_u16();
+        (st, r.json::<Value>().await.unwrap_or(Value::Null))
+    };
+    let denied = |(st, e): (u16, Value), what: &str| {
+        assert_eq!(st, 403, "{what}：{e}");
+        assert_eq!(e["error"]["code"], "forbidden", "{what}：{e}");
+        e["error"]["message"].as_str().unwrap().to_string()
+    };
+
+    // 1. 默认（旧写法 ["state"]）：editors。只读成员新建、改、删都不行；editor、所有者可以
+    let m = denied(
+        put("carol", "tally", json!(1)).await,
+        "viewer 写默认规则的键",
+    );
+    assert!(m.contains("tally") && m.contains("默认是 editors"), "{m}");
+    let (st, v) = put("bob", "tally", json!(1)).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["created_by"]["name"], "bob");
+    denied(put("carol", "tally", json!(2)).await, "viewer 改");
+    denied(del("carol", "tally").await, "viewer 删");
+    // 英文的错误信息也说明是哪条规则
+    let (st, e) = json(
+        as_user(c.put(api("/state/tally")), "carol")
+            .header("accept-language", "en")
+            .json(&json!({ "value": 3 })),
+    )
+    .await;
+    assert_eq!(st, 403);
+    let m = e["error"]["message"].as_str().unwrap();
+    assert!(
+        m.contains("tally") && m.contains("defaults to editors"),
+        "{m}"
+    );
+    let (st, v) = put("alice", "tally", json!(2)).await;
+    assert_eq!((st, v["rev"].as_i64()), (200, Some(2)));
+    // 改了的键：建的人不变，写的人换了
+    assert_eq!(
+        (
+            v["created_by"]["name"].as_str(),
+            v["updated_by"]["name"].as_str()
+        ),
+        (Some("bob"), Some("alice"))
+    );
+    // 明写 write: editors：信息里说是 state.write
+    assert_eq!(
+        declare(json!({ "state": { "write": "editors" } })).await,
+        json!({ "state": { "write": "editors" } })
+    );
+    let m = denied(put("carol", "tally", json!(3)).await, "write: editors");
+    assert!(m.contains("state.write 是 editors"), "{m}");
+    assert_eq!(del("bob", "tally").await.0, 204);
+
+    // 2. own：只读成员能建自己的键；别人（只读成员、editor、所有者）改不了、删不了；建的人能改、删；删了谁都能重建
+    declare(json!({ "state": { "rules": { "votes/": "own" } } })).await;
+    let (st, v) = put("carol", "votes/carol", json!("A")).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["created_by"]["name"], "carol");
+    for who in ["dave", "bob", "alice"] {
+        let m = denied(put(who, "votes/carol", json!("B")).await, who);
+        assert!(
+            m.contains("votes/carol") && m.contains("\"votes/\" 是 own"),
+            "{m}"
+        );
+        denied(del(who, "votes/carol").await, who);
+    }
+    // 规则先于 if_rev：别人的键带 if_rev 也是 403
+    let (st, e) = json(
+        as_user(c.put(api("/state/votes/carol")), "dave")
+            .json(&json!({ "value": "B", "if_rev": 0 })),
+    )
+    .await;
+    assert_eq!(st, 403, "{e}");
+    let (st, v) = put("dave", "votes/dave", json!("B")).await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = put("carol", "votes/carol", json!("C")).await;
+    assert_eq!((st, v["rev"].as_i64()), (200, Some(2)));
+    assert_eq!(v["created_by"]["name"], "carol");
+    // 规则外的键：默认 editors
+    denied(put("carol", "tally", json!(1)).await, "规则外");
+    // 删不存在的键算成功；建的人删掉以后别人能重建，成了新的主人
+    assert_eq!(del("dave", "votes/nobody").await.0, 204);
+    assert_eq!(del("carol", "votes/carol").await.0, 204);
+    let (st, v) = put("dave", "votes/carol", json!("D")).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(
+        (v["rev"].as_i64(), v["created_by"]["name"].as_str()),
+        (Some(1), Some("dave"))
+    );
+    denied(put("carol", "votes/carol", json!("E")).await, "原来的主人");
+    let (st, v) = json(as_user(c.get(api("/state?prefix=votes/")), "carol")).await;
+    assert_eq!(st, 200);
+    let who: Vec<(&str, &str)> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["key"].as_str().unwrap(),
+                e["created_by"]["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(who, vec![("votes/carol", "dave"), ("votes/dave", "dave")]);
+
+    // 3. all：谁都能写、改、删别人的
+    declare(json!({ "state": { "rules": { "chat/": "all" } } })).await;
+    assert_eq!(put("carol", "chat/1", json!("hi")).await.0, 200);
+    let (st, v) = put("dave", "chat/1", json!("yo")).await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        (
+            v["created_by"]["name"].as_str(),
+            v["updated_by"]["name"].as_str()
+        ),
+        (Some("carol"), Some("dave"))
+    );
+    assert_eq!(del("dave", "chat/1").await.0, 204);
+    // 声明里没有 votes/ 了：votes/carol 回到默认 editors
+    denied(put("dave", "votes/carol", json!("x")).await, "规则去掉以后");
+
+    // 4. 最长前缀；没有对得上的用 write
+    let caps = json!({ "state": { "write": "all", "rules": { "a/": "own", "a/b/": "editors", "a/b/c/": "all" } } });
+    assert_eq!(declare(caps.clone()).await, caps);
+    assert_eq!(put("carol", "z", json!(1)).await.0, 200);
+    assert_eq!(put("dave", "z", json!(2)).await.0, 200);
+    assert_eq!(put("carol", "a/1", json!(1)).await.0, 200);
+    denied(put("dave", "a/1", json!(2)).await, "a/ 是 own");
+    let m = denied(put("carol", "a/b/1", json!(1)).await, "a/b/ 是 editors");
+    assert!(m.contains("\"a/b/\" 是 editors"), "{m}");
+    assert_eq!(put("bob", "a/b/1", json!(1)).await.0, 200);
+    assert_eq!(put("carol", "a/b/c/1", json!(1)).await.0, 200);
+    assert_eq!(put("dave", "a/b/c/1", json!(2)).await.0, 200);
+    // "" 也是前缀：盖过 write
+    declare(json!({ "state": { "write": "all", "rules": { "": "editors" } } })).await;
+    denied(put("carol", "z", json!(3)).await, "\"\" 是 editors");
+    declare(json!({ "state": { "rules": { "": "own" } } })).await;
+    assert_eq!(put("carol", "mine", json!(1)).await.0, 200);
+    denied(put("dave", "mine", json!(1)).await, "\"\" 是 own");
+
+    // 5. agent 不受规则限制：REST（token）和 MCP 都能改、删别人建的键；只读的 agent 照旧不能写
+    declare(json!({ "state": { "rules": { "votes/": "own" } } })).await;
+    let agents = s.api(&format!("/workspaces/{ws}/agents"));
+    let (_, wtok, _) = make_agent(as_user(c.post(&agents), "alice"), "写", "write", None).await;
+    let (_, rtok, _) = make_agent(as_user(c.post(&agents), "alice"), "读", "read", None).await;
+    let (st, v) = json(
+        c.put(api("/state/votes/carol"))
+            .bearer_auth(&wtok)
+            .json(&json!({ "value": "agent" })),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["created_by"]["name"], "dave");
+    let (st, v) = json(
+        c.put(api("/state/tally"))
+            .bearer_auth(&wtok)
+            .json(&json!({ "value": 9 })),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let (st, e) = json(
+        c.put(api("/state/votes/x"))
+            .bearer_auth(&rtok)
+            .json(&json!({ "value": 1 })),
+    )
+    .await;
+    assert_eq!(st, 403, "{e}");
+    let w = mcp_client(&s, &wtok).await.unwrap();
+    let (t, err) = call(
+        &w,
+        "artifact_state",
+        json!({ "artifact_id": id, "action": "set", "key": "votes/dave", "value": "改了" }),
+    )
+    .await;
+    assert!(!err, "{t}");
+    let (t, err) = call(
+        &w,
+        "artifact_state",
+        json!({ "artifact_id": id, "action": "list", "prefix": "votes/" }),
+    )
+    .await;
+    assert!(
+        !err && t.contains("votes/dave = \"改了\"") && t.contains("dave 建的"),
+        "{t}"
+    );
+    let (t, err) = call(
+        &w,
+        "artifact_state",
+        json!({ "artifact_id": id, "action": "delete", "key": "votes/dave" }),
+    )
+    .await;
+    assert!(!err, "{t}");
+    let r = mcp_client(&s, &rtok).await.unwrap();
+    let (t, err) = call(
+        &r,
+        "artifact_state",
+        json!({ "artifact_id": id, "action": "set", "key": "votes/r", "value": 1 }),
+    )
+    .await;
+    assert!(err, "{t}");
+
+    // 6. 声明校验：值只认 editors / own / all；rules 要是对象；前缀 ≤ 200 个字符；≤ 50 条
+    let long = "长".repeat(201);
+    let many: serde_json::Map<String, Value> =
+        (0..51).map(|i| (format!("p{i}/"), json!("own"))).collect();
+    for bad in [
+        json!({ "state": { "write": "nobody" } }),
+        json!({ "state": { "write": "none" } }),
+        json!({ "state": { "write": 1 } }),
+        json!({ "state": { "rules": { "votes/": "none" } } }),
+        json!({ "state": { "rules": ["votes/"] } }),
+        json!({ "state": { "rules": { long.clone(): "own" } } }),
+        json!({ "state": { "rules": many } }),
+    ] {
+        let (st, e) = json(
+            as_user(c.put(api("/capabilities")), "alice").json(&json!({ "capabilities": bad })),
+        )
+        .await;
+        assert_eq!(st, 400, "{bad}：{e}");
+        assert_eq!(e["error"]["code"], "bad_request", "{e}");
+    }
+    let (_, e) = json(
+        as_user(c.put(api("/capabilities")), "alice")
+            .json(&json!({ "capabilities": { "state": { "rules": { "votes/": "none" } } } })),
+    )
+    .await;
+    let m = e["error"]["message"].as_str().unwrap();
+    assert!(m.contains("\"votes/\"") && m.contains("none"), "{m}");
+    // 边界上的能过；不认识的设置去掉，空的 rules 不留
+    let ok: serde_json::Map<String, Value> =
+        (0..50).map(|i| (format!("p{i}/"), json!("all"))).collect();
+    assert_eq!(
+        declare(json!({ "state": { "rules": ok.clone() } })).await["state"]["rules"],
+        Value::Object(ok)
+    );
+    let edge = "长".repeat(200);
+    assert_eq!(
+        declare(json!({ "state": { "rules": { edge.clone(): "own" } } })).await,
+        json!({ "state": { "rules": { edge: "own" } } })
+    );
+    assert_eq!(
+        declare(json!({ "state": { "write": "own", "rules": {}, "extra": 1 } })).await,
+        json!({ "state": { "write": "own" } })
+    );
+    // MCP 的 declare_capabilities 也检查
+    let (t, err) = call(
+        &w,
+        "declare_capabilities",
+        json!({ "artifact_id": id, "capabilities": { "state": { "write": "anyone" } } }),
+    )
+    .await;
+    assert!(err && t.contains("state.write"), "{t}");
+    s.stop().await;
+}
+
+/// 迁移 009：已有的状态条目用 updated_by 回填 created_by（先退回到 008 的样子：去掉列、退回版本号，再打开）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn migration_backfills_state_creator() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    let ws = s.ws_id();
+    let a = create(
+        as_user(c.post(s.api(&format!("/workspaces/{ws}/artifacts"))), "alice"),
+        json!({ "files": [{ "path": "index.html", "content": html("旧", "") }], "capabilities": ["state"] }),
+    )
+    .await;
+    let id = a["id"].as_str().unwrap().to_string();
+    for (who, key) in [("alice", "a"), ("bob", "b")] {
+        let (st, v) = json(
+            as_user(c.put(s.api(&format!("/artifacts/{id}/state/{key}"))), who)
+                .json(&json!({ "value": key })),
+        )
+        .await;
+        assert_eq!(st, 200, "{v}");
+    }
+    s.stop().await;
+
+    // 退回到迁移 008 之后的样子
+    match std::env::var("OAD_TEST_POSTGRES_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        None => {
+            let db = rusqlite::Connection::open(dir.path().join("oad.db")).unwrap();
+            db.execute_batch(
+                "ALTER TABLE artifact_state DROP COLUMN created_by; PRAGMA user_version = 8;",
+            )
+            .unwrap();
+        }
+        Some(url) => {
+            let schema = std::fs::read_to_string(dir.path().join("pg_schema")).unwrap();
+            let schema = schema.trim();
+            let sql = format!(
+                "ALTER TABLE {schema}.artifact_state DROP COLUMN created_by;
+                 DELETE FROM {schema}.oad_migrations WHERE version >= 9;"
+            );
+            std::thread::spawn(move || {
+                let mut c = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+                c.batch_execute(&sql).unwrap();
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    let s = header_server(dir.path()).await;
+    let (st, v) = json(as_user(
+        c.get(s.api(&format!("/artifacts/{id}/state"))),
+        "alice",
+    ))
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let got: Vec<(&str, &str, &str)> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["key"].as_str().unwrap(),
+                e["created_by"]["name"].as_str().unwrap(),
+                e["updated_by"]["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(got, vec![("a", "alice", "alice"), ("b", "bob", "bob")]);
     s.stop().await;
 }
 
@@ -1056,6 +1435,8 @@ async fn public_share() {
     assert_eq!(v["entries"][0]["key"], "votes/u1");
     assert_eq!(v["entries"][0]["value"], "面");
     assert!(v["entries"][0]["updated_by"].is_null());
+    assert!(v["entries"][0]["created_by"].is_null());
+    assert_eq!(v["entries"][0]["rev"], 1);
     let r = anon
         .put(format!("http://{}/s/{token}/_/state?prefix=votes/", s.addr))
         .send()

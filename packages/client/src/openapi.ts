@@ -364,11 +364,14 @@ export interface paths {
         get: operations["get_artifact_state"];
         /**
          * 写一个键。
-         * @description 写一个键（rev 加一）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。值太大、键太多、合计太大：413 too_large。
+         * @description 写一个键（rev 加一；新建时记下建的人 created_by）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。网页会话按声明里 state 的写入规则（`write`、`rules`：editors / own / all，默认 editors），违反了 403 `forbidden`（`error.message` 说明是哪条规则）；agent 不受规则限制。值太大、键太多、合计太大：413 too_large。
          */
         put: operations["put_artifact_state"];
         post?: never;
-        /** 删一个键。 */
+        /**
+         * 删一个键。
+         * @description 删一个键（本来就没有也算成功）。写入规则和写一样：违反了 403 `forbidden`；if_rev 对不上 409 `rev_conflict`。
+         */
         delete: operations["delete_artifact_state"];
         options?: never;
         head?: never;
@@ -1572,7 +1575,7 @@ export interface webhooks {
         };
         get?: never;
         put?: never;
-        /** SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true */
+        /** SSE：作品的共享状态改了；写入时带 created_by（建这个键的人），value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true */
         post: operations["artifact_state"];
         delete?: never;
         options?: never;
@@ -2985,6 +2988,7 @@ export interface components {
         SignupMode: "invite" | "open" | "off";
         /** @description 共享状态里的一条。 */
         StateEntry: {
+            created_by?: components["schemas"]["AuthorRef"] | null;
             key: string;
             /**
              * Format: int64
@@ -9824,6 +9828,11 @@ export interface operations {
             content: {
                 "application/json": {
                     by?: {
+                        id?: string;
+                        kind?: string;
+                        name?: string;
+                    };
+                    created_by?: {
                         id?: string;
                         kind?: string;
                         name?: string;

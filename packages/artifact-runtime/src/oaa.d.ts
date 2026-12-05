@@ -4,7 +4,8 @@
  * The server injects the runtime into every HTML file of an artifact, so `oaa` is always defined; you never add a
  * `<script>` for it yourself. The page runs in a sandbox (opaque origin): it cannot read the app's cookies, storage or
  * DOM and cannot call the app's HTTP API. Everything it may do on behalf of the person viewing it goes through the
- * capabilities below, and only the ones the artifact has declared (e.g. `{ "state": {}, "user": {} }`).
+ * capabilities below, and only the ones the artifact has declared
+ * (e.g. `{ "state": { "rules": { "votes/": "own" } }, "user": {} }`).
  *
  * ```js
  * const { artifact, theme } = await oaa.ready           // rejects with OaaError('unavailable') outside the app
@@ -62,8 +63,14 @@ export interface StateEntry {
   value: unknown
   /** Revision of this key: starts at 1, +1 on every write. Pass it as `ifRev` to avoid overwriting someone else. */
   rev: number
+  /**
+   * Who created the key (deleting and writing it again makes a new creator). Under an `own` write rule only this
+   * person may change or delete it. Null for visitors of a public link.
+   */
+  created_by: Person | null
   /** Milliseconds since the epoch. */
   updated_at: number
+  /** Who wrote it last. Null for visitors of a public link. */
   updated_by: Person | null
 }
 
@@ -80,9 +87,18 @@ export interface StateChange {
  *
  * Keys are 1–256 characters without control characters; use `/` to group them (`votes/<user id>`) and read a group
  * with `list(prefix)` / `subscribe(prefix, …)`.
+ *
+ * Who may write is declared with the capability: `{ "state": { "write": "editors", "rules": { "votes/": "own" } } }`.
+ * A key uses the rule of the longest matching prefix in `rules`, otherwise `write` (default `editors`):
+ * `editors` — only people who can edit the artifact; `own` — anyone who can see it may create the key, but only its
+ * creator may change or delete it; `all` — anyone who can see it. A write that breaks the rule rejects with
+ * `not_granted`. Agents are not bound by the rules.
  */
 export interface StateCap {
-  /** True for visitors of a public link: they can read but every write rejects with `read_only`. */
+  /**
+   * True when this viewer cannot write at all: visitors of a public link (writes reject with `read_only`), or
+   * read-only members when the declaration has no `own` / `all` rule (writes reject with `not_granted`).
+   */
   readonly readonly: boolean
   /** The entry, or null when the key does not exist. */
   get(key: string): Promise<StateEntry | null>

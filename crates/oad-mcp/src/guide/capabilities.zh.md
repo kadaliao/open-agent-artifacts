@@ -5,7 +5,8 @@
 `unavailable`、`not_granted`、`read_only`、`conflict`、`not_found`、`too_large`、`rate_limited`、`invalid`、`failed` 之一。
 
 - `user`：打开页面的人（`me()`）和工作区成员（`members()`）。
-- `state`：共享状态，键 → JSON，所有人看到同一份、实时同步；带修订号（rev），能做“没被别人改过才写”。agent 用 `artifact_state` 读写。
+- `state`：共享状态，键 → JSON，所有人看到同一份、实时同步；带修订号（rev），能做“没被别人改过才写”。默认只有对作品有编辑权限的人能写，
+  按键的前缀声明谁能写（投票：`votes/` 是 `own`，每人只能改自己那一票）。agent 用 `artifact_state` 读写。
 - `comments`：在页面里列出、发、回复、解决评论，评论可以带锚点数据（比如评论的是哪一行）。
 - `assets`：上传文件（图片、附件），得到页面里能用的地址。
 - `downloads`：让用户下载页面生成的文件（CSV、JSON、图片……）。
@@ -16,7 +17,7 @@
 - `agent`：页面把请求交给作品背后的 agent（比如“加一列电话”），agent 收到通知、处理、在请求里回复。
 - `sample`：让服务器配置的模型写一段文字（摘要、草稿、分类……），可以流式拿到。
 
-声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。`db`、`databases` 要带设置，只能用对象的写法（见各节）。
+声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。`state`（写入规则）、`db`、`databases` 要带设置时只能用对象的写法（见各节）。
 公开链接的访客只有 `user`（匿名访客）、只读的 `state`，和只读的 `db`（只有 `read: "all"` 的集合）。
 
 ## user
@@ -42,13 +43,27 @@ interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
 共享状态：键 → 任意 JSON（单个值 ≤ 256 KB，一个作品合计 ≤ 32 MB、10000 个键）。键用 `/` 分层，方便按前缀取：
 `votes/<用户 id>`、`rows/<编号>`。所有人的写入都会推给订阅了的页面（包括自己）。
 
+**谁能写**：在声明里按键的前缀写规则。不写规则时只有对作品有编辑权限的人（工作区里 editor 起）能写，只读成员、公开链接的访客只能读。
+
+```json
+{ "state": { "write": "editors", "rules": { "votes/": "own", "chat/": "all" } } }
+```
+
+- 写一个键时用 `rules` 里对得上的**最长前缀**的规则（`""` 也可以当前缀，等于全部键）；没有对得上的用 `write`（不写是 `editors`）。
+- `editors`：对作品有编辑权限的人才能写（新建、改、删）。
+- `own`：能看作品的人都能**新建**这个键；已经有的键只有**建它的人**能改、删（有编辑权限的人也不行）。删掉以后谁都能重新建。
+  键里带上自己的 id（`votes/<me.id>`），每人一条、互不覆盖。条目的 `created_by` 是建它的人。
+- `all`：能看作品的人都能写任何键（谁都能改、删别人的，只适合真不在乎的数据）。
+- 违反规则抛 `not_granted`（`message` 里说是哪条规则）。只读成员在没有 `own` / `all` 规则时 `state.readonly` 是 true。
+- 规则只认 `editors`、`own`、`all`，前缀最长 200 个字符，最多 50 条。agent（`artifact_state`）不受规则限制。
+
 ```js
 const state = await oaa.use('state')
 if (state) {
   // 读
   const all = await state.list('todos/')            // 按 key 排序的 StateEntry[]
   const one = await state.get('settings')           // 没有是 null
-  // 写（readonly 时会抛 read_only：公开链接的访客）
+  // 写（readonly：公开链接的访客抛 read_only；按规则写不了的人抛 not_granted）
   if (!state.readonly) await state.set('todos/' + Date.now(), { text: '买牛奶', done: false })
   // 乐观并发：只有没被别人改过才写；ifRev: 0 表示“必须还不存在”
   try {
@@ -59,13 +74,22 @@ if (state) {
   await state.delete('todos/123')
   // 订阅：别人和自己的写入、删除都会收到
   const stop = state.subscribe('todos/', ({ key, entry, by }) => { /* entry 为 null 表示删了 */ render() })
+  // 投票（声明 state: { rules: { "votes/": "own" } } 和 user）：每人写自己的键，别人的票改不了
+  const me = await (await oaa.use('user'))?.me()
+  if (me) {
+    try {
+      await state.set('votes/' + me.id, 'A')
+    } catch (e) {
+      if (e instanceof oaa.OaaError && e.code === 'not_granted') { /* 规则不让写：提示“没有权限” */ }
+    }
+  }
 }
 ```
 
 ```ts
-interface StateEntry { key: string; value: unknown; rev: number; updated_at: number; updated_by: Person | null }
+interface StateEntry { key: string; value: unknown; rev: number; created_by: Person | null; updated_at: number; updated_by: Person | null }
 interface StateCap {
-  readonly readonly: boolean
+  readonly readonly: boolean                        // 公开访客；或只读成员而声明里没有 own / all 规则
   get(key: string): Promise<StateEntry | null>
   set(key: string, value: unknown, opts?: { ifRev?: number }): Promise<StateEntry>
   delete(key: string, opts?: { ifRev?: number }): Promise<void>
@@ -75,6 +99,7 @@ interface StateCap {
 ```
 
 agent 这边：`artifact_state(artifact_id, action: "list", prefix: "todos/")`、`action: "get" | "set" | "delete"`（`set` 给 `key`、`value`，可带 `if_rev`）。
+agent 不受写入规则限制（只读权限的 agent 只能读）。
 
 ## comments
 
@@ -143,7 +168,7 @@ interface DownloadsCap { save(data: Blob | string, filename: string, mime?: stri
 ## db
 
 作品自带的数据：一行一行的记录（每行是一个 JSON 对象，≤ 64 KB），按集合分开，每行记着谁建的、谁最后改的。和 `state` 的区别：
-`state` 是谁都能写的键值；`db` 的行有归属、有读写规则、能按字段查询。适合“每人交一份、只能改自己的”：报名表、问卷回收、工单、打分。
+`state` 是键值，只能按键的前缀管谁能写；`db` 的行有归属、有读写规则、能按字段查询。适合“每人交一份、只能改自己的”：报名表、问卷回收、工单、打分。
 
 声明时列出每个集合和它的规则：
 
@@ -383,9 +408,10 @@ interface Oaa {
 }
 type Person = { id: string; name: string; kind: 'user' | 'agent' | 'anonymous'; avatar?: string | null; role?: string | null }
 interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
-interface StateEntry { key: string; value: unknown; rev: number; updated_at: number; updated_by: Person | null }
+interface StateEntry { key: string; value: unknown; rev: number; created_by: Person | null; updated_at: number; updated_by: Person | null }
 interface StateCap {
-  readonly readonly: boolean                          // 公开访客为 true
+  /** 公开访客；或只读成员而声明里没有 own / all 规则（写入规则见 state 一节） */
+  readonly readonly: boolean
   get(key: string): Promise<StateEntry | null>
   set(key: string, value: unknown, opts?: { ifRev?: number }): Promise<StateEntry>
   delete(key: string, opts?: { ifRev?: number }): Promise<void>

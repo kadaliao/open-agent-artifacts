@@ -183,7 +183,7 @@ describe('能力', () => {
     expect(state.readonly).toBe(false)
     await expect(state.get('votes/a')).resolves.toBeNull()
     const e = await state.set('votes/a', { pick: 'pizza' })
-    expect(e).toMatchObject({ key: 'votes/a', value: { pick: 'pizza' }, rev: 1, updated_by: alice })
+    expect(e).toMatchObject({ key: 'votes/a', value: { pick: 'pizza' }, rev: 1, created_by: alice, updated_by: alice })
     await state.set('votes/b', 2)
     await state.set('other', 3)
     expect((await state.list('votes/')).map((x) => x.key)).toEqual(['votes/a', 'votes/b'])
@@ -241,7 +241,7 @@ describe('能力', () => {
 
   it('只读适配器：写一律 read_only，读照常', async () => {
     const { s, oaa } = await ready({ readonly: true })
-    s.mem.data.set('k', { key: 'k', value: 1, rev: 1, updated_at: 0, updated_by: null })
+    s.mem.data.set('k', { key: 'k', value: 1, rev: 1, created_by: null, updated_at: 0, updated_by: null })
     const state = (await oaa.use('state'))!
     expect(state.readonly).toBe(true)
     await expect(state.get('k')).resolves.toMatchObject({ value: 1 })
@@ -329,7 +329,7 @@ describe('状态订阅', () => {
     await tick()
     return { s, oaa, state, votes, other, all, stops }
   }
-  const entry = (key: string, value: unknown, rev: number) => ({ key, value, rev, updated_at: 1, updated_by: alice })
+  const entry = (key: string, value: unknown, rev: number) => ({ key, value, rev, created_by: alice, updated_at: 1, updated_by: alice })
 
   it('按前缀分发 pushState', async () => {
     const { s, votes, other, all } = await sub()
@@ -350,7 +350,7 @@ describe('状态订阅', () => {
     await tick()
     expect(votes.at(-1)!.entry).toMatchObject({ rev: 4, value: 'x'.repeat(10_000) })
     s.mem.data.set('votes/big', entry('votes/big', 'y', 5))
-    s.host.pushState({ key: 'votes/big', entry: { key: 'votes/big', rev: 5, updated_at: 1, updated_by: alice } })
+    s.host.pushState({ key: 'votes/big', entry: { key: 'votes/big', rev: 5, created_by: alice, updated_at: 1, updated_by: alice } })
     await tick()
     expect(votes.at(-1)!.entry).toMatchObject({ rev: 5, value: 'y' })
     expect(s.mem.calls.filter((c) => c === 'get votes/big')).toHaveLength(2)
@@ -521,7 +521,7 @@ describe('重新加载、拆掉', () => {
     await tick()
     expect(s.connects).toHaveLength(2)
     expect(themes).toEqual(['dark'])
-    h2.pushState({ key: 'votes/x', entry: { key: 'votes/x', value: 1, rev: 1, updated_at: 0, updated_by: null } })
+    h2.pushState({ key: 'votes/x', entry: { key: 'votes/x', value: 1, rev: 1, created_by: null, updated_at: 0, updated_by: null } })
     await tick()
     expect(seen).toHaveLength(1)
     // 调用进行中宿主被拆掉

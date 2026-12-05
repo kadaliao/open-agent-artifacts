@@ -181,8 +181,27 @@ describe('describeCapabilities', () => {
     expect(missing.note).toBe('现在找不到能接请求的 agent，页面里用不了。')
     expect(describeCapabilities({ db: {} })[0].text).toBe('没有列出集合，页面读写不了。')
   })
+  it('state: write rules per key prefix, then the default for other keys (zh)', () => {
+    setLocale('zh', { persist: false })
+    const one = (d: unknown) => describeCapabilities({ state: d })[0]
+    expect(one({}).lines).toEqual([{ label: '所有键', text: '有编辑权限的人才能写（默认）' }])
+    expect(describeCapabilities(['state'])[0].lines).toEqual([{ label: '所有键', text: '有编辑权限的人才能写（默认）' }])
+    expect(one({ write: 'all' }).lines).toEqual([{ label: '所有键', text: '能看作品的人都能写' }])
+    expect(one({ rules: { 'votes/': 'own', 'chat/': 'all' } }).lines).toEqual([
+      { label: 'chat/', code: true, text: '能看作品的人都能写' },
+      { label: 'votes/', code: true, text: '谁都能新建，只能改、删自己建的键' },
+      { label: '其他键', text: '有编辑权限的人才能写（默认）' },
+    ])
+    // "" 覆盖全部：不再有“其他键”；不认识的规则照原样写出来
+    expect(one({ write: 'editors', rules: { '': 'own' } }).lines).toEqual([{ label: '所有键', text: '谁都能新建，只能改、删自己建的键' }])
+    expect(one({ write: 'nobody' }).lines).toEqual([{ label: '所有键', text: '写："nobody"' }])
+  })
   it('English', () => {
     setLocale('en', { persist: false })
+    expect(describeCapabilities({ state: { rules: { 'votes/': 'own' } } })[0].lines).toEqual([
+      { label: 'votes/', code: true, text: 'anyone can create keys, but only change or delete their own' },
+      { label: 'Other keys', text: 'only editors can write (default)' },
+    ])
     const items = describeCapabilities(declared, { agent: { name: 'Claude' }, sample: true })
     expect(items.find((c) => c.name === 'db')!.lines[0].text).toBe('anyone who can see the artifact can read; anyone can add rows, but only change or delete their own')
     expect(items.find((c) => c.name === 'room')!.title).toBe('Who’s here')

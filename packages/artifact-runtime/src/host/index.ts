@@ -3,6 +3,7 @@ export {
   capabilityInfo,
   createArtifactHost,
   sanitizeFilename,
+  stateReadonlyFor,
   type ArtifactHost,
   type ArtifactHostOptions,
   type CollectionRules,
@@ -13,6 +14,7 @@ export {
   type RoomConnection,
   type RoomEvent,
   type SampleRequest,
+  type StateRules,
 } from './host.ts'
 export {
   createHttpAdapter,
@@ -49,6 +51,7 @@ export type {
   SampleMessage,
   StateChange,
   StateEntry,
+  StateRule,
   Theme,
   Thread,
   UploadedAsset,

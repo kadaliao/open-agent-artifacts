@@ -30,6 +30,11 @@ export interface ConnectInfo {
   viewer: Person
   /** 适配器只读（公开链接的访客） */
   readonly: boolean
+  /**
+   * 共享状态写不了（`StateCap.readonly`）：适配器只读，或者看的人没有编辑权限、声明里又没有 own / all 规则。
+   * 旧的宿主不给，运行时用 `readonly`。
+   */
+  stateReadonly?: boolean
   /** agent 能力的目标 agent（提供了 agent 能力时才有） */
   agent?: Person | null
 }

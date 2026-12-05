@@ -109,7 +109,7 @@ async fn migrate_users_pages() {
             sc.name
         ))
         .await;
-    assert_eq!(v[0].get::<_, i64>(0), 8);
+    assert_eq!(v[0].get::<_, i64>(0), 9);
 
     // 邮箱不分大小写
     let u = s
@@ -420,6 +420,7 @@ fn put(key: &str, value: &str, if_rev: Option<i64>, max_keys: i64) -> StateWrite
         value: value.into(),
         if_rev,
         by: None,
+        owner: None,
         max_keys,
         max_bytes: 1 << 20,
     }
@@ -494,6 +495,7 @@ async fn artifacts() {
     let k = |o: StateOutcome| match o {
         StateOutcome::Done(r) => (true, r),
         StateOutcome::Conflict(r) => (false, r),
+        StateOutcome::NotOwner(r) => panic!("没给 owner 却是 NotOwner：{r:?}"),
     };
     let (ok, r) = k(s
         .state_put(&page.id, put("votes/a", "1", Some(0), 3))
@@ -527,15 +529,67 @@ async fn artifacts() {
         vec!["votes/a", "votes/b"]
     );
     assert_eq!(s.state_list(&page.id, "").await.unwrap().len(), 3);
-    let (ok, _) = k(s.state_delete(&page.id, "votes/b", Some(9)).await.unwrap());
+    let (ok, _) = k(s
+        .state_delete(&page.id, "votes/b", Some(9), None)
+        .await
+        .unwrap());
     assert!(!ok);
-    let (ok, gone) = k(s.state_delete(&page.id, "votes/b", Some(1)).await.unwrap());
+    let (ok, gone) = k(s
+        .state_delete(&page.id, "votes/b", Some(1), None)
+        .await
+        .unwrap());
     assert!(ok && gone.is_some());
     assert!(s.state_get(&page.id, "votes/b").await.unwrap().is_none());
     // 删掉一个之后又能写新键
     s.state_put(&page.id, put("more", "5", None, 3))
         .await
         .unwrap();
+    // 建的人：新建时记下，改的时候不变；给了 owner 时别人建的键不能改、删，自己的可以
+    let by = |w: StateWrite, who: &str, owner: Option<&str>| StateWrite {
+        by: Some(who.into()),
+        owner: owner.map(str::to_string),
+        ..w
+    };
+    s.state_delete(&page.id, "other", None, None).await.unwrap();
+    let w = by(put("votes/u", "1", None, 3), "u1", Some("u1"));
+    let (ok, r) = k(s.state_put(&page.id, w).await.unwrap());
+    let r = r.unwrap();
+    assert!(ok && r.created_by.as_deref() == Some("u1") && r.updated_by.as_deref() == Some("u1"));
+    let w = by(put("votes/u", "2", None, 3), "u2", Some("u2"));
+    match s.state_put(&page.id, w).await.unwrap() {
+        StateOutcome::NotOwner(cur) => assert_eq!(cur.value, "1"),
+        o => panic!("{o:?}"),
+    }
+    // owner 先于 if_rev 检查
+    let w = by(put("votes/u", "2", Some(7), 3), "u2", Some("u2"));
+    assert!(matches!(
+        s.state_put(&page.id, w).await.unwrap(),
+        StateOutcome::NotOwner(_)
+    ));
+    assert!(matches!(
+        s.state_delete(&page.id, "votes/u", None, Some("u2"))
+            .await
+            .unwrap(),
+        StateOutcome::NotOwner(_)
+    ));
+    let w = by(put("votes/u", "3", None, 3), "u2", None);
+    let (ok, r) = k(s.state_put(&page.id, w).await.unwrap());
+    let r = r.unwrap();
+    assert!(ok && r.created_by.as_deref() == Some("u1") && r.updated_by.as_deref() == Some("u2"));
+    let got = s.state_get(&page.id, "votes/u").await.unwrap().unwrap();
+    assert_eq!(
+        (got.created_by.as_deref(), got.updated_by.as_deref()),
+        (Some("u1"), Some("u2"))
+    );
+    let (ok, _) = k(s
+        .state_delete(&page.id, "votes/u", None, Some("u1"))
+        .await
+        .unwrap());
+    assert!(ok);
+    // 删掉以后别人可以重新建，成了新的主人
+    let w = by(put("votes/u", "4", Some(0), 3), "u2", Some("u2"));
+    let (ok, r) = k(s.state_put(&page.id, w).await.unwrap());
+    assert!(ok && r.unwrap().created_by.as_deref() == Some("u2"));
 
     // 另一个作品也用 h2；普通文件用 h1
     let mut np = new_page(&ws.id, None, "另一个");

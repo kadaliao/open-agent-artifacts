@@ -68,6 +68,7 @@ export function toEntry(e: Json): StateEntry {
     key: String(e.key),
     value: e.value,
     rev: Number(e.rev),
+    created_by: toPerson(e.created_by),
     updated_at: Number(e.updated_at ?? 0),
     updated_by: toPerson(e.updated_by),
   }
@@ -117,7 +118,7 @@ export function toRequest(t: Json): AgentRequest {
 }
 
 /**
- * 工作区 SSE 的 `artifact.state`（`{ page_id, key, rev, value?, deleted?, by }`）→ `host.pushState` 的参数。
+ * 工作区 SSE 的 `artifact.state`（`{ page_id, key, rev, value?, deleted?, created_by?, by }`）→ `host.pushState` 的参数。
  * 值太大没带时不给 entry，宿主自己去取。
  */
 export function stateChangeFromEvent(e: Json): PushedStateChange {
@@ -125,7 +126,15 @@ export function stateChangeFromEvent(e: Json): PushedStateChange {
   const key = String(e.key)
   if (e.deleted) return { key, entry: null, by }
   if (e.value === undefined) return { key, by }
-  return { key, entry: { key, value: e.value, rev: Number(e.rev), updated_at: Number(e.updated_at ?? Date.now()), updated_by: by }, by }
+  const entry: StateEntry = {
+    key,
+    value: e.value,
+    rev: Number(e.rev),
+    created_by: toPerson(e.created_by),
+    updated_at: Number(e.updated_at ?? Date.now()),
+    updated_by: by,
+  }
+  return { key, entry, by }
 }
 
 /**

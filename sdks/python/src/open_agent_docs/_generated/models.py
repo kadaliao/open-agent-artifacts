@@ -306,6 +306,7 @@ class ArtifactFileList(BaseModel):
 class ArtifactStateEvent(BaseModel):
     """SSE 事件 `artifact.state` 的 data。"""
     by: Optional[Dict[str, Any]] = None
+    created_by: Optional[Dict[str, Any]] = None
     deleted: Optional[bool] = None
     key: Optional[str] = None
     page_id: Optional[str] = None
@@ -1328,6 +1329,7 @@ class SignupBody(BaseModel):
 
 class StateEntry(BaseModel):
     """共享状态里的一条。"""
+    created_by: Optional[AuthorRef] = None
     key: str
     rev: int
     """这个键的修订号，从 1 起，每次写 +1"""

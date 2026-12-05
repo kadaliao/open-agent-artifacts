@@ -27,6 +27,7 @@ import type {
   SampleMessage,
   StateChange,
   StateEntry,
+  StateRule,
   Theme,
   Thread,
   UploadedAsset,
@@ -114,11 +115,22 @@ export interface CollectionRules {
   write?: RowRule
 }
 
+/**
+ * 共享状态的写入规则（声明里的 `state.write`、`state.rules`，docs/m1-contract.md §9）：一个键按 `rules` 里最长的前缀，
+ * 没有对得上的用 `write`。服务器按它检查；宿主只用来算 `StateCap.readonly`。
+ */
+export interface StateRules {
+  write: StateRule
+  /** 键的前缀 → 规则 */
+  rules: Record<string, StateRule>
+}
+
 export interface HostInfo {
   artifact: ArtifactInfo
   theme: Theme
-  /** 作品声明的能力（`Object.keys(artifact.capabilities)`；`capabilityInfo()` 能一起算出 db、databases） */
+  /** 作品声明的能力（`Object.keys(artifact.capabilities)`；`capabilityInfo()` 能一起算出 state、db、databases） */
   capabilities: string[]
+  /** 看的人；`role` 是工作区角色，`viewer` 表示没有编辑权限（和 `state` 一起算 `StateCap.readonly`） */
   viewer: Person
   /** agent 能力的目标 agent（`ArtifactView.agent`）；没有 → 页面拿不到 agent */
   agent?: Person | null
@@ -128,6 +140,11 @@ export interface HostInfo {
   databases?: { ids: string[]; write: boolean } | null
   /** 声明里的 `db.collections`：宿主先挡掉没列出的集合（服务器也会挡）；没给就不预先检查 */
   db?: Record<string, CollectionRules> | null
+  /**
+   * 声明里 state 的写入规则。`viewer.role` 是 `viewer` 而规则里没有 own / all 时 `StateCap.readonly` 是 true。
+   * 没给就不知道规则：只有公开访客是只读。宿主不预先挡写入（服务器挡，403 → `not_granted`）。
+   */
+  state?: StateRules | null
 }
 
 export interface ArtifactHostOptions {
@@ -232,16 +249,28 @@ export function sanitizeFilename(name: unknown, fallback = 'download'): string {
   return s || fallback
 }
 
+const STATE_RULES: readonly string[] = ['editors', 'own', 'all']
+const stateRule = (v: unknown): StateRule | undefined => (STATE_RULES.includes(v as string) ? (v as StateRule) : undefined)
+
 /**
- * 作品的能力声明（`ArtifactView.capabilities`：对象，或名字数组）→ HostInfo 的 `capabilities`、`db`、`databases`。
+ * 作品的能力声明（`ArtifactView.capabilities`：对象，或名字数组）→ HostInfo 的 `capabilities`、`state`、`db`、`databases`。
  * 网页和公开链接页面建宿主时可以直接用：`info: { …, ...capabilityInfo(artifact.capabilities) }`。
  */
-export function capabilityInfo(declared: unknown): Pick<HostInfo, 'capabilities' | 'db' | 'databases'> {
+export function capabilityInfo(declared: unknown): Pick<HostInfo, 'capabilities' | 'state' | 'db' | 'databases'> {
   const o: Record<string, any> = Array.isArray(declared)
     ? Object.fromEntries(declared.map((n) => [String(n), {}]))
     : declared && typeof declared === 'object'
       ? (declared as Record<string, unknown>)
       : {}
+  // state：没写的用默认（write: editors）；不认识的规则按 editors 算（服务器存的声明都检查过）
+  let state: StateRules | null = null
+  if (o.state != null && o.state !== false) {
+    const rules: Record<string, StateRule> = {}
+    const r = o.state?.rules
+    if (r && typeof r === 'object' && !Array.isArray(r))
+      for (const [prefix, v] of Object.entries(r as Record<string, unknown>)) rules[prefix] = stateRule(v) ?? 'editors'
+    state = { write: stateRule(o.state?.write) ?? 'editors', rules }
+  }
   const cols = o.db?.collections
   let db: Record<string, CollectionRules> | null = null
   if (cols && typeof cols === 'object' && !Array.isArray(cols)) {
@@ -250,7 +279,14 @@ export function capabilityInfo(declared: unknown): Pick<HostInfo, 'capabilities'
   }
   const d = o.databases
   const databases = d && Array.isArray(d.ids) ? { ids: d.ids.map(String), write: d.write === true } : null
-  return { capabilities: Object.keys(o), db, databases }
+  return { capabilities: Object.keys(o), state, db, databases }
+}
+
+/** 看的人写不了任何状态键：没有编辑权限（工作区角色 viewer），声明里又没有 own / all 规则。不知道角色、规则时 false。 */
+export function stateReadonlyFor(viewer: Person | null | undefined, state: StateRules | null | undefined): boolean {
+  if (!state || viewer?.role !== 'viewer') return false
+  const open = (r: unknown) => r === 'own' || r === 'all'
+  return !open(state.write) && !Object.values(state.rules ?? {}).some(open)
 }
 
 const bad = (message: string) => new AdapterError('invalid', message)
@@ -402,6 +438,7 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       capabilities: caps,
       viewer: info.viewer,
       readonly: ro,
+      stateReadonly: ro || stateReadonlyFor(info.viewer, info.state),
       agent: caps.includes('agent') ? info.agent! : null,
     }
     child.postMessage({ oaa: 'connect', v: 1, channel, nonce, info: connectInfo }, '*', [ch.port2])

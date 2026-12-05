@@ -150,7 +150,14 @@ export function memoryAdapter(opts: { readonly?: boolean; comments?: boolean; up
       const cur = data.get(key) ?? null
       if (ifRev !== undefined && (cur?.rev ?? 0) !== ifRev)
         throw new AdapterError('rev_conflict', 'revision changed', { status: 409, current: cur })
-      const e: StateEntry = { key, value, rev: (cur?.rev ?? 0) + 1, updated_at: 1000 + ++n, updated_by: alice }
+      const e: StateEntry = {
+        key,
+        value,
+        rev: (cur?.rev ?? 0) + 1,
+        created_by: cur ? cur.created_by : alice,
+        updated_at: 1000 + ++n,
+        updated_by: alice,
+      }
       data.set(key, e)
       return e
     },

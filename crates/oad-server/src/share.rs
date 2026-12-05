@@ -534,7 +534,7 @@ struct StateQuery {
     page: Option<String>,
 }
 
-/// 公开分享的作品的共享状态（只读；作品声明了 state 才有）。不给写的人是谁。
+/// 公开分享的作品的共享状态（只读；作品声明了 state 才有）。不给谁建的、谁写的（created_by、updated_by 是 null）。
 async fn public_state(
     State(s): State<AppState>,
     Path(token): Path<String>,
@@ -560,7 +560,7 @@ async fn public_state(
             let entries: Vec<Value> = entries
                 .into_iter()
                 .map(|e| {
-                    json!({ "key": e.key, "value": e.value, "rev": e.rev, "updated_at": e.updated_at, "updated_by": null })
+                    json!({ "key": e.key, "value": e.value, "rev": e.rev, "created_by": null, "updated_at": e.updated_at, "updated_by": null })
                 })
                 .collect();
             let mut r = Json(json!({ "entries": entries })).into_response();

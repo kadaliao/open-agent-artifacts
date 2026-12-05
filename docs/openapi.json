@@ -3590,6 +3590,17 @@
       "StateEntry": {
         "description": "共享状态里的一条。",
         "properties": {
+          "created_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef",
+                "description": "建这个键的人（删掉再建算新建；写入规则 `own` 按它判断；公开链接里是 null）"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "key": {
             "type": "string"
           },
@@ -3605,7 +3616,8 @@
           "updated_by": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/AuthorRef"
+                "$ref": "#/components/schemas/AuthorRef",
+                "description": "最后写的人（公开链接里是 null）"
               },
               {
                 "type": "null"
@@ -6246,6 +6258,7 @@
     },
     "/artifacts/{id}/state/{key}": {
       "delete": {
+        "description": "删一个键（本来就没有也算成功）。写入规则和写一样：违反了 403 `forbidden`；if_rev 对不上 409 `rev_conflict`。",
         "operationId": "delete_artifact_state",
         "parameters": [
           {
@@ -6400,7 +6413,7 @@
         ]
       },
       "put": {
-        "description": "写一个键（rev 加一）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。值太大、键太多、合计太大：413 too_large。",
+        "description": "写一个键（rev 加一；新建时记下建的人 created_by）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。网页会话按声明里 state 的写入规则（`write`、`rules`：editors / own / all，默认 editors），违反了 403 `forbidden`（`error.message` 说明是哪条规则）；agent 不受规则限制。值太大、键太多、合计太大：413 too_large。",
         "operationId": "put_artifact_state",
         "parameters": [
           {
@@ -13085,6 +13098,20 @@
                     },
                     "type": "object"
                   },
+                  "created_by": {
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
                   "deleted": {
                     "type": "boolean"
                   },
@@ -13109,7 +13136,7 @@
             "description": "收到"
           }
         },
-        "summary": "SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true"
+        "summary": "SSE：作品的共享状态改了；写入时带 created_by（建这个键的人），value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true"
       }
     },
     "artifact.version": {

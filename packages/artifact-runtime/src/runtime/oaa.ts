@@ -333,7 +333,7 @@ export function createOaa(env: RuntimeEnv): Oaa {
     user: { me: () => send('user.me'), members: () => send('user.members') },
     state: {
       get readonly() {
-        return !!info?.readonly
+        return !!(info?.stateReadonly ?? info?.readonly)
       },
       get: (key) => send('state.get', { key }),
       set: (key, value, o) => send('state.set', { key, value, ifRev: o?.ifRev }),

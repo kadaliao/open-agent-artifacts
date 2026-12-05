@@ -49,11 +49,12 @@ sandboxed iframe (opaque origin) and can only talk to the outside through the ru
 
 - **Declare before use**: `publish_artifact(…, capabilities: {"state": {}, "user": {}})` or `declare_capabilities`.
   `oaa.use()` returns `null` for capabilities that aren't declared.
-- Capabilities: `user` (who is viewing, member list), `state` (shared state: everyone sees the same data, synced live),
-  `comments`, `assets` (file uploads), `downloads` (save files). See `artifact_guide(topic: "capabilities")` or
+- Capabilities: `user` (who is viewing, member list), `state` (shared state: everyone sees the same data, synced live;
+  by default only people who can edit the artifact may write — to let everyone write, declare rules per key prefix, e.g.
+  `{"state": {"rules": {"votes/": "own"}}}`), `comments`, `assets` (file uploads), `downloads` (save files). See `artifact_guide(topic: "capabilities")` or
   `describe_capabilities` for usage.
 - The page must still work without capabilities: `use()` may return `null`; visitors of a public link are read-only
-  (`state.readonly === true`, writes fail).
+  (`state.readonly === true`, writes fail); a state write the rules don't allow throws `not_granted`: catch it and say so.
 - Theme: `<html>` carries `data-theme="light"` or `"dark"` and follows the app; style dark mode with
   `[data-theme="dark"] …` and listen in JS with `oaa.on('theme', t => …)`.
 - Uncaught errors in the page are shown to the person viewing it, who can forward them to you; handle edge cases
@@ -116,7 +117,11 @@ sandboxed iframe (opaque origin) and can only talk to the outside through the ru
       document.getElementById('opts').onclick = async e => {
         const o = e.target.dataset.o
         if (!o || state.readonly) return
-        await state.set('votes/' + me.id, o)
+        try {
+          await state.set('votes/' + me.id, o)   // own id in the key: votes/ is `own`, so you can only change your own vote
+        } catch (err) {
+          document.getElementById('note').textContent = err.code === 'not_granted' ? 'You may not vote here' : 'Vote failed: ' + err.message
+        }
       }
       state.subscribe('votes/', refresh)
       if (state.readonly) document.getElementById('note').textContent = 'Read-only: sign in to vote'
@@ -127,5 +132,8 @@ sandboxed iframe (opaque origin) and can only talk to the outside through the ru
 </html>
 ```
 
-Publish: `publish_artifact(title: "Lunch poll", files: [{ path: "index.html", content: … }], capabilities: { "state": {}, "user": {} })`.
-Then read the results with `artifact_state(artifact_id, action: "list", prefix: "votes/")`.
+Publish: `publish_artifact(title: "Lunch poll", files: [{ path: "index.html", content: … }], capabilities: { "state": { "rules": { "votes/": "own" } }, "user": {} })`.
+`votes/` is `own`: anyone who can see the artifact may vote (create their own `votes/<id>`), and only whoever created a
+key may change or delete it, so nobody can touch another person's vote. Without rules only people who can edit the
+artifact may write shared state, and read-only members couldn't vote. Then read the results with
+`artifact_state(artifact_id, action: "list", prefix: "votes/")`.
