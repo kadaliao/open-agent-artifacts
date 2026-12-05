@@ -539,8 +539,8 @@ pub static MCP: Table = &[
         "How to write artifacts (web pages in the team's library): page requirements, what doesn't work in the sandbox, which CDNs can be loaded, the window.oaa runtime, rules for publishing and revising, with a complete example. Read it before writing your first artifact. topic: \"capabilities\" gives the capability list and oaa.d.ts.",
     ),
     (
-        "作品页面能用的能力（user、state、comments、assets、downloads）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。",
-        "Capabilities artifact pages can use (user, state, comments, assets, downloads). Without capability: one line per capability; with it: usage examples and type definitions for that capability.",
+        "作品页面能用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。",
+        "Capabilities artifact pages can use (user, state, comments, assets, downloads, db, room, databases, agent, sample). Without capability: one line per capability; with it: usage examples and type definitions for that capability.",
     ),
     (
         "发布作品：不给 artifact_id 就新建一个（files 里至少要有 index.html，一个完整的 HTML 文档）；给了就在它上面发新版本，必须带 base_version（read_artifact 给的最新版本号，不是最新就整次不生效）。mode 默认 patch：没给的文件保留；replace：只留这次给的。小改用 edit_artifact。返回 artifact_id、版本号、网页地址和文件清单。写之前先看 artifact_guide。",
@@ -555,8 +555,12 @@ pub static MCP: Table = &[
         "Read an artifact: a summary (title, latest version number, declared capabilities, file list) plus the text of one file (index.html by default, by line ranges; when there's more you get the offset to continue). Binary files only show size and type. Read before changing an artifact and use the latest version number as base_version.",
     ),
     (
-        "声明作品页面要用的能力（user、state、comments、assets、downloads），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。",
-        "Declare the capabilities an artifact's page uses (user, state, comments, assets, downloads), replacing the previous declaration. Undeclared capabilities return null from oaa.use() in the page. Doesn't publish a new version.",
+        "声明作品页面要用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。",
+        "Declare the capabilities an artifact's page uses (user, state, comments, assets, downloads, db, room, databases, agent, sample), replacing the previous declaration. Undeclared capabilities return null from oaa.use() in the page. Doesn't publish a new version.",
+    ),
+    (
+        "读写作品的 db（页面里 db 能力用的数据：一个个集合，每行是一个 JSON 对象，有建的人和修订号）。action：list（可带 where、order、limit、cursor）、get（给 id）、insert（给 data，id 可选）、update（给 id、data，浅合并）、replace（给 id、data，整行替换，不存在就建）、delete（给 id）；写的时候可带 if_rev。agent 不受集合的读写规则限制（只读权限的 agent 只能读）。写入会实时推给打开着页面的人。",
+        "Read and write an artifact's db (the data behind the page's db capability: collections whose rows are JSON objects, each with its creator and a revision). action: list (optionally where, order, limit, cursor), get (with id), insert (with data, id optional), update (with id and data, shallow merge), replace (with id and data, replaces the whole row, creating it if missing), delete (with id); writes may carry if_rev. Agents aren't bound by the collections' read/write rules (read-only agents can only read). Writes are pushed live to people who have the page open.",
     ),
     (
         "读写作品的共享状态（页面里 state 能力用的那份数据，键 → JSON）。action：list（按 prefix 列出）、get（给 key）、set（给 key、value，可带 if_rev：只有现在的修订号是它才写，0 表示必须还不存在）、delete（给 key，可带 if_rev）。写入会实时推给打开着页面的人。",
@@ -572,8 +576,8 @@ pub static MCP: Table = &[
         "pages (default): how to write pages; capabilities: the capability list and oaa.d.ts.",
     ),
     (
-        "能力名：user、state、comments、assets、downloads。",
-        "Capability name: user, state, comments, assets, downloads.",
+        "能力名：user、state、comments、assets、downloads、db、room、databases、agent、sample。",
+        "Capability name: user, state, comments, assets, downloads, db, room, databases, agent, sample.",
     ),
     (
         "作品里的路径，如 index.html、js/app.js、img/logo.png。",
@@ -672,6 +676,39 @@ pub static MCP: Table = &[
         "list 只列这个前缀下的键；不给列全部。",
         "With list, only keys under this prefix; all keys if omitted.",
     ),
+    (
+        "list / get / insert / update / replace / delete。",
+        "list / get / insert / update / replace / delete.",
+    ),
+    ("集合名，如 signups。", "Collection name, e.g. signups."),
+    (
+        "行 id：get / update / replace / delete 要给；insert 可以不给（自动生成）。",
+        "Row id: required for get / update / replace / delete; optional for insert (generated if omitted).",
+    ),
+    (
+        "insert / replace 的整行数据；update 要改的字段（浅合并，值为 null 删掉这个字段）。都是 JSON 对象。",
+        "The whole row for insert / replace; the fields to change for update (shallow merge; null removes a field). Always a JSON object.",
+    ),
+    (
+        "list 的条件：字段 → 值，等值匹配，如 {\"status\": \"open\"}。",
+        "Conditions for list: field → value, equality, e.g. {\"status\": \"open\"}.",
+    ),
+    (
+        "list 的排序：字段名，前面加 - 倒序；created_at / updated_at 是行的时间。默认按建的先后。",
+        "Sort for list: a field name, prefixed with - for descending; created_at / updated_at are the row's times. Defaults to creation order.",
+    ),
+    (
+        "list 一页几行，默认 100，最多 500。",
+        "Rows per page for list; 100 by default, at most 500.",
+    ),
+    (
+        "list 的下一页：上一页给的 cursor。",
+        "Next page for list: the cursor from the previous page.",
+    ),
+    (
+        "update / replace / delete：只有现在的修订号是它才写。",
+        "update / replace / delete: only write if the current revision is this.",
+    ),
     // 作品：返回的文字
     (
         "版本冲突：{m}。先用 read_artifact 读最新版，在最新版上重新改，不要直接重试。",
@@ -708,6 +745,36 @@ pub static MCP: Table = &[
         "Updating an existing artifact needs base_version (the latest version number from read_artifact)",
     ),
     ("get / set / delete 要给 key", "get / set / delete need key"),
+    (
+        "get / update / replace / delete 要给 id",
+        "get / update / replace / delete need id",
+    ),
+    (
+        "insert / update / replace 要给 data",
+        "insert / update / replace need data",
+    ),
+    (
+        "已写入 {collection}/{id}（rev {rev}）",
+        "Wrote {collection}/{id} (rev {rev})",
+    ),
+    ("已删掉 {collection}/{id}", "Deleted {collection}/{id}"),
+    ("集合 {c} 里没有行。", "Collection {c} has no rows."),
+    (
+        "集合 {c}（这一页 {n} 行）：\n",
+        "Collection {c} ({n} rows on this page):\n",
+    ),
+    (
+        "- {id} = {data}（rev {rev}，{who} 建于 {time}）\n",
+        "- {id} = {data} (rev {rev}, created by {who} at {time})\n",
+    ),
+    (
+        "还有下一页：cursor: {cursor}",
+        "More on the next page: cursor: {cursor}",
+    ),
+    (
+        "最后由 {who} 改于 {time}\n",
+        "Last changed by {who} at {time}\n",
+    ),
     ("set 要给 value", "set needs value"),
     (
         "（下面读的是 v{v}，不是最新版）\n",

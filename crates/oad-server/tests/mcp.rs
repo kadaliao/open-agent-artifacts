@@ -31,6 +31,7 @@ const TOOLS: &[&str] = &[
     "read_artifact",
     "declare_capabilities",
     "artifact_state",
+    "artifact_db",
     "artifact_versions",
 ];
 

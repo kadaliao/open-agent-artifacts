@@ -114,7 +114,7 @@ impl Core {
                 workspace_id: root.workspace_id.clone(),
                 name: "db.changed",
                 data: serde_json::json!({ "db_id": db, "seq": m.seq }),
-                user_id: None,
+                to: crate::events::Audience::All,
             });
         }
         Ok(back)
@@ -150,7 +150,7 @@ impl Core {
             workspace_id: p.workspace_id.clone(),
             name: "page.purged",
             data: serde_json::json!({ "id": p.id }),
-            user_id: None,
+            to: crate::events::Audience::All,
         });
         Ok(())
     }

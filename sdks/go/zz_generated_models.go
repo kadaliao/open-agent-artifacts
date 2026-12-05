@@ -283,6 +283,66 @@ func (m Anchor) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// ArtifactDbEvent 是接口里的一个模型（docs/openapi.json）。
+type ArtifactDbEvent struct {
+	By         Opt[ArtifactDbEventBy] `json:"by"`
+	Collection Opt[string]            `json:"collection"`
+	Deleted    Opt[bool]              `json:"deleted"`
+	ID         Opt[string]            `json:"id"`
+	PageID     Opt[string]            `json:"page_id"`
+	Rev        Opt[int]               `json:"rev"`
+	Row        Opt[RowView]           `json:"row"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactDbEvent) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 7)
+	if m.By.IsSet() {
+		o["by"] = m.By
+	}
+	if m.Collection.IsSet() {
+		o["collection"] = m.Collection
+	}
+	if m.Deleted.IsSet() {
+		o["deleted"] = m.Deleted
+	}
+	if m.ID.IsSet() {
+		o["id"] = m.ID
+	}
+	if m.PageID.IsSet() {
+		o["page_id"] = m.PageID
+	}
+	if m.Rev.IsSet() {
+		o["rev"] = m.Rev
+	}
+	if m.Row.IsSet() {
+		o["row"] = m.Row
+	}
+	return json.Marshal(o)
+}
+
+// ArtifactDbEventBy 是接口里的一个模型（docs/openapi.json）。
+type ArtifactDbEventBy struct {
+	ID   Opt[string] `json:"id"`
+	Kind Opt[string] `json:"kind"`
+	Name Opt[string] `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactDbEventBy) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.ID.IsSet() {
+		o["id"] = m.ID
+	}
+	if m.Kind.IsSet() {
+		o["kind"] = m.Kind
+	}
+	if m.Name.IsSet() {
+		o["name"] = m.Name
+	}
+	return json.Marshal(o)
+}
+
 // ArtifactFile 作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。
 type ArtifactFile struct {
 	// Hash 内容的 SHA-256（十六进制）
@@ -446,12 +506,15 @@ func (m ArtifactVersionList) MarshalJSON() ([]byte, error) {
 
 // ArtifactView 作品。
 type ArtifactView struct {
+	Agent Opt[AuthorRef] `json:"agent"`
 	// Capabilities 声明的能力，如 `{ "state": {}, "user": {} }`
 	Capabilities map[string]any `json:"capabilities"`
 	CreatedAt    int64          `json:"created_at"`
 	CreatedBy    Opt[string]    `json:"created_by"`
-	Icon         Opt[string]    `json:"icon"`
-	ID           string         `json:"id"`
+	// Features 服务器提供的功能（宿主据此决定 `use()` 给不给）
+	Features Features    `json:"features"`
+	Icon     Opt[string] `json:"icon"`
+	ID       string      `json:"id"`
 	// Kind 总是 `artifact`
 	Kind        string      `json:"kind"`
 	LiveVersion int64       `json:"live_version"`
@@ -469,12 +532,16 @@ type ArtifactView struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m ArtifactView) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 14)
+	o := make(map[string]any, 16)
+	if m.Agent.IsSet() {
+		o["agent"] = m.Agent
+	}
 	o["capabilities"] = nonNilMap(m.Capabilities)
 	o["created_at"] = m.CreatedAt
 	if m.CreatedBy.IsSet() {
 		o["created_by"] = m.CreatedBy
 	}
+	o["features"] = m.Features
 	if m.Icon.IsSet() {
 		o["icon"] = m.Icon
 	}
@@ -666,7 +733,7 @@ func (m BlockIDs) MarshalJSON() ([]byte, error) {
 
 // CapabilitiesBody 是接口里的一个模型（docs/openapi.json）。
 type CapabilitiesBody struct {
-	// Capabilities 如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads
+	// Capabilities 如 `{ "state": {}, "user": {} }`；能力：user、state、comments、assets、downloads、db、room、databases、agent、sample（见 docs/m1-contract.md、docs/m2-contract.md）
 	Capabilities map[string]any `json:"capabilities"`
 }
 
@@ -1418,7 +1485,10 @@ func (m ErrorBody) MarshalJSON() ([]byte, error) {
 // too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
 // 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
 // capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
-// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
+// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
+// M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
+// no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
+// upstream_error 502（模型服务出错）。
 type ErrorCode string
 
 // ErrorCode 的取值。
@@ -1439,6 +1509,13 @@ const (
 	ErrorCodeCapabilityNotDeclared ErrorCode = "capability_not_declared"
 	ErrorCodeNotADocument          ErrorCode = "not_a_document"
 	ErrorCodeForbiddenOrigin       ErrorCode = "forbidden_origin"
+	ErrorCodeRowExists             ErrorCode = "row_exists"
+	ErrorCodeLimitReached          ErrorCode = "limit_reached"
+	ErrorCodeInvalidCapabilities   ErrorCode = "invalid_capabilities"
+	ErrorCodeNoAgent               ErrorCode = "no_agent"
+	ErrorCodeRateLimited           ErrorCode = "rate_limited"
+	ErrorCodeNotConfigured         ErrorCode = "not_configured"
+	ErrorCodeUpstreamError         ErrorCode = "upstream_error"
 )
 
 // ErrorInfo 是接口里的一个模型（docs/openapi.json）。
@@ -1453,6 +1530,19 @@ func (m ErrorInfo) MarshalJSON() ([]byte, error) {
 	o := make(map[string]any, 2)
 	o["code"] = m.Code
 	o["message"] = m.Message
+	return json.Marshal(o)
+}
+
+// Features 服务器这边配没配的功能。
+type Features struct {
+	// Sample 配了模型（`OAD_LLM_*`），`sample` 能用
+	Sample bool `json:"sample"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m Features) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["sample"] = m.Sample
 	return json.Marshal(o)
 }
 
@@ -1560,6 +1650,24 @@ func (m InboxNotification) MarshalJSON() ([]byte, error) {
 	}
 	o["type"] = m.Type
 	o["workspace_id"] = m.WorkspaceID
+	return json.Marshal(o)
+}
+
+// InsertRowBody 是接口里的一个模型（docs/openapi.json）。
+type InsertRowBody struct {
+	// Data 这一行的数据（JSON 对象，序列化后 ≤ 64 KB）
+	Data map[string]any `json:"data"`
+	// ID 行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位）
+	ID Opt[string] `json:"id"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m InsertRowBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["data"] = nonNilMap(m.Data)
+	if m.ID.IsSet() {
+		o["id"] = m.ID
+	}
 	return json.Marshal(o)
 }
 
@@ -2682,6 +2790,55 @@ func (m RollupConf) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// RowList 一页行。
+type RowList struct {
+	// Cursor 还有下一页时给下一页的游标
+	Cursor Opt[string] `json:"cursor"`
+	Rows   []RowView   `json:"rows"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m RowList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	if m.Cursor.IsSet() {
+		o["cursor"] = m.Cursor
+	}
+	o["rows"] = nonNilSlice(m.Rows)
+	return json.Marshal(o)
+}
+
+// RowView 一行（给页面、agent 的样子）。
+type RowView struct {
+	Collection string         `json:"collection"`
+	CreatedAt  int64          `json:"created_at"`
+	CreatedBy  Opt[AuthorRef] `json:"created_by"`
+	// Data 这一行的数据（JSON 对象）
+	Data map[string]any `json:"data"`
+	ID   string         `json:"id"`
+	// Rev 修订号：新建是 1，每次写 +1
+	Rev       int64          `json:"rev"`
+	UpdatedAt int64          `json:"updated_at"`
+	UpdatedBy Opt[AuthorRef] `json:"updated_by"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m RowView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 8)
+	o["collection"] = m.Collection
+	o["created_at"] = m.CreatedAt
+	if m.CreatedBy.IsSet() {
+		o["created_by"] = m.CreatedBy
+	}
+	o["data"] = nonNilMap(m.Data)
+	o["id"] = m.ID
+	o["rev"] = m.Rev
+	o["updated_at"] = m.UpdatedAt
+	if m.UpdatedBy.IsSet() {
+		o["updated_by"] = m.UpdatedBy
+	}
+	return json.Marshal(o)
+}
+
 // RowsDelta 增量（GET /databases/{id}/rows）。
 type RowsDelta struct {
 	Deleted []string `json:"deleted"`
@@ -2695,6 +2852,70 @@ func (m RowsDelta) MarshalJSON() ([]byte, error) {
 	o["deleted"] = nonNilSlice(m.Deleted)
 	o["rows"] = nonNilSlice(m.Rows)
 	o["seq"] = m.Seq
+	return json.Marshal(o)
+}
+
+// SampleMessage 一条对话。
+type SampleMessage struct {
+	Content string `json:"content"`
+	// Role `user` 或 `assistant`
+	Role string `json:"role"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m SampleMessage) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["content"] = m.Content
+	o["role"] = m.Role
+	return json.Marshal(o)
+}
+
+// SampleRequest 页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。
+type SampleRequest struct {
+	// Images 图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里
+	Images Opt[[]string] `json:"images"`
+	// MaxTokens 最多写多少 token（不能超过服务器配置的）
+	MaxTokens Opt[int32]           `json:"max_tokens"`
+	Messages  Opt[[]SampleMessage] `json:"messages"`
+	Prompt    Opt[string]          `json:"prompt"`
+	// Stream true：用 SSE 逐段返回
+	Stream Opt[bool]   `json:"stream"`
+	System Opt[string] `json:"system"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m SampleRequest) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	if m.Images.IsSet() {
+		o["images"] = m.Images
+	}
+	if m.MaxTokens.IsSet() {
+		o["max_tokens"] = m.MaxTokens
+	}
+	if m.Messages.IsSet() {
+		o["messages"] = m.Messages
+	}
+	if m.Prompt.IsSet() {
+		o["prompt"] = m.Prompt
+	}
+	if m.Stream.IsSet() {
+		o["stream"] = m.Stream
+	}
+	if m.System.IsSet() {
+		o["system"] = m.System
+	}
+	return json.Marshal(o)
+}
+
+// Sampled 模型写的全文。
+type Sampled struct {
+	Text string `json:"text"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m Sampled) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["text"] = m.Text
 	return json.Marshal(o)
 }
 
@@ -3399,5 +3620,23 @@ func (m Workspace) MarshalJSON() ([]byte, error) {
 	}
 	o["id"] = m.ID
 	o["name"] = m.Name
+	return json.Marshal(o)
+}
+
+// WriteRowBody 是接口里的一个模型（docs/openapi.json）。
+type WriteRowBody struct {
+	// Data PATCH：要改的字段（浅合并，值为 null 删掉这个字段）；PUT：整行的数据
+	Data map[string]any `json:"data"`
+	// IfRev 要对上的修订号（PUT 时 0 = 必须是新建）
+	IfRev Opt[int64] `json:"if_rev"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m WriteRowBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["data"] = nonNilMap(m.Data)
+	if m.IfRev.IsSet() {
+		o["if_rev"] = m.IfRev
+	}
 	return json.Marshal(o)
 }

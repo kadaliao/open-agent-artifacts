@@ -46,6 +46,9 @@ pub fn routes() -> Router<AppState> {
         .route("/sync/{page_id}", get(sync::handler))
         .merge(crate::collab::routes())
         .merge(crate::artifacts::routes())
+        .merge(crate::artifact_db::routes())
+        .merge(crate::sample::routes())
+        .route("/artifacts/{id}/room", get(crate::room::handler))
         .merge(crate::files::routes())
         .merge(crate::dbs::routes())
         .merge(crate::history::routes())
@@ -733,14 +736,15 @@ pub(crate) async fn events(
     Auth(p): Auth,
     Path(ws): Path<String>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
-    s.core.require(&ws, &p, false).await?;
+    // 角色按订阅时的算（作品 db 的事件按它过滤）
+    let role = s.core.require(&ws, &p, false).await?;
     let rx = s.core.events.subscribe();
-    let me = p.user_id.clone();
+    let me = (p.user_id.clone(), p.kind, role);
     let stream = futures_util::stream::unfold((rx, ws, me), |(mut rx, ws, me)| async move {
         loop {
             match rx.recv().await {
-                // 人的通知只推给本人
-                Ok(ev) if ev.workspace_id == ws && ev.user_id.as_ref().is_none_or(|u| *u == me) => {
+                // 人的通知只推给本人；作品 db 的行按集合的读规则
+                Ok(ev) if ev.workspace_id == ws && ev.to.admits(&me.0, me.1, me.2) => {
                     let e = SseEvent::default()
                         .event(ev.name)
                         .json_data(&ev.data)

@@ -470,7 +470,7 @@ pub(crate) async fn archive(
 
 #[derive(Deserialize, ToSchema)]
 pub(crate) struct CapabilitiesBody {
-    /// 如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads
+    /// 如 `{ "state": {}, "user": {} }`；能力：user、state、comments、assets、downloads、db、room、databases、agent、sample（见 docs/m1-contract.md、docs/m2-contract.md）
     #[schema(value_type = Object)]
     capabilities: Value,
 }

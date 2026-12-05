@@ -155,9 +155,11 @@ fn coded_text(lang: Lang, status: u16, code: &str, m: &str, extra: &serde_json::
             lang,
             "这是作品，不是文档：用 read_artifact 读，publish_artifact / edit_artifact 改。"
         ),
-        "rev_conflict" => {
+        "rev_conflict" | "row_exists" => {
             let mut s = tr!(lang, "冲突：{m}", m = m);
-            if let Some(v) = extra["current"].get("value") {
+            // 共享状态是 value，db 的行是 data
+            let cur = &extra["current"];
+            if let Some(v) = cur.get("value").or_else(|| cur.get("data")) {
                 s.push_str(&tr!(
                     lang,
                     "\n现在的值：{value}",
@@ -442,7 +444,7 @@ pub struct GuideArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct DescribeArgs {
-    /// 能力名：user、state、comments、assets、downloads。
+    /// 能力名：user、state、comments、assets、downloads、db、room、databases、agent、sample。
     pub capability: Option<String>,
 }
 
@@ -551,6 +553,41 @@ pub struct StateArgs {
     pub if_rev: Option<i64>,
     /// list 只列这个前缀下的键；不给列全部。
     pub prefix: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum DbAction {
+    List,
+    Get,
+    Insert,
+    Update,
+    Replace,
+    Delete,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ArtifactDbArgs {
+    pub artifact_id: String,
+    /// list / get / insert / update / replace / delete。
+    pub action: DbAction,
+    /// 集合名，如 signups。
+    pub collection: String,
+    /// 行 id：get / update / replace / delete 要给；insert 可以不给（自动生成）。
+    pub id: Option<String>,
+    /// insert / replace 的整行数据；update 要改的字段（浅合并，值为 null 删掉这个字段）。都是 JSON 对象。
+    pub data: Option<serde_json::Value>,
+    /// list 的条件：字段 → 值，等值匹配，如 {"status": "open"}。
+    #[serde(rename = "where")]
+    pub filter: Option<serde_json::Value>,
+    /// list 的排序：字段名，前面加 - 倒序；created_at / updated_at 是行的时间。默认按建的先后。
+    pub order: Option<String>,
+    /// list 一页几行，默认 100，最多 500。
+    pub limit: Option<i64>,
+    /// list 的下一页：上一页给的 cursor。
+    pub cursor: Option<String>,
+    /// update / replace / delete：只有现在的修订号是它才写。
+    pub if_rev: Option<i64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1136,7 +1173,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "作品页面能用的能力（user、state、comments、assets、downloads）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。"
+        description = "作品页面能用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。"
     )]
     async fn describe_capabilities(
         &self,
@@ -1326,7 +1363,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "声明作品页面要用的能力（user、state、comments、assets、downloads），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。"
+        description = "声明作品页面要用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。"
     )]
     async fn declare_capabilities(
         &self,
@@ -1387,6 +1424,90 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
                 let k = tri!(lang, need_key());
                 tri!(lang, self.core.state_delete(&id, &who, &k, a.if_rev).await);
                 ok(tr!(lang, "已删掉 {key}", key = k))
+            }
+        }
+    }
+
+    #[tool(
+        description = "读写作品的 db（页面里 db 能力用的数据：一个个集合，每行是一个 JSON 对象，有建的人和修订号）。action：list（可带 where、order、limit、cursor）、get（给 id）、insert（给 data，id 可选）、update（给 id、data，浅合并）、replace（给 id、data，整行替换，不存在就建）、delete（给 id）；写的时候可带 if_rev。agent 不受集合的读写规则限制（只读权限的 agent 只能读）。写入会实时推给打开着页面的人。"
+    )]
+    async fn artifact_db(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<ArtifactDbArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (who, lang) = who!(self, parts);
+        let id = bid(&a.artifact_id);
+        let c = a.collection.trim().to_string();
+        let row_id = a.id.clone().filter(|r| !r.is_empty());
+        let need_id = || {
+            row_id.clone().ok_or_else(|| {
+                CoreError::BadRequest("get / update / replace / delete 要给 id".into())
+            })
+        };
+        let need_data = || {
+            a.data
+                .clone()
+                .ok_or_else(|| CoreError::BadRequest("insert / update / replace 要给 data".into()))
+        };
+        let written = |r: &oad_core::artifact_db::RowView| {
+            tr!(
+                lang,
+                "已写入 {collection}/{id}（rev {rev}）",
+                collection = r.collection,
+                id = r.id,
+                rev = r.rev
+            )
+        };
+        match a.action {
+            DbAction::List => {
+                let q = oad_core::artifact_db::RowQuery {
+                    filter: a.filter.clone(),
+                    order: a.order.clone(),
+                    limit: a.limit,
+                    cursor: a.cursor.clone(),
+                };
+                let l = tri!(lang, self.core.db_list(&id, &who, &c, &q).await);
+                ok(artifact::render_rows(lang, &c, &l))
+            }
+            DbAction::Get => {
+                let r = tri!(lang, need_id());
+                let v = tri!(lang, self.core.db_get(&id, &who, &c, &r).await);
+                ok(artifact::render_row(lang, &v))
+            }
+            DbAction::Insert => {
+                let d = tri!(lang, need_data());
+                let v = tri!(
+                    lang,
+                    self.core.db_insert(&id, &who, &c, d, row_id.clone()).await
+                );
+                ok(written(&v))
+            }
+            DbAction::Update => {
+                let (r, d) = (tri!(lang, need_id()), tri!(lang, need_data()));
+                let v = tri!(
+                    lang,
+                    self.core.db_update(&id, &who, &c, &r, d, a.if_rev).await
+                );
+                ok(written(&v))
+            }
+            DbAction::Replace => {
+                let (r, d) = (tri!(lang, need_id()), tri!(lang, need_data()));
+                let v = tri!(
+                    lang,
+                    self.core.db_replace(&id, &who, &c, &r, d, a.if_rev).await
+                );
+                ok(written(&v))
+            }
+            DbAction::Delete => {
+                let r = tri!(lang, need_id());
+                tri!(lang, self.core.db_delete(&id, &who, &c, &r, a.if_rev).await);
+                ok(tr!(
+                    lang,
+                    "已删掉 {collection}/{id}",
+                    collection = c,
+                    id = r
+                ))
             }
         }
     }

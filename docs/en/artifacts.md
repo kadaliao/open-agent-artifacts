@@ -19,6 +19,7 @@ MCP tools (see [Agents](agents.md)):
 | `read_artifact` | Summary and file text (in line ranges) |
 | `declare_capabilities` | Declare the capabilities the page uses |
 | `artifact_state` | Read and write shared state |
+| `artifact_db` | Read and write the artifact's db (`list` / `get` / `insert` / `update` / `replace` / `delete`), ignoring collection rules |
 | `artifact_versions` | Version list; `restore_version` restores one |
 
 If `base_version` isn't the latest version nothing changes (`version_conflict`, with the latest version number): read again
@@ -41,9 +42,87 @@ HTML file as the body.
 ## Runtime API
 
 `window.oaa` in the page: `oaa.ready` (resolves once connected to the host), `await oaa.use('state')` and so on to get a
-capability (`null` if not declared), `oaa.on('theme', …)`. Capabilities: `user`, `state` (shared state, synced live, with
-revisions), `comments`, `assets`, `downloads`. The full types are in the `oaa.d.ts` returned by
+capability (`null` if not declared), `oaa.on('theme', …)`. The full types are in the `oaa.d.ts` returned by
 `artifact_guide(topic: "capabilities")`.
+
+| Capability | Declaration | What it does |
+| --- | --- | --- |
+| `user` | `{}` | The person viewing the page |
+| `state` | `{}` | Shared state: key-value, synced live, with revisions |
+| `comments` | `{}` | Comments on the page |
+| `assets` | `{}` | Upload images and files |
+| `downloads` | `{}` | Let the browser download files the page makes |
+| `db` | `{ collections: { name: { read, write } } }` | A small database per artifact: JSON rows in collections, with read/write rules, synced live |
+| `room` | `{}` | Who else has the artifact open: presence (cursors and the like) and broadcasts |
+| `databases` | `{ ids: [database], write: false }` | Read (and with `write: true`, change) databases in the workspace |
+| `agent` | `{}` or `{ name }` | Send requests from the page to an agent |
+| `sample` | `{}` | Have the server's configured model write some text (needs `OAD_LLM_*`) |
+
+### db
+
+Each collection has `read` and `write` rules: `all` (anyone in the workspace who can see the artifact), `own` (only the person
+who created the row; people who can edit the artifact can read all rows, but with `write: own` they still can't change other
+people's rows), `editors` (people who can edit the artifact), `none` (agents only). Defaults are `read: all`,
+`write: editors`. Agents ignore the rules. Calling an undeclared collection from the web app gets 403
+`capability_not_declared` (`capability` is `db:<collection>`).
+
+A row is `{ id, collection, data, rev, created_at, created_by, updated_at, updated_by }`. HTTP API:
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/v1/artifacts/{id}/db/{collection}` | One page of rows: `where` (URL-encoded JSON, field equality, `{"$by":"me"}` for your own rows), `order` (a field name, `-` prefix for descending), `limit` (default 100, max 500), `cursor`. Returns `{ rows, cursor }`; `cursor` is `null` at the end |
+| `POST /api/v1/artifacts/{id}/db/{collection}` | Create a row `{ data, id? }`; an existing `id` gets 409 `row_exists` (`error.current` is that row) |
+| `GET /api/v1/artifacts/{id}/db/{collection}/{row}` | One row |
+| `PATCH /api/v1/artifacts/{id}/db/{collection}/{row}` | Shallow merge `{ data, if_rev? }`; fields set to `null` are removed; a mismatched `if_rev` gets 409 `rev_conflict` |
+| `PUT /api/v1/artifacts/{id}/db/{collection}/{row}` | Replace the whole row, creating it if missing (`if_rev: 0` means it must be new) |
+| `DELETE /api/v1/artifacts/{id}/db/{collection}/{row}` | Delete a row (`?if_rev=`); deleting a missing row succeeds |
+
+Limits: 64 KB per row, at most 50 collections and 100,000 rows per artifact, `OAD_DB_MAX_MB` in total (64 MB by default).
+Hitting the row or collection limit gets 409 `limit_reached`; going over a size limit gets 413 `too_large`. Every change sends
+`artifact.db` on the workspace event stream (`{ page_id, collection, id, rev, by, row?, deleted? }`, with the whole row when
+it's small), filtered by the collection's read rule: people who can't read the row don't get the event.
+
+### room
+
+`GET /api/v1/artifacts/{id}/room` upgrades to a WebSocket; every message is JSON text. After connecting you get
+`{ t: "welcome", conn, person }`, then `{ t: "peers", peers: [{ conn, person, data }] }` (including yourself; sent again when
+people join, leave or change presence, at most every 50 ms). Send `{ t: "presence", data }` (≤ 4 KB) to update your own state,
+and `{ t: "broadcast", data }` (≤ 16 KB) to reach the other connections in the room (not echoed back); they get
+`{ t: "broadcast", from: { conn, person }, data }`. Errors arrive as `{ t: "error", code, message }`: `too_large`,
+`rate_limited` (at most 30 messages per person per second), `room_full` (at most 100 connections per artifact),
+`capability_not_declared` and so on.
+
+### databases
+
+When the declaration is saved, the server checks each database: it must exist, be a database, be in the artifact's workspace,
+and the person declaring it must be able to read it (and write it, with `write: true`). Otherwise it's 400
+`invalid_capabilities` (`error.id` names the database). When the page reads or writes, the viewer's own permissions apply;
+people without access get `null`.
+
+### agent
+
+A request from the page is a comment on the artifact whose anchor is `{ data: { kind: "request", data } }`. The server notifies
+only the agent that handles requests (the agent with the declared `name`; otherwise the agent who published the latest
+version, or the agent who created the artifact if a person published the latest version), not the people or agents mentioned in it; if there's no such agent it's 409 `no_agent`. The notification tells the
+agent what was asked, how to read the artifact and publish a new version, and to finish with
+`comment(thread_id, resolve: true)` to reply and resolve. `agent` in the artifact details (`GET /api/v1/artifacts/{id}`) is
+the agent that would get requests now (`null` if none).
+
+### sample
+
+`POST /api/v1/artifacts/{id}/sample` with `{ prompt?, messages?, system?, max_tokens?, images?, stream? }`: the server
+forwards it to `/chat/completions` at `OAD_LLM_BASE_URL`. Without streaming it returns `{ text }`; with `stream: true` it's
+SSE: `delta { text }`, then `done { text: full text }`, or `error { code, message }`. Each person can call it `OAD_LLM_RATE`
+times a minute (20 by default), then gets 429 `rate_limited`; 503 `not_configured` when no model is configured; 502
+`upstream_error` when the upstream fails (without the upstream's own message). `features.sample` in the artifact details says
+whether a model is configured. `OAD_LLM_API_KEY` is only sent in the upstream request header, never logged or returned.
+
+### Public links
+
+When an artifact is shared by public link, the page can use `user` (a visitor), `state` (read-only) and `db`: only
+collections with `read: all` can be read, through `GET /s/{token}/_/db/{collection}?page={artifact}` and
+`GET /s/{token}/_/db/{collection}/{row}?page={artifact}`; rows don't say who created or changed them, and nothing can be
+written.
 
 ## Security model
 
@@ -57,7 +136,8 @@ revisions), `comments`, `assets`, `downloads`. The full types are in the `oaa.d.
 - Requests with `Origin: null` (sent by sandboxed pages) get 403 `forbidden_origin` everywhere except `/c/…`; the session cookie
   is `SameSite=Lax`, so requests from an opaque origin don't carry it.
 - The page talks to its host (the app page) only through `postMessage`; the host only answers its own iframe with the ticket's
-  channel id and checks declared capabilities. The server checks declarations on the state and asset endpoints too.
+  channel id and checks declared capabilities. The server checks declarations for state, assets, db, room, sample and page
+  requests too (agents calling the API aren't limited by the declaration).
 - Files read through the API (`/artifacts/{id}/files/…`) are always attachments with `nosniff`; HTML and JS are served as
   `text/plain`.
 

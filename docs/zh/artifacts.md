@@ -18,6 +18,7 @@ MCP 工具（详见 [Agent](agents.md)）：
 | `read_artifact` | 摘要和文件原文（按行分段） |
 | `declare_capabilities` | 声明页面要用的能力 |
 | `artifact_state` | 读写共享状态 |
+| `artifact_db` | 读写作品的 db（`list` / `get` / `insert` / `update` / `replace` / `delete`），不受集合的读写规则限制 |
 | `artifact_versions` | 版本列表；`restore_version` 恢复 |
 
 `base_version` 不是最新版时整次不生效（`version_conflict`，带最新版本号）：重新读，在最新版上再改。
@@ -36,8 +37,74 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 ## 运行时 API
 
 页面里的 `window.oaa`：`oaa.ready`（连上宿主后 resolve）、`await oaa.use('state')` 等拿能力（没声明返回 `null`）、
-`oaa.on('theme', …)`。能力：`user`、`state`（共享状态，实时同步，带修订号）、`comments`、`assets`、`downloads`。
-完整类型见 `artifact_guide(topic: "capabilities")` 里的 `oaa.d.ts`。
+`oaa.on('theme', …)`。完整类型见 `artifact_guide(topic: "capabilities")` 里的 `oaa.d.ts`。
+
+| 能力 | 声明 | 做什么 |
+| --- | --- | --- |
+| `user` | `{}` | 正在看的人 |
+| `state` | `{}` | 共享状态：键值，实时同步，带修订号 |
+| `comments` | `{}` | 页面上的评论 |
+| `assets` | `{}` | 上传图片、文件 |
+| `downloads` | `{}` | 让浏览器下载页面生成的文件 |
+| `db` | `{ collections: { 名字: { read, write } } }` | 每个作品一个小库：按集合存 JSON 行，带读写规则，实时同步 |
+| `room` | `{}` | 同一个作品的在线的人：presence（光标之类）、广播 |
+| `databases` | `{ ids: [库], write: false }` | 读（`write: true` 时也能改）工作区里的数据库 |
+| `agent` | `{}` 或 `{ name }` | 页面上的请求交给 agent 处理 |
+| `sample` | `{}` | 让服务器配置的模型写一段（要配 `OAD_LLM_*`） |
+
+### db
+
+每个集合的 `read`、`write` 规则：`all`（工作区里能看这个作品的人）、`own`（只有建这一行的人；有编辑权限的人读得到全部，
+但 `write: own` 时也不能改别人的行）、`editors`（对作品有编辑权限的人）、`none`（只有 agent）。不写时 `read: all`、
+`write: editors`。Agent 不受规则限制。没声明的集合，网页里调会是 403 `capability_not_declared`（`capability` 是 `db:<集合>`）。
+
+行是 `{ id, collection, data, rev, created_at, created_by, updated_at, updated_by }`。HTTP 接口：
+
+| 接口 | 做什么 |
+| --- | --- |
+| `GET /api/v1/artifacts/{id}/db/{集合}` | 一页行：`where`（网址编码的 JSON，字段等值，`{"$by":"me"}` 是自己建的）、`order`（字段名，`-` 开头倒序）、`limit`（默认 100，最多 500）、`cursor`。返回 `{ rows, cursor }`，`cursor` 是 `null` 表示到头了 |
+| `POST /api/v1/artifacts/{id}/db/{集合}` | 新建一行 `{ data, id? }`；`id` 已经有了是 409 `row_exists`（`error.current` 是现有那一行） |
+| `GET /api/v1/artifacts/{id}/db/{集合}/{行}` | 一行 |
+| `PATCH /api/v1/artifacts/{id}/db/{集合}/{行}` | 浅合并 `{ data, if_rev? }`，值为 `null` 的字段删掉；`if_rev` 对不上是 409 `rev_conflict` |
+| `PUT /api/v1/artifacts/{id}/db/{集合}/{行}` | 整行替换，不存在就建（`if_rev: 0` 表示必须是新建） |
+| `DELETE /api/v1/artifacts/{id}/db/{集合}/{行}` | 删一行（`?if_rev=`），本来没有也算成功 |
+
+限制：一行最多 64 KB，一个作品最多 50 个集合、10 万行，合计 `OAD_DB_MAX_MB`（默认 64 MB）。行数、集合数到上限是
+409 `limit_reached`，大小超了是 413 `too_large`。每次改动在工作区事件流里发 `artifact.db`
+（`{ page_id, collection, id, rev, by, row?, deleted? }`，行不大时带整行），按集合的读规则过滤：读不到这一行的人收不到。
+
+### room
+
+`GET /api/v1/artifacts/{id}/room` 升级成 WebSocket，消息都是 JSON 文本。连上后先收到
+`{ t: "welcome", conn, person }`，然后是 `{ t: "peers", peers: [{ conn, person, data }] }`（包括自己，有人进出、改 presence 时再发，
+最快 50 毫秒一次）。发 `{ t: "presence", data }`（≤ 4 KB）更新自己的状态；发 `{ t: "broadcast", data }`（≤ 16 KB）给房间里
+别的连接（不发回自己），对方收到 `{ t: "broadcast", from: { conn, person }, data }`。出错时收到 `{ t: "error", code, message }`：
+`too_large`、`rate_limited`（每人每秒最多 30 条）、`room_full`（一个作品最多 100 个连接）、`capability_not_declared` 等。
+
+### databases
+
+声明时服务器检查每个库：要存在、是数据库、在作品所在的工作区里，声明的人要能读（`write: true` 时要能写）。
+不满足是 400 `invalid_capabilities`（`error.id` 是哪个库）。页面读写时按看的人自己的权限，没权限的人拿到 `null`。
+
+### agent
+
+页面上的请求就是作品上的一条评论，锚点是 `{ data: { kind: "request", data } }`。服务器只通知接请求的 agent
+（声明里写了 `name` 时是这个名字的 agent；否则是发布最新版的 agent，最新版是人发的时是建这个作品的 agent），不按评论的提及通知别人；找不到这个 agent 时
+409 `no_agent`。Agent 收到的通知里写着请求的内容、怎么读作品、发新版本，最后用 `comment(thread_id, resolve: true)` 回复并标成已解决。
+作品详情（`GET /api/v1/artifacts/{id}`）的 `agent` 是现在会接请求的 agent（没有时 `null`）。
+
+### sample
+
+`POST /api/v1/artifacts/{id}/sample`，请求体 `{ prompt?, messages?, system?, max_tokens?, images?, stream? }`：服务器转给
+`OAD_LLM_BASE_URL` 的 `/chat/completions`。不流式时返回 `{ text }`；`stream: true` 时是 SSE：`delta { text }`、
+最后 `done { text: 全文 }`，出错 `error { code, message }`。每人每分钟 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；
+没配置 503 `not_configured`；上游出错 502 `upstream_error`（不带上游的原文）。作品详情的 `features.sample` 表示服务器配没配模型。
+`OAD_LLM_API_KEY` 只用在发给上游的请求头里，不进日志和响应。
+
+### 公开链接
+
+作品分享成公开链接后，页面能用 `user`（访客）、`state`（只读）和 `db`：只有 `read: all` 的集合能读，
+`GET /s/{token}/_/db/{集合}?page={作品}` 和 `GET /s/{token}/_/db/{集合}/{行}?page={作品}`，行里不给是谁建的、谁改的；不能写。
 
 ## 安全模型
 
@@ -49,7 +116,7 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 - 带 `Origin: null` 的请求（沙箱页面发出的）除了 `/c/…` 一律 403 `forbidden_origin`；会话 cookie 是 `SameSite=Lax`，
   不透明源发的请求不会带它。
 - 页面只能通过 `postMessage` 和宿主（应用页面）通信；宿主只回应自己那个 iframe、带对票据通道号的请求，并检查能力声明。
-  服务器在状态、资源接口上也检查声明。
+  服务器在状态、资源、db、room、sample、页面请求上也检查声明（agent 调接口不受声明限制）。
 - 接口读出的文件（`/artifacts/{id}/files/…`）一律是附件、`nosniff`，HTML 和 JS 按 `text/plain` 给。
 
 ## 内容域名

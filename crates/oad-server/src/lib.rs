@@ -1,5 +1,6 @@
 //! HTTP 层：`router(state)` 返回 axum Router，别的 Rust 服务可以直接挂进去。接口见 docs/phase1-contract.md。
 mod api;
+mod artifact_db;
 mod artifacts;
 mod collab;
 mod content;
@@ -13,6 +14,8 @@ pub mod i18n;
 mod limit;
 mod members;
 pub mod openapi;
+mod room;
+mod sample;
 mod share;
 mod sync;
 pub mod tenant;
@@ -78,6 +81,8 @@ pub struct AppState {
     pub config: Arc<ServerConfig>,
     login_limit: Arc<limit::LoginLimiter>,
     rate: Arc<limit::RateLimiter>,
+    /// 作品的 room（内存里，见 [`room`]）
+    rooms: Arc<room::Rooms>,
 }
 
 impl AppState {
@@ -90,6 +95,7 @@ impl AppState {
                 config.login_window,
             )),
             config: Arc::new(config),
+            rooms: Arc::default(),
         }
     }
 }

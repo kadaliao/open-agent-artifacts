@@ -26,7 +26,10 @@ pub struct ErrorInfo {
 /// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
 /// 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
 /// capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
-/// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
+/// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
+/// M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
+/// no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
+/// upstream_error 502（模型服务出错）。
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -46,6 +49,13 @@ pub enum ErrorCode {
     CapabilityNotDeclared,
     NotADocument,
     ForbiddenOrigin,
+    RowExists,
+    LimitReached,
+    InvalidCapabilities,
+    NoAgent,
+    RateLimited,
+    NotConfigured,
+    UpstreamError,
 }
 
 /// 正文的节点树（和编辑器的 ProseMirror JSON 一样）：`{ type, attrs?, content?, text?, marks? }`。
@@ -250,6 +260,15 @@ fn webhooks() -> Value {
         "value": {}, "deleted": { "type": "boolean" }, "by": by } }),
     );
     add(
+        "artifact.db",
+        "SSE：作品 db 的一行变了（新建、改、删）。按集合的读规则过滤：own 只发给行的主人和对作品有编辑权限的人，\
+editors 只发给有编辑权限的人，none 和没声明的集合只发给 agent。删掉时 deleted 为 true；没删且数据序列化后不超过 8 KB 时带整行 row",
+        json!({ "type": "object", "properties": {
+        "page_id": { "type": "string" }, "collection": { "type": "string" }, "id": { "type": "string" },
+        "rev": { "type": "integer" }, "deleted": { "type": "boolean" },
+        "row": { "$ref": "#/components/schemas/RowView" }, "by": by } }),
+    );
+    add(
         "resync",
         "SSE：落下了事件，重新拉列表",
         json!({ "type": "object" }),
@@ -332,6 +351,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     for part in [
         crate::api::Doc::openapi(),
         crate::artifacts::Doc::openapi(),
+        crate::artifact_db::Doc::openapi(),
+        crate::sample::Doc::openapi(),
         crate::collab::Doc::openapi(),
         crate::files::Doc::openapi(),
         crate::dbs::Doc::openapi(),

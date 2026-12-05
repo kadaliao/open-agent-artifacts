@@ -81,6 +81,28 @@ pub static SERVER: Table = &[
     ("{n} 行", "{n} rows"),
     ("（没有分享的页面）", "(Page not shared)"),
     ("播放", "Play"),
+    // 作品的 room
+    (
+        "房间满了（最多 {n} 个连接）",
+        "The room is full (at most {n} connections)",
+    ),
+    ("消息要是 JSON", "Messages must be JSON"),
+    (
+        "presence 太大了（最多 {n} KB）",
+        "presence is too large (at most {n} KB)",
+    ),
+    (
+        "broadcast 太大了（最多 {n} KB）",
+        "broadcast is too large (at most {n} KB)",
+    ),
+    (
+        "broadcast 太频繁了（每人每秒最多 {n} 条）",
+        "Too many broadcasts (at most {n} per person per second)",
+    ),
+    (
+        "不认识的消息（t 只能是 presence 或 broadcast）",
+        "Unknown message (t must be presence or broadcast)",
+    ),
 ];
 
 /// 服务器的一句话。

@@ -48,7 +48,7 @@ async fn english_agent() {
     let ins = info.instructions.as_deref().unwrap();
     assert!(no_cjk(ins) && ins.contains("⟦block_id⟧"), "{ins}");
     let tools = m.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 27);
+    assert_eq!(tools.len(), 28);
     let mut n = 0;
     for t in &tools {
         let d = t.description.as_deref().unwrap();

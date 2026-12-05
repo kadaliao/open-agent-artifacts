@@ -173,7 +173,7 @@ impl Notifier {
                 workspace_id: r.workspace_id.clone(),
                 name: "notification",
                 data: user_payload(&r),
-                user_id: Some(r.owner_id.clone()),
+                to: crate::events::Audience::User(r.owner_id.clone()),
             });
         }
         Ok(())
