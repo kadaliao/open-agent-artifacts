@@ -1,4 +1,4 @@
-# M3 约定：类型系统 + 文档升级（草稿）
+# M3 约定：类型系统 + 文档升级
 
 在 M1、M2 上加。目标：
 
@@ -6,7 +6,7 @@
 - 文档和数据库作为“原生类型”出现在同一个目录里。
 - 文档补齐和 agent 协作的三样东西：修订建议、占位块、导入导出。
 
-本文件在 M3 开工前还会对照代码再定一遍；开工后改约定先改这里。
+2026-12-05 对照代码定稿。开工后改约定先改这里；实现时的调整记在最后一节。
 
 ## 1. 类型的格式
 
@@ -40,15 +40,22 @@ schema.json      主内容文件的 JSON Schema（可选；有的话发布时服
   （来自 `template/` 或调用方给的文件）。
 - `capabilities`：类型的页面要用的能力，从类型建的作品自动带上；作品自己的声明不能多出类型没写的。
 - 类型的文件和作品的文件一样受 M1 的限制（总大小、文件数、路径规则），页面同样跑在沙箱里。
+- `runtime`：类型页面要的运行时大版本，现在只有 `"1"`；不认识的安装时 400 `unsupported_runtime`。
+- `schema.json` 的校验：用纯 Rust、MIT / Apache-2.0 的 JSON Schema 库（draft 2020-12 的常用关键字够用），算进 §11 的体积预算；
+  装类型时先编译一遍 schema，编译不过 400 `invalid_type`。
+- `type.json` 缺字段、`id` 不合规、`entry` 或 `content.index` 指向的文件不存在（`template/` 里没有主内容文件也算）：400 `invalid_type`，
+  `error.message` 说明是哪一项。
 
 ## 2. 从类型建的作品
 
-- `artifacts` 多两列：`type_id`（空 = 自由 HTML 作品）、`type_major`。版本清单里只有作品自己的文件（都在 `content.root` 下），
+- 迁移 **010**（009 是共享状态的写入规则）：`artifacts` 多两列：`type_id`（空 = 自由 HTML 作品）、`type_major`。版本清单里只有作品自己的文件（都在 `content.root` 下），
   另记一个 `type_version`（发布时用的类型版本，只用来显示）。
 - 内容服务 `/c/{ticket}/{path}`：`path` 在 `content.root` 下就从作品的版本里取，否则从类型里取；入口 HTML 照样注入运行时。
 - 发布、`edit_artifact`、导入：给了 `content.root` 以外的路径 400 `path_reserved_by_type`。
   有 `schema.json` 的，主内容文件不符合时 400 `invalid_content`（`error.errors` 列出前 20 条）。
 - 类型被删掉或者缺了对应的大版本时，作品显示“类型不可用”的提示页（文件还在，能下载、能换类型版本）。
+- `ArtifactView` 多一个 `type: { id, version, major, name, icon, native: false } | null`（version 是显示用的那个版本）。
+- 作品的能力 = 类型的能力 + 作品自己声明的；作品的声明多出类型没写的能力时 400 `invalid_capabilities`（`error.capability`）。
 
 ## 3. 新能力 `content`
 
@@ -65,15 +72,21 @@ interface ContentCap {
 }
 ```
 
+- 路径一律是作品里的完整路径（类型作品带 `content.root` 前缀，比如 `content/board.json`）。`read()` 不给路径时：类型作品读
+  `content.index`，自由作品读 `index.html`。`list()` 只列作品自己的文件。
+- 自由作品也能声明 `content`（页面改自己的文件，包括 `index.html`），没有 `content.root` 的限制。
 - `save` 用宿主现有的发布接口（`POST /artifacts/{id}/versions`，`mode: patch`，带当前版本号当 `base_version`），作者是看的人；
   不是最新版时 `conflict`，`current` 是最新版本号。
 - 公开访客和没有编辑权限的人：`editable: false`，`save` 一律 `read_only` / `not_granted`。
+- `onVersion`：别人（人或 agent）发了新版本时回调；宿主从现有的 `artifact.version` 事件转过来，自己 `save` 出来的版本也回调一次。
 
 ## 4. 内置类型和原生类型
 
 - 内置类型放在仓库的 `types/<id>/`，构建时和网页一样打进二进制（`crates/oad-server/build.rs` 的做法，能压缩的只放 brotli）。
   M3 先带一个小的内置类型 `checklist`（团队清单，用 `content` + `state`），验证整条路；M4 的四个类型也放这里。
 - 原生类型：`doc`（文档）和 `database`（数据库）出现在类型列表里（`native: true`），新建时走现有的接口和编辑器。
+- `types/` 目录由服务器那一路建（带 `README.md` 说明目录格式），`types/checklist/` 由运行时和网页那一路写；
+  `build.rs` 把 `types/*/` 都打进去，目录是空的也要能编译。
 
 ## 5. 安装和管理
 
@@ -108,34 +121,75 @@ interface ContentCap {
 
 ## 8. 文档：修订建议
 
-- 数据：建议是正文里的标记。插入的文字带 `suggest_insert` 标记，删除的文字带 `suggest_delete` 标记（字还在，划掉显示）；
-  整块的插入、删除用块属性 `suggestion: { id, kind }`。标记的属性都有 `id`、`author`（agent 或人）、`created_at`。
-  一次编辑产生的所有改动共用一个 `id`，接受、拒绝按 `id` 整组处理。
-- MCP `edit_page` 加 `mode: "suggest"`：改动按建议写入，不直接改正文。`read_page` 用 CriticMarkup 显示建议
-  （`{++插入++}`、`{--删除--}`，后面跟 `[^s:<id>]`），让 agent 看得出哪些还没被处理。
-- HTTP：`GET /pages/{id}/suggestions`（按 `id` 分组：作者、时间、插入和删除的文字摘要）、
-  `POST /pages/{id}/suggestions/{sid}/accept`、`…/reject`、`POST /pages/{id}/suggestions/resolve`（`{ action, author? }` 全部接受或拒绝）。
-- 接受：去掉插入的标记、删掉标了删除的字；拒绝反过来。都是服务器上的一次正常编辑，走现有同步。
-- 事件和通知：SSE `page.suggestions { page_id, id, action, by }`；建议被处理后通知提出它的 agent（一条汇总，不是每条一个）。
-- 网页编辑器：插入显示成绿色下划线、删除显示成红色删除线；悬停或侧栏里逐条“接受 / 拒绝”，顶部“全部接受 / 全部拒绝”。
-  人自己打字的建议模式（像 Word 的修订）这次不做。
-- 导出（md、docx）时建议按“全部拒绝”处理（只导出原文），`read_page` 例外（显示 CriticMarkup）。
+### 8.1 数据（服务器、编辑器、Markdown 三处共用这些名字）
+
+- 行内：标记 `suggestInsert` 和 `suggestDelete`，属性 `{ id, author, created_at }`。`author` 是 `{ id, name, kind }`（`kind` 是
+  `user` / `agent`），`created_at` 是毫秒时间戳。插入的字带 `suggestInsert`；删除的字还在，带 `suggestDelete`（划掉显示）。
+- 整块：任何块级节点都可以带属性 `suggestion: { id, kind: "insert" | "delete", author, created_at }`（编辑器用全局属性加上）。
+  它是**展示属性之外**的普通属性：Markdown 往返要保留（见 8.2），oad-doc 的 reconcile 也要保留。
+- `id` 是一次 `edit_page` 产生的一组改动共用的编号（`s` 开头、短随机串）；接受、拒绝按 `id` 整组处理。
+- 两路必须一起合并：y-prosemirror 遇到编辑器 schema 里没有的标记或节点会把它们从文档里删掉。
+
+### 8.2 Markdown 里的写法（CriticMarkup）
+
+- 行内：`{++插入的字++}[^s:<id>]`、`{--删除的字--}[^s:<id>]`。
+- 整块：块前单独一行 `<?suggest insert s:<id>?>` 或 `<?suggest delete s:<id>?>`，作用到紧跟的那一块。
+- `read_page`（和 `read_blocks` 之类读正文的工具）用这个写法显示建议，块编号照旧。
+- 解析：带已有编号的 CriticMarkup 还原成原来的建议（作者、时间从页面里原样取回，不能借此伪造作者）；
+  编号在页面里不存在、或者没写编号的，在普通模式下按字面文字处理，在建议模式下当成新建议。
+- 导出、搜索索引、页面摘要按“全部拒绝”处理（只看原文：去掉插入的字，保留删除标记下的字）。
+
+### 8.3 MCP
+
+- `edit_page` 加 `mode: "edit" | "suggest"`（默认 `edit`）：
+  - `replace`：旧块和新块是同一种块、各一块时，按词比较（`similar` 已经在 oad-doc 里），生成行内的插入、删除标记；
+    否则旧块整块标删除、新块整块标插入。
+  - `insert_after` / `insert_before` / `append`：新块整块标插入。`delete`：整块标删除（块还在）。
+  - 返回里写明这次的建议编号。
+- `rewrite_page` 也支持 `mode: "suggest"`：先按块对齐（块编号相同的配对），再按上面的规则逐块生成；成本太高可以先不做，
+  但要在实现调整里说明。
+- 在已经有建议的块上再提建议：新改动另起一个编号，旧建议保持原样。
+
+### 8.4 HTTP、事件、通知
+
+| 方法 路径 | 说明 |
+|---|---|
+| `GET /pages/{id}/suggestions` | `[{ id, author, created_at, inserted, deleted, blocks }]`：`inserted` / `deleted` 是文字摘要（各最多 200 字），`blocks` 是涉及的块编号 |
+| `POST /pages/{id}/suggestions/{sid}/accept`、`…/reject` | 整组处理；编号不存在 404 |
+| `POST /pages/{id}/suggestions/resolve` | `{ action: "accept" \| "reject", author? }`：全部（或某个作者的）一起处理；返回处理了哪些编号 |
+
+- 有编辑权限的人和有写权限的 agent 才能处理（agent 用 HTTP 或 SDK，这次不加 MCP 工具）。
+- 接受：去掉插入的标记、删掉标了删除的字和块；拒绝反过来。是服务器上的一次正常编辑，走现有同步和历史。
+- SSE `page.suggestions { page_id, ids, action, by }`。
+- 通知：处理了 agent 提的建议时，给那个 agent 发一条 `type: "suggestion"` 的通知（一次操作一条：`{ page_id, ids, action, by }`）。
+
+### 8.5 网页编辑器
+
+- 插入显示成绿色下划线、删除显示成红色删除线；整块的建议在块左边画一条竖线（绿 / 红）。
+- 点到建议上出现小浮层：作者、时间、“接受 / 拒绝”（整组）。页面顶部有建议时显示“N 处建议”条，带“全部接受 / 全部拒绝”。
+- 人自己打字的建议模式（像 Word 的修订）这次不做；人在建议文字里打字，打出来的字不带建议标记。
 
 ## 9. 文档：占位块
 
-- 新的块类型 `pending`：属性 `intent`（这一节要写什么）、`by`（谁放的）。网页显示成带说明的占位（轻微的动画），人可以删。
-- MCP：`create_page` 和 `edit_page` 的 Markdown 里用 `<?pending 这一节要写什么?>` 一行表示占位块；
-  `read_page` 同样这样显示，并给出块编号，agent 之后用 `replace` 把它换成正文。
-- 搜索、导出跳过占位块；占位超过 24 小时没被换掉的，网页显示成“未完成”（灰色，不再动）。
+- 新的块节点 `pending`（原子块，没有内容）：属性 `intent`（这一节要写什么）、`author`（同 8.1）、`created_at`。
+- Markdown：单独一行 `<?pending 这一节要写什么?>`。`create_page`、`edit_page`、`rewrite_page` 的输入里写这一行就建占位块
+  （作者是调用的 agent 或人），`read_page` 也这样显示，带块编号；agent 之后用 `replace` 把它换成正文。
+- 网页：显示成带说明的占位（作者名 + intent，轻微的动画）；人可以删。超过 24 小时还在的显示成“未完成”（灰色，不再动）。
+- 搜索、导出、页面摘要跳过占位块。
 
 ## 10. 文档：导入导出
 
-- 导出：`GET /pages/{id}/export?format=md|docx|html`（附件下载，文件名用标题）。`docx` 在服务器上生成（标题、段落、列表、
-  引用、代码、表格、图片、链接；数据库视图导出成表格）。PDF 由网页的打印视图做（`/p/{id}/print`，打印样式，“更多 → 导出 PDF”调浏览器打印），
-  服务器不带浏览器。
-- 导入：`POST /workspaces/{ws}/import`，请求体是 `.md` 或 `.docx`（按 Content-Type 或文件名），可带 `parent_id`；
-  `docx` 里的图片存成页面的附件。建出一个新文档，返回页面。
-- 选 docx 库时先确认许可证（MIT / Apache-2.0）和二进制体积。
+- 导出：`GET /pages/{id}/export?format=md|html|docx`（附件下载，`Content-Disposition` 里的文件名用标题，非 ASCII 用 `filename*`）。
+  - `md`：现有的序列化（建议按全部拒绝、跳过占位块，图片用绝对地址）。
+  - `html`：一个独立的 HTML 文件（内联样式，图片用绝对地址），用 oad-markdown 现有的 HTML 输出。
+  - `docx`：服务器上生成（标题、段落、粗斜体删除线代码链接、列表和任务列表、引用、代码块、表格、图片、分割线；
+    页面里内嵌的数据库视图导出成表格）。图片从 blob 存储取，取不到的写成链接。
+- PDF：网页的打印视图 `/p/{id}/print`（打印样式），“更多 → 导出 PDF”打开它并调浏览器打印；服务器不带浏览器。
+- 导入：`POST /workspaces/{ws}/import?parent_id=&title=`，请求体是 `.md` 或 `.docx`（按 Content-Type，其次按 `filename` 参数），
+  建出一个新文档，返回页面（同 `create_page`）。`docx` 里的图片存成页面的附件（走现有的媒体接口）；标题不给时用文档里的
+  第一个一级标题或文件名。最大 20 MB，超了 413 `too_large`；解析失败 400 `invalid_document`。
+- docx 读写库：纯 Rust、MIT / Apache-2.0；选之前比较体积，算进 §11 的预算。
+- 网页：“更多”里加导出（Markdown、Word、HTML、PDF）；新建菜单里加“导入 Markdown / Word”。
 
 ## 11. 验收
 
@@ -147,4 +201,17 @@ interface ContentCap {
    agent 收到汇总通知，`read_page` 里不再有 CriticMarkup。
 4. **占位块**：agent 先建骨架（三个占位），再逐个填；另一个浏览器里实时看到占位变成正文。
 5. **导入导出**：md 往返不丢内容；docx 导出后能被 docx 库读回（标题、列表、表格、图片都在）；导入一个 docx 得到正确的文档。
-6. SQLite 和 Postgres 都通过；二进制增加不超过 3 MiB（docx 库算在内）。
+6. SQLite 和 Postgres 都通过；二进制增加不超过 3 MiB（JSON Schema 库、docx 库、内置类型都算在内，和 M2 结束时的二进制比）。
+
+## 12. 分工
+
+- **类型 · 服务器**：§1、§2、§4（`types/` 目录和打包）、§5、§6，`content` 能力的声明校验，`ArtifactView.type`，测试。
+- **类型 · 运行时和网页**：§3 的运行时和宿主，§7，内置类型 `types/checklist/`，mock e2e。
+- **文档 · 服务器**：§8.1–8.4、§9、§10 的服务器部分（oad-markdown、oad-doc、oad-mcp、oad-core、oad-server），测试。
+- **文档 · 网页**：§8.5、§9、§10 的网页部分（packages/editor、apps/web），mock e2e。
+- 真服务器验收（§11）在合并以后做。
+
+## 13. 实现时的调整
+
+（开工后补。）
+
