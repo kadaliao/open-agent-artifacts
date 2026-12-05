@@ -82,7 +82,7 @@ impl Core {
             workspace_id: workspace_id.to_string(),
             name,
             data,
-            user_id: None,
+            to: crate::events::Audience::All,
         });
     }
 

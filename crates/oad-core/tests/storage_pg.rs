@@ -109,7 +109,7 @@ async fn migrate_users_pages() {
             sc.name
         ))
         .await;
-    assert_eq!(v[0].get::<_, i64>(0), 7);
+    assert_eq!(v[0].get::<_, i64>(0), 8);
 
     // 邮箱不分大小写
     let u = s
@@ -567,4 +567,175 @@ async fn artifacts() {
     s.delete_page(&other.id).await.unwrap();
     let (_, blobs) = s.purge_page(&other.id).await.unwrap();
     assert_eq!(blobs, vec!["h2".to_string()]);
+}
+
+fn rec(collection: &str, id: &str, data: &str, if_rev: Option<i64>, by: &str) -> RecordWrite {
+    RecordWrite {
+        collection: collection.into(),
+        id: id.into(),
+        data: data.into(),
+        if_rev,
+        by: Some(by.into()),
+        limits: RecordLimits {
+            max_rows: 3,
+            max_bytes: 200,
+            max_collections: 2,
+        },
+    }
+}
+
+/// 作品的 db：修订号、冲突、计数（行数、字节数、集合数）、按时间翻页、按建的人筛、删除。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn artifact_rows() {
+    let url = need_pg!();
+    let sc = Schema::new(&url);
+    let s = sc.open().await;
+    let ws = s.create_workspace("w").await.unwrap();
+    let mut np = new_page(&ws.id, None, "报名表");
+    np.kind = "artifact".into();
+    let (page, _, _) = s
+        .create_artifact(np, art_version(&[("index.html", "h1")], "u1"))
+        .await
+        .unwrap();
+    let id = page.id.as_str();
+    let done = |o: RecordOutcome| match o {
+        RecordOutcome::Done(r) => r.unwrap(),
+        RecordOutcome::Conflict(_) => panic!("不该冲突"),
+    };
+    let a = done(
+        s.put_artifact_record(id, rec("signups", "a", r#"{"n":1}"#, Some(0), "u1"))
+            .await
+            .unwrap(),
+    );
+    assert_eq!((a.rev, a.created_by.as_deref()), (1, Some("u1")));
+    // 已经有了：冲突，带现在的
+    match s
+        .put_artifact_record(id, rec("signups", "a", r#"{"n":9}"#, Some(0), "u2"))
+        .await
+        .unwrap()
+    {
+        RecordOutcome::Conflict(Some(cur)) => assert_eq!(cur.data, r#"{"n":1}"#),
+        o => panic!("{o:?}"),
+    }
+    // 别人改：rev +1，建的人不变
+    let a2 = done(
+        s.put_artifact_record(id, rec("signups", "a", r#"{"n":2}"#, Some(1), "u2"))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        (a2.rev, a2.created_by.as_deref(), a2.updated_by.as_deref()),
+        (2, Some("u1"), Some("u2"))
+    );
+    done(
+        s.put_artifact_record(id, rec("signups", "b", r#"{"n":3}"#, None, "u2"))
+            .await
+            .unwrap(),
+    );
+    done(
+        s.put_artifact_record(id, rec("config", "c", r#"{}"#, None, "u1"))
+            .await
+            .unwrap(),
+    );
+    // 第三个集合、第四行：409 limit_reached
+    let e = s
+        .put_artifact_record(id, rec("third", "x", r#"{}"#, None, "u1"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "limit_reached");
+    let e = s
+        .put_artifact_record(id, rec("signups", "d", r#"{}"#, None, "u1"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "limit_reached");
+    // 合计字节数：413 too_large
+    let big = format!(r#"{{"s":"{}"}}"#, "x".repeat(200));
+    let e = s
+        .put_artifact_record(id, rec("signups", "a", &big, None, "u1"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "too_large");
+
+    // 按建的先后、翻页、只看某人建的
+    let scan = |by: Option<&str>, desc: bool, after: Option<(i64, String)>| RecordScan {
+        collection: "signups".into(),
+        by: by.map(Into::into),
+        by_updated: false,
+        desc,
+        after,
+        limit: 1,
+    };
+    let ids = |rows: &[RecordRow]| rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    let p1 = s
+        .artifact_records(id, scan(None, false, None))
+        .await
+        .unwrap();
+    assert_eq!(ids(&p1), ["a"]);
+    let p2 = s
+        .artifact_records(
+            id,
+            scan(None, false, Some((p1[0].created_at, p1[0].id.clone()))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&p2), ["b"]);
+    let mine = s
+        .artifact_records(
+            id,
+            RecordScan {
+                limit: 10,
+                ..scan(Some("u2"), false, None)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&mine), ["b"]);
+    let desc = s
+        .artifact_records(
+            id,
+            RecordScan {
+                limit: 10,
+                ..scan(None, true, None)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(desc.len(), 2);
+    assert!(desc[0].created_at >= desc[1].created_at);
+
+    // 删：rev 对不上不删；删了计数让出来
+    match s
+        .delete_artifact_record(id, "signups", "b", Some(5))
+        .await
+        .unwrap()
+    {
+        RecordOutcome::Conflict(Some(cur)) => assert_eq!(cur.rev, 1),
+        o => panic!("{o:?}"),
+    }
+    let gone = done(
+        s.delete_artifact_record(id, "signups", "b", None)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(gone.id, "b");
+    assert!(
+        s.artifact_record(id, "signups", "b")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    done(
+        s.put_artifact_record(id, rec("signups", "d", r#"{}"#, None, "u1"))
+            .await
+            .unwrap(),
+    );
+    // 作品彻底删掉时行跟着没了
+    s.delete_page(id).await.unwrap();
+    s.purge_page(id).await.unwrap();
+    assert!(
+        s.artifact_record(id, "signups", "a")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

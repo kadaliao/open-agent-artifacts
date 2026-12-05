@@ -2,6 +2,7 @@
 //!
 //! 可替换的部分是 trait：[`Storage`]（首版 SQLite）、[`AuthProvider`]（内置账号 / 可信请求头 / 不登录）。
 pub mod agents;
+pub mod artifact_db;
 pub mod artifacts;
 pub mod auth;
 pub mod blob;
@@ -25,6 +26,7 @@ pub mod model;
 pub mod notify;
 pub mod position;
 pub mod s3;
+pub mod sample;
 pub mod search;
 pub mod share;
 pub mod signed;
@@ -491,7 +493,7 @@ impl Core {
                 workspace_id: page.workspace_id.clone(),
                 name: "db.changed",
                 data: serde_json::json!({ "db_id": db, "seq": m.seq }),
-                user_id: None,
+                to: crate::events::Audience::All,
             });
         }
         Ok(gone)

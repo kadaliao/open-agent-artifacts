@@ -23,10 +23,21 @@ pub const KIND: &str = "artifact";
 pub const INDEX: &str = "index.html";
 /// 保留给运行时、资源的路径前缀。
 pub const RESERVED: &str = "__oaa/";
-/// M1 的能力。
-pub const CAPABILITIES: &[&str] = &["user", "state", "comments", "assets", "downloads"];
+/// 能力（M1 的五个，M2 加了 db、room、databases、agent、sample）。
+pub const CAPABILITIES: &[&str] = &[
+    "user",
+    "state",
+    "comments",
+    "assets",
+    "downloads",
+    "db",
+    "room",
+    "databases",
+    "agent",
+    "sample",
+];
 
-/// 限制（见约定 §1；`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_CONTENT_TICKET_TTL` 能改）。单个文件的上限用上传的（`OAD_MAX_UPLOAD_MB`）。
+/// 限制（见约定 §1；`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_DB_MAX_MB`、`OAD_CONTENT_TICKET_TTL` 能改）。单个文件的上限用上传的（`OAD_MAX_UPLOAD_MB`）。
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// 一个版本所有文件合计（字节）
@@ -38,6 +49,12 @@ pub struct Limits {
     pub state_max_keys: i64,
     /// 共享状态：单个值（JSON 序列化后的字节数）
     pub state_value_max: usize,
+    /// 作品的 db（M2）：每个作品的行数、合计字节数、集合数
+    pub db_max_rows: i64,
+    pub db_max_bytes: i64,
+    pub db_max_collections: i64,
+    /// 作品的 db：一行的数据（JSON 序列化后的字节数）
+    pub db_row_max: usize,
     /// 内容票据有效期（秒）
     pub ticket_ttl: u64,
     /// 验票据时“作品还在、分享没撤销”的结果缓存多久
@@ -52,16 +69,22 @@ impl Default for Limits {
             state_max_bytes: 32 << 20,
             state_max_keys: 10_000,
             state_value_max: 256 << 10,
+            db_max_rows: 100_000,
+            db_max_bytes: 64 << 20,
+            db_max_collections: 50,
+            db_row_max: 64 << 10,
             ticket_ttl: 12 * 3600,
             check_cache: Duration::from_secs(30),
         }
     }
 }
 
-/// 作品这部分的运行时状态：限制、票据校验的缓存。
+/// 作品这部分的运行时状态：限制、票据校验的缓存、模型（sample）。
 #[derive(Default)]
 pub struct Artifacts {
     limits: RwLock<Limits>,
+    /// `sample` 能力用的模型（没配置是 None），见 [`crate::sample`]。
+    pub sample: crate::sample::Sampler,
     /// (作品, 看的人) → (查的时刻, 能不能看)
     checks: Mutex<HashMap<(String, String), (Instant, bool)>>,
 }
@@ -174,6 +197,17 @@ pub struct ArtifactView {
     pub url: String,
     /// 最新版（带文件清单）
     pub version: VersionView,
+    /// 页面请求（`agent` 能力）交给的 agent：声明里指定的名字，否则最新版的作者、作品的创建者里是 agent 的那个；都不是时 null
+    pub agent: Option<AuthorRef>,
+    /// 服务器提供的功能（宿主据此决定 `use()` 给不给）
+    pub features: Features,
+}
+
+/// 服务器这边配没配的功能。
+#[derive(Serialize, Clone, Copy, Debug, utoipa::ToSchema)]
+pub struct Features {
+    /// 配了模型（`OAD_LLM_*`），`sample` 能用
+    pub sample: bool,
 }
 
 /// 共享状态里的一条。
@@ -384,11 +418,75 @@ pub fn normalize_capabilities(v: &Value) -> Result<Value> {
             ));
         }
     }
+    // M2 的几个有自己的设置：检查并补全
+    for (k, x) in out.iter_mut() {
+        match k.as_str() {
+            "db" => *x = crate::artifact_db::normalize_db(x)?,
+            "databases" => *x = normalize_databases(x)?,
+            "agent" => *x = normalize_agent(x)?,
+            _ => {}
+        }
+    }
     let v = Value::Object(out);
     if v.to_string().len() > 16 << 10 {
         return Err(Error::BadRequest("能力声明太大了".into()));
     }
     Ok(v)
+}
+
+/// `databases`：`{ ids: [库的 page_id], write: bool }`。
+fn normalize_databases(v: &Value) -> Result<Value> {
+    let mut ids: Vec<String> = Vec::new();
+    match v.get("ids") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(a)) => {
+            for x in a {
+                match x.as_str().map(str::trim) {
+                    Some(id) if !id.is_empty() && id.len() <= 64 => {
+                        if !ids.iter().any(|i| i == id) {
+                            ids.push(id.to_string());
+                        }
+                    }
+                    _ => {
+                        return Err(Error::BadRequest(
+                            "databases.ids 要是库的 page_id 的数组".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            return Err(Error::BadRequest(
+                "databases.ids 要是库的 page_id 的数组".into(),
+            ));
+        }
+    }
+    if ids.len() > 50 {
+        return Err(Error::BadRequest("databases 最多列 50 个库".into()));
+    }
+    let write = match v.get("write") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err(Error::BadRequest(
+                "databases.write 要是 true 或 false".into(),
+            ));
+        }
+    };
+    Ok(json!({ "ids": ids, "write": write }))
+}
+
+/// `agent`：`{}` 或 `{ name }`（交给工作区里叫这个名字的 agent）。
+fn normalize_agent(v: &Value) -> Result<Value> {
+    match v.get("name") {
+        None | Some(Value::Null) => Ok(json!({})),
+        Some(Value::String(n)) if !n.trim().is_empty() && n.chars().count() <= 100 => {
+            Ok(json!({ "name": n.trim() }))
+        }
+        Some(_) => Err(Error::BadRequest(
+            "agent.name 要是 agent 的名字（1–100 个字符）".into(),
+        )),
+    }
 }
 
 /// 声明了这个能力没有。
@@ -397,7 +495,7 @@ pub fn declared(caps: &Value, name: &str) -> bool {
         .is_some_and(|v| !v.is_null() && v != &json!(false))
 }
 
-/// 声明了的能力名（按 M1 的顺序）。
+/// 声明了的能力名（按 [`CAPABILITIES`] 的顺序）。
 pub fn declared_names(caps: &Value) -> Vec<&'static str> {
     CAPABILITIES
         .iter()
@@ -406,7 +504,7 @@ pub fn declared_names(caps: &Value) -> Vec<&'static str> {
         .collect()
 }
 
-fn not_declared(cap: &str) -> Error {
+pub(crate) fn not_declared(cap: &str) -> Error {
     Error::coded(
         403,
         "capability_not_declared",
@@ -679,7 +777,7 @@ impl Core {
     }
 
     /// 能看就能参与（写状态、传资源、评论）；read 范围的 agent 不行。
-    fn take_part(who: &Principal, role: Role) -> Result<()> {
+    pub(crate) fn take_part(who: &Principal, role: Role) -> Result<()> {
         if who.kind == PrincipalKind::Agent && !role.can_write() {
             return Err(Error::Forbidden("只读权限".into()));
         }
@@ -687,7 +785,7 @@ impl Core {
     }
 
     /// 网页会话要求作品声明过这个能力；agent 不受限（可以先写数据再声明）。
-    fn require_declared(who: &Principal, row: &ArtifactRow, cap: &str) -> Result<()> {
+    pub(crate) fn require_declared(who: &Principal, row: &ArtifactRow, cap: &str) -> Result<()> {
         if who.kind != PrincipalKind::Agent && !declared(&row.capabilities, cap) {
             return Err(not_declared(cap));
         }
@@ -745,7 +843,122 @@ impl Core {
             updated_at: page.updated_at,
             url: self.notes.page_url(&page.id),
             version: self.version_view(live, true, &mut HashMap::new()).await,
+            agent: self
+                .artifact_agent(page, row, live)
+                .await
+                .ok()
+                .flatten()
+                .map(|a| AuthorRef {
+                    kind: PrincipalKind::Agent,
+                    id: a.id,
+                    name: a.name,
+                }),
+            features: Features {
+                sample: self.artifacts.sample.configured(),
+            },
         }
+    }
+
+    /// 页面请求交给谁（约定 §4）：声明了 `agent.name` 就找工作区里叫这个名字的 agent；
+    /// 否则最新版的作者（是 agent 时），再否则作品的创建者（是 agent 时）。只算没撤销、能写的。
+    pub(crate) async fn artifact_agent(
+        &self,
+        page: &Page,
+        row: &ArtifactRow,
+        live: &ArtifactVersion,
+    ) -> Result<Option<Agent>> {
+        let ok =
+            |a: &Agent| a.workspace_id == page.workspace_id && a.active() && a.scope.can_write();
+        if let Some(name) = row
+            .capabilities
+            .get("agent")
+            .and_then(|a| a.get("name"))
+            .and_then(Value::as_str)
+        {
+            let agents: Vec<Agent> = self
+                .storage
+                .agents(&page.workspace_id)
+                .await?
+                .into_iter()
+                .filter(|a| ok(a))
+                .collect();
+            // 名字先精确匹配，再不分大小写
+            let hit = agents
+                .iter()
+                .find(|a| a.name == name)
+                .or_else(|| agents.iter().find(|a| a.name.eq_ignore_ascii_case(name)));
+            return Ok(hit.cloned());
+        }
+        for id in [live.created_by.as_ref(), page.created_by.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(a) = self.storage.agent(id).await?
+                && ok(&a)
+            {
+                return Ok(Some(a));
+            }
+        }
+        Ok(None)
+    }
+
+    /// 防越权（约定 §3）：声明 `databases` 的人要能读列出的库（`write: true` 时要能写），
+    /// 库要和作品在同一个工作区。否则 400 `invalid_capabilities`。
+    async fn check_databases(
+        &self,
+        workspace_id: &str,
+        who: &Principal,
+        caps: &Value,
+    ) -> Result<()> {
+        let Some(d) = caps.get("databases") else {
+            return Ok(());
+        };
+        let write = d.get("write").and_then(Value::as_bool).unwrap_or(false);
+        let ids = d
+            .get("ids")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for id in ids.iter().filter_map(Value::as_str) {
+            let bad = |why: String| {
+                Error::coded(
+                    400,
+                    "invalid_capabilities",
+                    format!("databases 里的 {id} 不能用：{why}"),
+                    json!({ "capability": "databases", "id": id }),
+                )
+            };
+            // 别的工作区的库和不存在的一样报，不透露别处有没有
+            match self.storage.page(id).await? {
+                Some(p)
+                    if p.deleted_at.is_none()
+                        && p.kind == "database"
+                        && p.workspace_id == workspace_id => {}
+                _ => {
+                    return Err(bad("找不到这个库，或者它不在作品所在的工作区".into()));
+                }
+            }
+            match self.page_for(id, who, write).await {
+                Ok(_) => {}
+                Err(Error::Forbidden(_) | Error::NotFound(_) | Error::Unauthorized(_)) => {
+                    return Err(bad(if write {
+                        "你没有这个库的写权限".into()
+                    } else {
+                        "你没有这个库的读权限".into()
+                    }));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// 进作品的 room（约定 §2）：能看作品、能参与（read 范围的 agent 不行）；网页会话要求声明了 `room`。
+    pub async fn room_access(&self, id: &str, who: &Principal) -> Result<Page> {
+        let (page, row, role) = self.artifact_for(id, who, false).await?;
+        Self::take_part(who, role)?;
+        Self::require_declared(who, &row, "room")?;
+        Ok(page)
     }
 
     /// 作品（最新版带文件清单）。
@@ -866,7 +1079,7 @@ impl Core {
                 "seq": ver.seq,
                 "author": { "id": who.user_id, "name": who.name, "kind": who.kind },
             }),
-            user_id: None,
+            to: crate::events::Audience::All,
         });
         if let Ok(Some(p)) = self.storage.page(&page.id).await {
             self.events.page(EventKind::Updated, p);
@@ -885,6 +1098,9 @@ impl Core {
             Some(c) => Some(normalize_capabilities(c)?),
             None => None,
         };
+        if let Some(c) = &caps {
+            self.check_databases(workspace_id, who, c).await?;
+        }
         let (files, blobs) = self.store_inputs(a.files).await?;
         self.create_from(
             workspace_id,
@@ -1004,7 +1220,11 @@ impl Core {
             return Err(version_conflict(b, row.live_version));
         }
         let caps = match &p.capabilities {
-            Some(c) => Some(normalize_capabilities(c)?.to_string()),
+            Some(c) => {
+                let c = normalize_capabilities(c)?;
+                self.check_databases(&page.workspace_id, who, &c).await?;
+                Some(c.to_string())
+            }
             None => None,
         };
         let live = self.version_of(&row, None).await?;
@@ -1209,6 +1429,7 @@ impl Core {
     ) -> Result<ArtifactView> {
         let (page, _, _) = self.artifact_for(id, who, true).await?;
         let caps = normalize_capabilities(caps)?;
+        self.check_databases(&page.workspace_id, who, &caps).await?;
         let row = self
             .storage
             .set_artifact_capabilities(id, &caps.to_string())
@@ -1510,7 +1731,7 @@ impl Core {
             workspace_id: page.workspace_id.clone(),
             name: "artifact.state",
             data,
-            user_id: None,
+            to: crate::events::Audience::All,
         });
     }
 

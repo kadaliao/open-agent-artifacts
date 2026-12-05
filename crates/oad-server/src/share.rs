@@ -30,6 +30,8 @@ pub fn public_routes() -> Router<AppState> {
         .route("/{token}/_/media/{hash}", get(media))
         .route("/{token}/_/rows/{db}", get(more_rows))
         .route("/{token}/_/state", get(public_state))
+        .route("/{token}/_/db/{collection}", get(public_rows))
+        .route("/{token}/_/db/{collection}/{row}", get(public_row))
 }
 
 /// `/api/v1` 下管分享的接口。
@@ -462,7 +464,7 @@ async fn artifact_page(
     let (ticket, row) = s.core.share_ticket(share, target, &base).await?;
     let caps: Vec<&str> = oad_core::artifacts::declared_names(&row.capabilities)
         .into_iter()
-        .filter(|c| *c == "user" || *c == "state")
+        .filter(|c| matches!(*c, "user" | "state" | "db"))
         .collect();
     // 带子页面的分享里的作品：状态接口要带 ?page=
     let page = (target.id != root.id).then(|| target.id.clone());
@@ -572,6 +574,76 @@ async fn public_state(
             e.into_response()
         }
     }
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    /// 带子页面的分享里的作品
+    page: Option<String>,
+}
+
+/// 公开分享里的作品（不是作品 404）。
+async fn shared_artifact(s: &AppState, token: &str, page: Option<&str>) -> oad_core::Result<Page> {
+    let (_, _, target) = s.core.open_share(token, page).await?;
+    if target.kind != oad_core::artifacts::KIND {
+        return Err(oad_core::Error::NotFound(format!(
+            "作品 {} 不存在",
+            target.id
+        )));
+    }
+    Ok(target)
+}
+
+/// 公开接口的 JSON 响应：不缓存；出错按访客的语言翻。
+fn public_json<T: Serialize>(res: oad_core::Result<T>, lang: Lang) -> Response {
+    match res {
+        Ok(v) => {
+            let mut r = Json(v).into_response();
+            r.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            r
+        }
+        Err(e) => {
+            let mut e = ApiError::from(e);
+            e.message = translate(&[SERVER, CORE, DB_ENGINE], lang, &e.message);
+            e.into_response()
+        }
+    }
+}
+
+/// 公开分享的作品的 db（只读；只有 `read: all` 的集合）。不给写的人是谁（created_by、updated_by 是 null）。
+async fn public_rows(
+    State(s): State<AppState>,
+    Path((token, collection)): Path<(String, String)>,
+    Query(q): Query<PageQuery>,
+    Query(rq): Query<crate::artifact_db::RowsQuery>,
+    h: HeaderMap,
+) -> Response {
+    let lang = lang_of(&h);
+    let res = async {
+        let target = shared_artifact(&s, &token, q.page.as_deref()).await?;
+        let rq = rq
+            .into_query()
+            .map_err(|e| oad_core::Error::BadRequest(e.message))?;
+        s.core.public_db_list(&target, &collection, &rq).await
+    }
+    .await;
+    public_json(res, lang)
+}
+
+async fn public_row(
+    State(s): State<AppState>,
+    Path((token, collection, row)): Path<(String, String, String)>,
+    Query(q): Query<PageQuery>,
+    h: HeaderMap,
+) -> Response {
+    let lang = lang_of(&h);
+    let res = async {
+        let target = shared_artifact(&s, &token, q.page.as_deref()).await?;
+        s.core.public_db_get(&target, &collection, &row).await
+    }
+    .await;
+    public_json(res, lang)
 }
 
 /// 公开作品页的样式：顶上一条标题栏，下面全是 iframe。

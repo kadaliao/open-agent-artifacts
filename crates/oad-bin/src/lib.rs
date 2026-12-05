@@ -184,6 +184,8 @@ struct Setup {
     max_upload: usize,
     server: ServerConfig,
     artifacts: oad_core::artifacts::Limits,
+    /// 作品 `sample` 能力用的模型（`OAD_LLM_*`，没配是 None）
+    sample: Option<oad_core::sample::SampleConfig>,
 }
 
 /// 建一套服务：存储、文件、Core；本地登录时按 OAD_ADMIN_* 建管理员。
@@ -211,6 +213,7 @@ async fn build_core(
     .await
     .map_err(|e| e.to_string())?;
     core.artifacts.set_limits(setup.artifacts);
+    core.artifacts.sample.configure(setup.sample.clone());
     if matches!(setup.auth, AuthConfig::Local) {
         match (env.get("OAD_ADMIN_EMAIL"), env.get("OAD_ADMIN_PASSWORD")) {
             (Some(email), Some(pw)) => {
@@ -304,18 +307,38 @@ fn csp_sources(env: &Env, defaults: Vec<String>) -> Result<Vec<String>, String> 
     Ok(out)
 }
 
-/// 作品的限制：`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_CONTENT_TICKET_TTL`。
+/// 作品的限制：`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_DB_MAX_MB`、`OAD_CONTENT_TICKET_TTL`。
 fn artifact_limits(env: &Env) -> Result<oad_core::artifacts::Limits, String> {
     let d = oad_core::artifacts::Limits::default();
     let max_mb: u64 = env.num("OAD_ARTIFACT_MAX_MB", d.max_total >> 20, "正整数（MB）")?;
     let state_mb: i64 = env.num("OAD_STATE_MAX_MB", d.state_max_bytes >> 20, "正整数（MB）")?;
+    let db_mb: i64 = env.num("OAD_DB_MAX_MB", d.db_max_bytes >> 20, "正整数（MB）")?;
     let ttl: u64 = env.num("OAD_CONTENT_TICKET_TTL", d.ticket_ttl, "正整数（秒）")?;
     Ok(oad_core::artifacts::Limits {
         max_total: max_mb.max(1) << 20,
         state_max_bytes: state_mb.max(1) << 20,
+        db_max_bytes: db_mb.max(1) << 20,
         ticket_ttl: ttl.max(60),
         ..d
     })
+}
+
+/// 作品 `sample` 能力用的模型：`OAD_LLM_BASE_URL`（OpenAI 兼容，如 `https://api.openai.com/v1`）和 `OAD_LLM_MODEL`
+/// 一起设才开；`OAD_LLM_API_KEY` 可选（本地模型不用）；`OAD_LLM_MAX_TOKENS`（默认 1024）、`OAD_LLM_RATE`（每人每分钟，默认 20）。
+/// 报错信息里不带 key。
+fn llm_config(env: &Env) -> Result<Option<oad_core::sample::SampleConfig>, String> {
+    let (base, model) = match (env.get("OAD_LLM_BASE_URL"), env.get("OAD_LLM_MODEL")) {
+        (None, None) => return Ok(None),
+        (Some(b), Some(m)) => (b, m),
+        _ => return Err("OAD_LLM_BASE_URL 和 OAD_LLM_MODEL 要一起设".into()),
+    };
+    if !(base.starts_with("http://") || base.starts_with("https://")) {
+        return Err("OAD_LLM_BASE_URL 要是 http:// 或 https:// 开头的地址".into());
+    }
+    let mut cfg = oad_core::sample::SampleConfig::new(&base, env.get("OAD_LLM_API_KEY"), &model);
+    cfg.max_tokens = env.num::<u32>("OAD_LLM_MAX_TOKENS", 1024, "正整数")?.max(1);
+    cfg.rate = env.num::<u32>("OAD_LLM_RATE", 20, "正整数（每人每分钟多少次）")?;
+    Ok(Some(cfg))
 }
 
 /// `OAD_TENANTS`：`host:<base 域名>`（`<租户>.<base>`，base 本身是 `main` 租户）或 `header:<请求头名>`
@@ -447,6 +470,7 @@ pub async fn start(env: &Env) -> Result<Running, String> {
             ..ServerConfig::default()
         },
         artifacts: artifact_limits(env)?,
+        sample: llm_config(env)?,
     };
     // 单租户：一套；多租户：用到哪个租户建哪个，数据在 <数据目录>/tenants/<租户>/
     let cores: Arc<std::sync::Mutex<Vec<Arc<Core>>>> = Arc::default();
@@ -660,5 +684,43 @@ mod tests {
         assert!(std::net::TcpStream::connect(("127.0.0.1", b.port)).is_err());
         let _ = std::fs::remove_dir_all(dir);
         assert!(Background::start(Env::with([("auth".to_string(), "nope".to_string())])).is_err());
+    }
+
+    #[test]
+    fn llm() {
+        let env = |kv: &[(&str, &str)]| Env {
+            vars: kv
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            process_env: false,
+        };
+        assert!(llm_config(&env(&[])).unwrap().is_none());
+        assert!(llm_config(&env(&[("OAD_LLM_MODEL", "m")])).is_err());
+        assert!(
+            llm_config(&env(&[
+                ("OAD_LLM_BASE_URL", "ftp://x"),
+                ("OAD_LLM_MODEL", "m")
+            ]))
+            .is_err()
+        );
+        let c = llm_config(&env(&[
+            ("OAD_LLM_BASE_URL", "http://127.0.0.1:9/v1/"),
+            ("OAD_LLM_MODEL", "m"),
+            ("OAD_LLM_RATE", "5"),
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (
+                c.base_url.as_str(),
+                c.max_tokens,
+                c.rate,
+                c.api_key.is_none()
+            ),
+            ("http://127.0.0.1:9/v1", 1024, 5, true)
+        );
+        let l = artifact_limits(&env(&[("OAD_DB_MAX_MB", "2")])).unwrap();
+        assert_eq!(l.db_max_bytes, 2 << 20);
     }
 }

@@ -2705,6 +2705,230 @@ impl<E: Engine> Storage for SqlStore<E> {
         })
         .await
     }
+
+    async fn artifact_record(
+        &self,
+        page_id: &str,
+        collection: &str,
+        id: &str,
+    ) -> Result<Option<RecordRow>> {
+        let (p, c, i) = (page_id.to_string(), collection.to_string(), id.to_string());
+        self.read(move |conn| get_record(conn, &p, &c, &i)).await
+    }
+
+    async fn artifact_records(&self, page_id: &str, q: RecordScan) -> Result<Vec<RecordRow>> {
+        let id = page_id.to_string();
+        self.read(move |c| {
+            // 列名和方向是代码里定的，不是调用方给的字符串
+            let t = if q.by_updated {
+                "updated_at"
+            } else {
+                "created_at"
+            };
+            let (cmp, dir) = if q.desc { ("<", "DESC") } else { (">", "ASC") };
+            let sql = format!(
+                "SELECT {RECORD_COLS} FROM artifact_rows
+                 WHERE page_id = ?1 AND collection = ?2 AND (CAST(?3 AS TEXT) IS NULL OR created_by = ?3)
+                   AND (CAST(?4 AS BIGINT) IS NULL OR {t} {cmp} ?4 OR ({t} = ?4 AND id {cmp} ?5))
+                 ORDER BY {t} {dir}, id {dir} LIMIT ?6"
+            );
+            let (at, after_id) = match &q.after {
+                Some((t, i)) => (Some(*t), i.clone()),
+                None => (None, String::new()),
+            };
+            Ok(c.prepare_cached(&sql)?.query_map(
+                params![id, q.collection, q.by, at, after_id, q.limit],
+                record_row,
+            )?)
+        })
+        .await
+    }
+
+    async fn put_artifact_record(&self, page_id: &str, w: RecordWrite) -> Result<RecordOutcome> {
+        let id = page_id.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let (rows, bytes): (i64, i64) = tx
+                .query_row(
+                    "SELECT db_rows, db_bytes FROM artifacts WHERE page_id = ?1",
+                    params![&id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
+            let cur = get_record(&mut tx, &id, &w.collection, &w.id)?;
+            if let Some(want) = w.if_rev
+                && want != cur.as_ref().map_or(0, |r| r.rev)
+            {
+                return Ok(RecordOutcome::Conflict(cur));
+            }
+            let lim = w.limits;
+            let limit_reached =
+                |msg: String| Error::coded(409, "limit_reached", msg, serde_json::Value::Null);
+            if cur.is_none() {
+                if rows + 1 > lim.max_rows {
+                    return Err(limit_reached(format!(
+                        "作品的数据最多 {} 行",
+                        lim.max_rows
+                    )));
+                }
+                // 新集合：数一下已经有几个（只在集合的第一行时数）
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM artifact_rows WHERE page_id = ?1 AND collection = ?2)",
+                    params![&id, &w.collection],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    let n: i64 = tx.query_row(
+                        "SELECT COUNT(DISTINCT collection) FROM artifact_rows WHERE page_id = ?1",
+                        params![&id],
+                        |r| r.get(0),
+                    )?;
+                    if n + 1 > lim.max_collections {
+                        return Err(limit_reached(format!(
+                            "作品的数据最多 {} 个集合",
+                            lim.max_collections
+                        )));
+                    }
+                }
+            }
+            let size = w.data.len() as i64;
+            let old = cur.as_ref().map_or(0, |r| r.data.len() as i64);
+            let bytes2 = bytes - old + size;
+            if bytes2 > lim.max_bytes && size > old {
+                return Err(Error::coded(
+                    413,
+                    "too_large",
+                    format!("作品的数据合计不能超过 {} MB", lim.max_bytes >> 20),
+                    serde_json::Value::Null,
+                ));
+            }
+            let now = ids::now_ms();
+            let row = match &cur {
+                Some(r) => {
+                    let row = RecordRow {
+                        collection: w.collection,
+                        id: w.id,
+                        data: w.data,
+                        rev: r.rev + 1,
+                        created_by: r.created_by.clone(),
+                        created_at: r.created_at,
+                        updated_by: w.by,
+                        updated_at: now,
+                    };
+                    tx.prepare_cached(
+                        "UPDATE artifact_rows SET size = ?4, data = ?5, rev = ?6, updated_by = ?7, updated_at = ?8
+                         WHERE page_id = ?1 AND collection = ?2 AND id = ?3",
+                    )?
+                    .execute(params![
+                        &id,
+                        &row.collection,
+                        &row.id,
+                        size,
+                        &row.data,
+                        row.rev,
+                        &row.updated_by,
+                        now
+                    ])?;
+                    row
+                }
+                None => {
+                    let row = RecordRow {
+                        collection: w.collection,
+                        id: w.id,
+                        data: w.data,
+                        rev: 1,
+                        created_by: w.by.clone(),
+                        created_at: now,
+                        updated_by: w.by,
+                        updated_at: now,
+                    };
+                    tx.prepare_cached(
+                        "INSERT INTO artifact_rows (page_id, collection, id, size, data, rev, created_by, created_at, updated_by, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?6, ?7)",
+                    )?
+                    .execute(params![
+                        &id,
+                        &row.collection,
+                        &row.id,
+                        size,
+                        &row.data,
+                        &row.created_by,
+                        now
+                    ])?;
+                    row
+                }
+            };
+            tx.prepare_cached(
+                "UPDATE artifacts SET db_rows = ?2, db_bytes = ?3 WHERE page_id = ?1",
+            )?
+            .execute(params![&id, rows + i64::from(cur.is_none()), bytes2])?;
+            tx.commit()?;
+            Ok(RecordOutcome::Done(Some(row)))
+        })
+        .await
+    }
+
+    async fn delete_artifact_record(
+        &self,
+        page_id: &str,
+        collection: &str,
+        id: &str,
+        if_rev: Option<i64>,
+    ) -> Result<RecordOutcome> {
+        let (p, col, rid) = (page_id.to_string(), collection.to_string(), id.to_string());
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let cur = get_record(&mut tx, &p, &col, &rid)?;
+            if let Some(want) = if_rev
+                && want != cur.as_ref().map_or(0, |r| r.rev)
+            {
+                return Ok(RecordOutcome::Conflict(cur));
+            }
+            if let Some(r) = &cur {
+                tx.execute(
+                    "DELETE FROM artifact_rows WHERE page_id = ?1 AND collection = ?2 AND id = ?3",
+                    params![&p, &col, &rid],
+                )?;
+                tx.execute(
+                    "UPDATE artifacts SET db_rows = db_rows - 1, db_bytes = db_bytes - ?2 WHERE page_id = ?1",
+                    params![&p, r.data.len() as i64],
+                )?;
+            }
+            tx.commit()?;
+            Ok(RecordOutcome::Done(cur))
+        })
+        .await
+    }
+}
+
+const RECORD_COLS: &str =
+    "collection, id, data, rev, created_by, created_at, updated_by, updated_at";
+
+fn record_row(r: &Row) -> RowResult<RecordRow> {
+    Ok(RecordRow {
+        collection: r.get(0)?,
+        id: r.get(1)?,
+        data: r.get(2)?,
+        rev: r.get(3)?,
+        created_by: r.get(4)?,
+        created_at: r.get(5)?,
+        updated_by: r.get(6)?,
+        updated_at: r.get(7)?,
+    })
+}
+
+fn get_record(
+    c: &mut Conn,
+    page_id: &str,
+    collection: &str,
+    id: &str,
+) -> Result<Option<RecordRow>> {
+    Ok(c.prepare_cached(&format!(
+        "SELECT {RECORD_COLS} FROM artifact_rows WHERE page_id = ?1 AND collection = ?2 AND id = ?3"
+    ))?
+    .query_row(params![page_id, collection, id], record_row)
+    .optional()?)
 }
 
 /// 还有没有文件、转存图片、作品版本用这份内容。

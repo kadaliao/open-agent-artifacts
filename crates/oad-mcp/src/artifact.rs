@@ -1,7 +1,9 @@
 //! 作品相关的说明和给模型读的文字。
 use crate::i18n::{agent_name, list_sep, tr};
 use crate::render::{excerpt, fmt_time};
+use oad_core::AuthorRef;
 use oad_core::PrincipalKind;
+use oad_core::artifact_db::{RowList, RowView};
 use oad_core::artifacts::{ArtifactView, CAPABILITIES, StateEntry, VersionView, declared_names};
 use oad_core::i18n::Lang;
 use serde_json::Value;
@@ -340,6 +342,60 @@ pub fn render_state_list(lang: Lang, prefix: &str, es: &[StateEntry]) -> String 
 
 pub fn render_state_entry(lang: Lang, e: &StateEntry) -> String {
     entry_line(lang, e, 20_000)
+}
+
+fn person(lang: Lang, a: Option<&AuthorRef>) -> String {
+    match a {
+        Some(a) if a.kind == PrincipalKind::Agent => agent_name(lang, &a.name),
+        Some(a) => a.name.clone(),
+        None => tr!(lang, "（不知道是谁）"),
+    }
+}
+
+fn row_line(lang: Lang, r: &RowView, n: usize) -> String {
+    tr!(
+        lang,
+        "- {id} = {data}（rev {rev}，{who} 建于 {time}）\n",
+        id = r.id,
+        data = json_line(&r.data, n),
+        rev = r.rev,
+        who = person(lang, r.created_by.as_ref()),
+        time = fmt_time(r.created_at)
+    )
+}
+
+/// db 的一页行。
+pub fn render_rows(lang: Lang, collection: &str, l: &RowList) -> String {
+    if l.rows.is_empty() {
+        return tr!(lang, "集合 {c} 里没有行。", c = collection);
+    }
+    let mut s = tr!(
+        lang,
+        "集合 {c}（这一页 {n} 行）：\n",
+        c = collection,
+        n = l.rows.len()
+    );
+    for r in &l.rows {
+        s.push_str(&row_line(lang, r, 500));
+    }
+    if let Some(c) = &l.cursor {
+        s.push_str(&tr!(lang, "还有下一页：cursor: {cursor}", cursor = c));
+    }
+    s
+}
+
+/// db 的一行（数据给全）。
+pub fn render_row(lang: Lang, r: &RowView) -> String {
+    let mut s = row_line(lang, r, 20_000);
+    if r.updated_at != r.created_at {
+        s.push_str(&tr!(
+            lang,
+            "最后由 {who} 改于 {time}\n",
+            who = person(lang, r.updated_by.as_ref()),
+            time = fmt_time(r.updated_at)
+        ));
+    }
+    s
 }
 
 pub fn render_caps(lang: Lang, a: &ArtifactView) -> String {

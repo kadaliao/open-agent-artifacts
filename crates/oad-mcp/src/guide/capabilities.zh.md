@@ -9,6 +9,11 @@
 - `comments`：在页面里列出、发、回复、解决评论，评论可以带锚点数据（比如评论的是哪一行）。
 - `assets`：上传文件（图片、附件），得到页面里能用的地址。
 - `downloads`：让用户下载页面生成的文件（CSV、JSON、图片……）。
+- `db`：（待补）作品自带的数据，一行一行的记录，有归属和读写规则。agent 用 `artifact_db` 读写。
+- `room`：（待补）正在看页面的人（presence）和互相发消息（broadcast）。
+- `databases`：（待补）用看的人自己的权限读写工作区里的数据库。
+- `agent`：（待补）页面把请求交给 agent。
+- `sample`：（待补）让服务器配置的模型写一段。
 
 声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。公开链接的访客只有 `user`（匿名访客）和只读的 `state`。
 
@@ -131,6 +136,66 @@ await downloads.save(csv, '报名表.csv', 'text/csv')
 
 ```ts
 interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
+```
+
+## db
+
+（待补）
+
+```js
+const db = await oaa.use('db')
+```
+
+```ts
+// 见 docs/m2-contract.md §1
+```
+
+## room
+
+（待补）
+
+```js
+const room = await oaa.use('room')
+```
+
+```ts
+// 见 docs/m2-contract.md §2
+```
+
+## databases
+
+（待补）
+
+```js
+const databases = await oaa.use('databases')
+```
+
+```ts
+// 见 docs/m2-contract.md §3
+```
+
+## agent
+
+（待补）
+
+```js
+const agent = await oaa.use('agent')
+```
+
+```ts
+// 见 docs/m2-contract.md §4
+```
+
+## sample
+
+（待补）
+
+```js
+const sample = await oaa.use('sample')
+```
+
+```ts
+// 见 docs/m2-contract.md §5
 ```
 
 ## oaa.d.ts

@@ -777,6 +777,186 @@ To change it, use edit_artifact(artifact_id, base_version: {v}, edits) for small
 on a version conflict, read_artifact again and retry. Reply with comment(thread_id: \"{thread}\", body: \"...\"); \
 when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolve: true).",
     ),
+    // 作品 M2：db、databases、agent、sample
+    (
+        "集合名「{name}」不对：要 1–64 个字符，只能是字母、数字、_、-",
+        "Invalid collection name \"{name}\": use 1–64 letters, digits, _ or -",
+    ),
+    (
+        "行 id「{id}」不对：要 1–64 个字符，只能是字母、数字、_、-",
+        "Invalid row id \"{id}\": use 1–64 letters, digits, _ or -",
+    ),
+    (
+        "db.collections 要是对象，如 {\"signups\": {\"read\": \"all\", \"write\": \"own\"}}",
+        "db.collections must be an object, e.g. {\"signups\": {\"read\": \"all\", \"write\": \"own\"}}",
+    ),
+    (
+        "db 最多声明 {n} 个集合",
+        "db can declare at most {n} collections",
+    ),
+    (
+        "集合 {name} 的 {k} 规则不认识：{x}（能用 all、own、editors、none）",
+        "Unknown {k} rule for collection {name}: {x} (use all, own, editors or none)",
+    ),
+    (
+        "集合 {name} 的规则要是对象，如 {\"read\": \"all\", \"write\": \"own\"}",
+        "The rules of collection {name} must be an object, e.g. {\"read\": \"all\", \"write\": \"own\"}",
+    ),
+    (
+        "这个集合只有对作品有编辑权限的人能读",
+        "Only people who can edit the artifact can read this collection",
+    ),
+    (
+        "这个集合只有 agent 能读",
+        "Only agents can read this collection",
+    ),
+    (
+        "这个集合只能改、删自己建的行",
+        "In this collection you can only change or delete rows you created",
+    ),
+    (
+        "这个集合只有对作品有编辑权限的人能写",
+        "Only people who can edit the artifact can write to this collection",
+    ),
+    (
+        "这个集合只有 agent 能写",
+        "Only agents can write to this collection",
+    ),
+    ("公开链接只能看", "Public links are read-only"),
+    (
+        "公开链接只能读所有人都能读的集合",
+        "Public links can only read collections everyone can read",
+    ),
+    (
+        "这个集合只能读自己建的行",
+        "In this collection you can only read rows you created",
+    ),
+    ("order 不能只有 -", "order can't be just -"),
+    (
+        "where 里 $by 只能是 \"me\"",
+        "$by in where can only be \"me\"",
+    ),
+    (
+        "where 里不认识 {k}（只支持字段等值和 $by: \"me\"）",
+        "Unknown {k} in where (only field equality and $by: \"me\" are supported)",
+    ),
+    (
+        "where 要是 JSON 对象，如 {\"status\": \"open\"}",
+        "where must be a JSON object, e.g. {\"status\": \"open\"}",
+    ),
+    (
+        "cursor 不对（用上一页返回的 cursor）",
+        "Invalid cursor (use the cursor returned with the previous page)",
+    ),
+    (
+        "集合 {collection} 里没有行 {id}",
+        "Collection {collection} has no row {id}",
+    ),
+    ("data 要是 JSON 对象", "data must be a JSON object"),
+    (
+        "一行的数据太大了（序列化后最多 {n} KB）",
+        "The row is too large (at most {n} KB serialized)",
+    ),
+    (
+        "集合 {collection} 的行 {id} 已经被改过（现在是 rev {rev}）",
+        "Row {id} in collection {collection} has changed (now rev {rev})",
+    ),
+    (
+        "集合 {collection} 里已经有行 {id}",
+        "Collection {collection} already has a row {id}",
+    ),
+    (
+        "集合 {collection} 的行 {id} 现在不存在",
+        "Row {id} in collection {collection} doesn't exist now",
+    ),
+    (
+        "作品的数据最多 {n} 行",
+        "An artifact's data can have at most {n} rows",
+    ),
+    (
+        "作品的数据最多 {n} 个集合",
+        "An artifact's data can have at most {n} collections",
+    ),
+    (
+        "作品的数据合计不能超过 {n} MB",
+        "An artifact's data can total at most {n} MB",
+    ),
+    (
+        "databases.ids 要是库的 page_id 的数组",
+        "databases.ids must be an array of database page_ids",
+    ),
+    (
+        "databases 最多列 50 个库",
+        "databases can list at most 50 databases",
+    ),
+    (
+        "databases.write 要是 true 或 false",
+        "databases.write must be true or false",
+    ),
+    (
+        "agent.name 要是 agent 的名字（1–100 个字符）",
+        "agent.name must be an agent's name (1–100 characters)",
+    ),
+    (
+        "databases 里的 {id} 不能用：{why}",
+        "Can't use {id} in databases: {why}",
+    ),
+    (
+        "找不到这个库，或者它不在作品所在的工作区",
+        "the database doesn't exist or isn't in the artifact's workspace",
+    ),
+    ("你没有这个库的写权限", "you can't write to this database"),
+    ("你没有这个库的读权限", "you can't read this database"),
+    (
+        "这个作品没有能接请求的 agent（声明里的名字找不到，作者和创建者也不是 agent）",
+        "This artifact has no agent to take requests (the declared name wasn't found, and neither the author nor the creator is an agent)",
+    ),
+    (
+        "你在 Open Agent Docs 里收到一个页面请求：{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）的页面里发来了请求。",
+        "You received a page request in Open Agent Docs: {who} sent a request from the page of the artifact \"{title}\" (artifact_id: {id}, latest version v{v}).",
+    ),
+    ("请求：{body}", "Request: {body}"),
+    ("页面附带的数据：{data}", "Data from the page: {data}"),
+    (
+        "先用 read_artifact(artifact_id: \"{id}\") 看作品现在的样子。做完在这串里回复：comment(thread_id: \"{thread}\", body: \"...\")；\
+需要改作品就发新版本（edit_artifact 或 publish_artifact，base_version: {v}）。\
+最后用 comment(thread_id: \"{thread}\", resolve: true) 把这串标成已解决，页面上这条请求就显示为已完成。",
+        "First call read_artifact(artifact_id: \"{id}\") to see the artifact as it is now. When you're done, reply in this thread with comment(thread_id: \"{thread}\", body: \"...\"); \
+if the artifact needs changes, publish a new version (edit_artifact or publish_artifact, base_version: {v}). \
+Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: true) so the page shows the request as done.",
+    ),
+    (
+        "让模型写的次数太多了（每人每分钟最多 {n} 次）",
+        "Too many model requests (at most {n} per person per minute)",
+    ),
+    (
+        "服务器没有配置模型（OAD_LLM_BASE_URL、OAD_LLM_MODEL）",
+        "The server has no model configured (OAD_LLM_BASE_URL, OAD_LLM_MODEL)",
+    ),
+    (
+        "模型服务出错了（HTTP {status}）",
+        "The model service returned an error (HTTP {status})",
+    ),
+    ("连不上模型服务", "Can't reach the model service"),
+    (
+        "messages 最多 {n} 条",
+        "messages can have at most {n} items",
+    ),
+    (
+        "messages 里的 role 只能是 user 或 assistant",
+        "role in messages must be user or assistant",
+    ),
+    ("要给 prompt 或 messages", "Give prompt or messages"),
+    (
+        "文字太长了（合计最多 {n} KB）",
+        "The text is too long (at most {n} KB in total)",
+    ),
+    ("图片合计最多 {n} MB", "Images can total at most {n} MB"),
+    (
+        "images 要是图片的 data URL（data:image/...;base64,...）",
+        "images must be image data URLs (data:image/...;base64,...)",
+    ),
+    ("带图片时要有一条 user 消息", "Images need a user message"),
 ];
 
 /// oad-db 的话的英文（DbError、公式错误）：oad-db 只出中文，用到它的地方带上这张表翻。

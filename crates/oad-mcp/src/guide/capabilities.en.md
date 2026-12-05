@@ -11,6 +11,11 @@ is one of `unavailable`, `not_granted`, `read_only`, `conflict`, `not_found`, `t
 - `comments`: list, post, reply to and resolve comments from inside the page; comments can carry anchor data (e.g. which row).
 - `assets`: upload files (images, attachments) and get URLs usable in the page.
 - `downloads`: let the user download files the page generates (CSV, JSON, images…).
+- `db`: (TBD) the artifact's own data: rows with owners and read/write rules. Agents use `artifact_db`.
+- `room`: (TBD) who is viewing the page (presence) and messages between them (broadcast).
+- `databases`: (TBD) read and write the workspace's databases with the viewer's own permissions.
+- `agent`: (TBD) the page hands requests to an agent.
+- `sample`: (TBD) have the server's configured model write some text.
 
 Declare as `{"state": {}, "user": {}}` (or `["state", "user"]`). Visitors of a public link only get `user` (an anonymous
 visitor) and read-only `state`.
@@ -138,6 +143,66 @@ await downloads.save(csv, 'signups.csv', 'text/csv')
 
 ```ts
 interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
+```
+
+## db
+
+(TBD)
+
+```js
+const db = await oaa.use('db')
+```
+
+```ts
+// See docs/m2-contract.md §1
+```
+
+## room
+
+(TBD)
+
+```js
+const room = await oaa.use('room')
+```
+
+```ts
+// See docs/m2-contract.md §2
+```
+
+## databases
+
+(TBD)
+
+```js
+const databases = await oaa.use('databases')
+```
+
+```ts
+// See docs/m2-contract.md §3
+```
+
+## agent
+
+(TBD)
+
+```js
+const agent = await oaa.use('agent')
+```
+
+```ts
+// See docs/m2-contract.md §4
+```
+
+## sample
+
+(TBD)
+
+```js
+const sample = await oaa.use('sample')
+```
+
+```ts
+// See docs/m2-contract.md §5
 ```
 
 ## oaa.d.ts

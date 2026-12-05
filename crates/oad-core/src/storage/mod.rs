@@ -352,4 +352,23 @@ pub trait Storage: Send + Sync + 'static {
     ) -> Result<StateOutcome>;
     /// 分享（按编号，撤销了的也给）。
     async fn share(&self, id: &str) -> Result<Option<Share>>;
+    // 作品的 db（一行一行的记录）
+    async fn artifact_record(
+        &self,
+        page_id: &str,
+        collection: &str,
+        id: &str,
+    ) -> Result<Option<RecordRow>>;
+    /// 按时间顺序扫一个集合，最多 limit 行。
+    async fn artifact_records(&self, page_id: &str, q: RecordScan) -> Result<Vec<RecordRow>>;
+    /// 写一行（rev 加一）。超过行数、集合数：409 `limit_reached`；合计字节数：413 `too_large`。
+    async fn put_artifact_record(&self, page_id: &str, w: RecordWrite) -> Result<RecordOutcome>;
+    /// 删一行；if_rev 给了要对上（0 = 必须不存在）。
+    async fn delete_artifact_record(
+        &self,
+        page_id: &str,
+        collection: &str,
+        id: &str,
+        if_rev: Option<i64>,
+    ) -> Result<RecordOutcome>;
 }

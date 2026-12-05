@@ -592,3 +592,60 @@ pub enum StateOutcome {
     /// rev 对不上：现在的值（不存在是 None）。
     Conflict(Option<StateRow>),
 }
+
+/// 作品 db 能力里的一行（存储里的样子）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordRow {
+    pub collection: String,
+    pub id: String,
+    /// JSON 原文（对象）
+    pub data: String,
+    /// 这一行的修订号，从 1 起，每次写 +1
+    pub rev: i64,
+    pub created_by: Option<String>,
+    pub created_at: i64,
+    pub updated_by: Option<String>,
+    pub updated_at: i64,
+}
+
+/// 作品 db 的限额：行数、合计字节数、集合数（写的时候在同一个事务里查）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RecordLimits {
+    pub max_rows: i64,
+    pub max_bytes: i64,
+    pub max_collections: i64,
+}
+
+/// 写一行。if_rev：Some(0) = 必须还不存在（新建）；Some(n) = 现在的 rev 必须是 n；None = 有就覆盖、没有就建。
+pub struct RecordWrite {
+    pub collection: String,
+    pub id: String,
+    /// JSON 原文（对象）
+    pub data: String,
+    pub if_rev: Option<i64>,
+    pub by: Option<String>,
+    pub limits: RecordLimits,
+}
+
+/// 按时间顺序扫一个集合（过滤、按数据字段排序在调用方做）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordScan {
+    pub collection: String,
+    /// 只要这个人建的
+    pub by: Option<String>,
+    /// 按 updated_at（true）还是 created_at（false）排；同一时刻按 id
+    pub by_updated: bool,
+    pub desc: bool,
+    /// 从这一行之后（不含）：(时间, id)
+    pub after: Option<(i64, String)>,
+    pub limit: i64,
+}
+
+/// 写 / 删一行的结果。
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecordOutcome {
+    /// 成了：写完的那一行；删除时是删掉的那一行（本来就没有是 None）。
+    Done(Option<RecordRow>),
+    /// rev 对不上：现在的那一行（不存在是 None）。
+    Conflict(Option<RecordRow>),
+}

@@ -312,7 +312,7 @@ impl Core {
             workspace_id: page.workspace_id.clone(),
             name,
             data: json!({ "page_id": page.id, "thread_id": view.id, "comment_id": comment_id, "thread": view }),
-            user_id: None,
+            to: crate::events::Audience::All,
         });
     }
 
@@ -328,6 +328,12 @@ impl Core {
         let page = self.comment_page(page_id, who, true).await?;
         let body = check_body(body)?;
         let anchor = anchor.unwrap_or_default();
+        // 页面请求（作品的 agent 能力）：只交给目标 agent，找不到就不建
+        let request = if page.kind == crate::artifacts::KIND && is_request(anchor.data.as_ref()) {
+            Some(self.request_target(&page, who).await?)
+        } else {
+            None
+        };
         let anchor_data = match &anchor.data {
             None | Some(Value::Null) => None,
             Some(d) => {
@@ -365,7 +371,8 @@ impl Core {
         self.storage.create_thread(t.clone(), c.clone()).await?;
         let view = self.one_thread(&t.id).await?;
         self.emit_thread(&page, "comment.created", &view, Some(&c.id));
-        self.notify_comment(&page, &t, &c, who, notify, &[]).await?;
+        self.notify_comment(&page, &t, &c, who, notify, &[], request)
+            .await?;
         Ok(view)
     }
 
@@ -393,7 +400,7 @@ impl Core {
         self.storage.add_comment(c.clone()).await?;
         let view = self.one_thread(thread_id).await?;
         self.emit_thread(&page, "comment.created", &view, Some(&c.id));
-        self.notify_comment(&page, &t, &c, who, notify, &prior)
+        self.notify_comment(&page, &t, &c, who, notify, &prior, None)
             .await?;
         Ok(view
             .comments
@@ -598,6 +605,35 @@ impl Core {
         Ok(Vec::new())
     }
 
+    /// 页面请求交给的 agent（约定 §4）：网页会话要求作品声明了 `agent`；找不到 409 `no_agent`。
+    async fn request_target(&self, page: &Page, who: &Principal) -> Result<Agent> {
+        let row = self
+            .storage
+            .artifact(&page.id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("作品 {} 不存在", page.id)))?;
+        Self::require_declared(who, &row, "agent")?;
+        let live = self
+            .storage
+            .artifact_version(&page.id, row.live_version)
+            .await?
+            .ok_or_else(|| {
+                Error::NotFound(format!("作品 {} 没有 v{}", page.id, row.live_version))
+            })?;
+        self.artifact_agent(page, &row, &live)
+            .await?
+            .ok_or_else(|| {
+                Error::coded(
+                    409,
+                    "no_agent",
+                    "这个作品没有能接请求的 agent（声明里的名字找不到，作者和创建者也不是 agent）",
+                    Value::Null,
+                )
+            })
+    }
+
+    /// `request`：页面请求的目标 agent。给了就只通知它（不按评论的规则叫别人、不发提及）。
+    #[allow(clippy::too_many_arguments)]
     async fn notify_comment(
         &self,
         page: &Page,
@@ -606,6 +642,7 @@ impl Core {
         who: &Principal,
         spec: NotifySpec,
         prior: &[Comment],
+        request: Option<Agent>,
     ) -> Result<()> {
         let members: Vec<(PrincipalKind, String, String)> = self
             .storage
@@ -618,9 +655,14 @@ impl Core {
         let author = json!({ "kind": who.kind, "id": who.user_id, "name": who.name });
 
         // Agent
-        let agents = self
-            .agents_to_call(page, t, c, who, &spec, prior, &mentioned)
-            .await?;
+        let agents = match &request {
+            Some(a) if a.id == who.user_id => Vec::new(),
+            Some(a) => vec![a.clone()],
+            None => {
+                self.agents_to_call(page, t, c, who, &spec, prior, &mentioned)
+                    .await?
+            }
+        };
         let url = self.notes.page_url(&page.id);
         let artifact = if page.kind == crate::artifacts::KIND {
             self.storage.artifact(&page.id).await?
@@ -631,6 +673,9 @@ impl Core {
         for a in agents {
             let lang = self.lang_of(&a.id).await;
             let prompt = match &artifact {
+                Some(row) if request.is_some() => {
+                    request_prompt(page, row.live_version, t, c, who, lang)
+                }
                 Some(row) => {
                     artifact_prompt(page, row.live_version, t, c, who, !prior.is_empty(), lang)
                 }
@@ -663,6 +708,9 @@ impl Core {
             });
         }
         self.notes.push_agent(rows).await?;
+        if request.is_some() {
+            return Ok(());
+        }
 
         // 人
         let data = |kind: &str| {
@@ -832,6 +880,63 @@ fn prompt_for(
 处理完用 comment(thread_id: \"{thread}\", resolve: true) 把这串标成已解决。"
     };
     s.push_str(&tr(zh, &[("page", &page.id), ("thread", &t.id)]));
+    s
+}
+
+/// 锚点数据是不是页面请求：`{ "kind": "request", "data": … }`。
+fn is_request(data: Option<&Value>) -> bool {
+    data.and_then(|d| d.get("kind")).and_then(Value::as_str) == Some("request")
+}
+
+/// 页面请求写给 Agent 的一段话：请求内容、页面给的数据、作品和版本，做完怎么回、怎么标成已解决。
+fn request_prompt(
+    page: &Page,
+    live: i64,
+    t: &Thread,
+    c: &Comment,
+    who: &Principal,
+    lang: Lang,
+) -> String {
+    let tr =
+        |zh: &str, args: &[(&str, &str)]| crate::i18n::t_in(&[crate::i18n::CORE], lang, zh, args);
+    let title = if page.title.is_empty() {
+        tr("（无标题）", &[])
+    } else {
+        page.title.clone()
+    };
+    let v = live.to_string();
+    let mut s = tr(
+        "你在 Open Agent Docs 里收到一个页面请求：{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）的页面里发来了请求。",
+        &[
+            ("who", who.name.as_str()),
+            ("title", title.as_str()),
+            ("id", page.id.as_str()),
+            ("v", v.as_str()),
+        ],
+    );
+    s.push('\n');
+    s.push_str(&tr("请求：{body}", &[("body", &excerpt(&c.body, 2000))]));
+    s.push('\n');
+    let data = t
+        .anchor_data
+        .as_deref()
+        .and_then(|d| serde_json::from_str::<Value>(d).ok())
+        .map(|d| d["data"].clone())
+        .filter(|d| !d.is_null());
+    if let Some(d) = data {
+        s.push_str(&tr(
+            "页面附带的数据：{data}",
+            &[("data", &excerpt(&d.to_string(), 2000))],
+        ));
+        s.push('\n');
+    }
+    s.push('\n');
+    s.push_str(&tr(
+        "先用 read_artifact(artifact_id: \"{id}\") 看作品现在的样子。做完在这串里回复：comment(thread_id: \"{thread}\", body: \"...\")；\
+需要改作品就发新版本（edit_artifact 或 publish_artifact，base_version: {v}）。\
+最后用 comment(thread_id: \"{thread}\", resolve: true) 把这串标成已解决，页面上这条请求就显示为已完成。",
+        &[("id", &page.id), ("v", &v), ("thread", &t.id)],
+    ));
     s
 }
 

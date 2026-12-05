@@ -369,7 +369,7 @@ impl Core {
             workspace_id: workspace_id.into(),
             name: "workspace.updated",
             data: serde_json::json!({ "id": w.id, "name": w.name, "icon": w.icon }),
-            user_id: None,
+            to: crate::events::Audience::All,
         });
         Ok(w)
     }
