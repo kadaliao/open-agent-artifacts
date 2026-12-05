@@ -106,6 +106,28 @@
   font-size: 11.5px;
   border-left-color: var(--oad-accent);
 }
+/* 串的小标记（threadTag，比如作品页面发来的请求）：放在摘要前面，解决了变成完成的颜色 */
+.oad-thread-tag {
+  flex: none;
+  max-width: 60%;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--oad-accent-soft);
+  color: var(--oad-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.oad-thread.oad-is-resolved .oad-thread-tag {
+  background: color-mix(in srgb, var(--oad-ok) 13%, transparent);
+  color: var(--oad-ok);
+}
+.oad-thread-fill {
+  flex: 1;
+}
 /* 顶上的“写评论”（不挂在文字上的评论） */
 .oad-thread.oad-thread-new {
   cursor: default;
