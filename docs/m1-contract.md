@@ -465,3 +465,4 @@ Windows 不认的字符和首尾的点；`text/html`、`image/svg+xml`、XML 这
   `/mcp` 的请求体上限按作品大小上限放宽（`max_total × 4/3 + 1 MB`，至少 4 MB）。
 - **通知**：作品上的通知（webhook 正文、长轮询）多两个字段：`artifact: { id, live_version }`、`anchor`（页面给的锚点数据或 null）。
 - **Postgres 测试**：沿用现有的 `OAD_TEST_POSTGRES_URL`（不是 `OAD_TEST_PG_URL`）。
+- **文档同步**：作品页面连 `/sync/{id}` 会收到 `not_a_document` 并被断开（网页第一次打开作品链接时预连接的同步会被关掉）。

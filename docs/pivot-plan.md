@@ -163,9 +163,9 @@ PyPI 配 pending publisher、crates.io 发布 token、同意推送和打 tag。
 
 | 里程碑 | 状态 | 说明 |
 |---|---|---|
-| M0 计划 | 完成 | 本文件、`docs/m1-contract.md` |
-| M1 平台层 + HTML 作品 | 进行中 | |
-| M2 数据与实时 | 未开始 | |
+| M0 计划 | 完成 | 本文件、`docs/m1-contract.md`、`docs/m2-contract.md` |
+| M1 平台层 + HTML 作品 | 完成（2026-12-05） | 真服务器验收 `pnpm --filter @open-agent-docs/web e2e:artifacts` 9 项全过（两人投票同步约 100ms）；Rust 全量 275 个用例、Postgres 上服务器测试 96 个都过；调试版发布 1 MB 17–76ms、票据 + 首字节中位 2–13ms；正式版二进制比 v0.4.0 发布版大 1.47 MiB |
+| M2 数据与实时 | 进行中 | 约定 `docs/m2-contract.md`；服务器、运行时两路并行，网页接在运行时后面 |
 | M3 类型系统 + 文档升级 | 未开始 | |
 | M4 第一批内置类型 | 未开始 | |
 | M5 团队与产品 | 未开始 | |
