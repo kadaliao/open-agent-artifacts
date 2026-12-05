@@ -104,6 +104,17 @@ describe('db', () => {
     expect(toWire(await a.dbInsert!('signups', {}).catch((e) => e)).code).toBe('too_large')
   })
 
+  it('dbChangeFromEvent：事件里带了整行就直接用', () => {
+    const row = { id: 'r1', data: { name: 'Ann' }, rev: 2, created_at: 1, created_by: author, updated_at: 2, updated_by: author }
+    expect(dbChangeFromEvent({ page_id: 'art1', collection: 'signups', id: 'r1', rev: 2, by: author, row })).toEqual({
+      collection: 'signups',
+      id: 'r1',
+      rev: 2,
+      by: person,
+      row: { id: 'r1', collection: 'signups', data: { name: 'Ann' }, rev: 2, created_at: 1, created_by: person, updated_at: 2, updated_by: person },
+    })
+  })
+
   it('dbChangeFromEvent：SSE artifact.db → pushDb 的参数（删了 row: null，不然不带 row）', () => {
     expect(dbChangeFromEvent({ page_id: 'art1', collection: 'signups', id: 'r1', rev: 3, by: author })).toEqual({ collection: 'signups', id: 'r1', rev: 3, by: person })
     expect(dbChangeFromEvent({ page_id: 'art1', collection: 'signups', id: 'r1', rev: 4, deleted: true, by: null })).toEqual({

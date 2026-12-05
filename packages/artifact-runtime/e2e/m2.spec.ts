@@ -203,7 +203,13 @@ test('db: rows written by one viewer reach the other; own-only rules and conflic
   expect(await err(A, `oaa.use('db').then((db) => db.collection('secret').list())`)).toMatchObject({ code: 'not_granted' })
   // 删除：Bob 那边收到 row: null
   await A.evaluate((id) => (window as any).signups.delete(id), mine.id)
-  await expect.poll(() => B.evaluate((id) => (window as any).rowChanges.filter((c: any) => c.id === id).map((c: any) => c.row?.rev ?? 0), mine.id)).toEqual([1, 2, 0])
+  // 订阅保证最终状态，不保证每个中间版本：改和删挨得很近时，宿主去取 rev 2 时那一行已经删了，直接推删除
+  const revs = () => B.evaluate((id) => (window as any).rowChanges.filter((c: any) => c.id === id).map((c: any) => c.row?.rev ?? 0), mine.id)
+  await expect.poll(async () => (await revs()).at(-1)).toBe(0)
+  const seen = await revs()
+  expect(seen[0]).toBe(1)
+  expect(seen.slice(0, -1)).toEqual([...seen.slice(0, -1)].sort((a: number, b: number) => a - b))
+  expect(seen.filter((r: number) => r === 0)).toHaveLength(1)
 })
 
 test('room: presence and broadcasts travel between viewers; the app sees who is here; reloading keeps the room', async ({ page }) => {

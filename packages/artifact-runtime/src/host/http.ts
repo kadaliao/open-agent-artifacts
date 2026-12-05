@@ -136,6 +136,8 @@ export function dbChangeFromEvent(e: Json): PushedDbChange {
   const c: PushedDbChange = { collection: String(e.collection), id: String(e.id), by: toPerson(e.by) }
   if (e.rev != null) c.rev = Number(e.rev)
   if (e.deleted) c.row = null
+  // 服务器在行不大时（≤ 8 KB）把整行放在事件里：直接用，省一次请求，也不会在改和删挨得很近时取到删除后的状态
+  else if (e.row && typeof e.row === 'object' && !Array.isArray(e.row)) c.row = toRow({ collection: e.collection, ...e.row })
   return c
 }
 
