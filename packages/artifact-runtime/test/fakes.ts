@@ -1,9 +1,9 @@
 // 模拟的父窗口 / iframe：hello、connect 走假的 window.postMessage（数据结构化克隆、端口直接交过去），
 // 之后走 Node 真的 MessageChannel。
-import type { HostAdapter } from '../src/host/host.ts'
+import type { HostAdapter, RoomConnection, RoomEvent, SampleRequest } from '../src/host/host.ts'
 import { AdapterError } from '../src/host/errors.ts'
 import { createOaa, type RuntimeEnv } from '../src/runtime/oaa.ts'
-import type { Person, StateEntry, Thread } from '../src/types.ts'
+import type { AgentRequest, DbRow, Person, Row, StateEntry, Thread } from '../src/types.ts'
 
 type Win = EventTarget & { postMessage(data: unknown, origin: string, transfer?: unknown[]): void }
 
@@ -80,10 +80,48 @@ export const tick = async (n = 6) => {
 }
 
 export const alice: Person = { id: 'u1', name: 'Alice', kind: 'user', avatar: null, role: 'editor' }
+export const bob: Person = { id: 'u2', name: 'Bob', kind: 'user', avatar: null, role: 'viewer' }
 export const claude: Person = { id: 'a1', name: 'Claude', kind: 'agent', avatar: null, role: null }
 
-/** 内存里的适配器，记下每次调用。 */
-export function memoryAdapter(opts: { readonly?: boolean; comments?: boolean; upload?: boolean } = {}) {
+/** 假的房间连接：sent 记下发给服务器的，emit 假装服务器发来消息。 */
+export function fakeRoom() {
+  const cbs = new Set<(e: RoomEvent) => void>()
+  const r = {
+    opened: 0,
+    closed: false,
+    sent: [] as { t: 'presence' | 'broadcast'; data: unknown }[],
+    emit(e: RoomEvent) {
+      for (const cb of cbs) cb(e)
+    },
+    conn: {
+      on(cb) {
+        cbs.add(cb)
+        return () => void cbs.delete(cb)
+      },
+      presence(data) {
+        r.sent.push({ t: 'presence', data })
+      },
+      broadcast(data) {
+        r.sent.push({ t: 'broadcast', data })
+      },
+      close() {
+        r.closed = true
+      },
+    } as RoomConnection,
+  }
+  return r
+}
+
+export const dbRow = (id: string, title: string, status: string, updated_at = 1): DbRow => ({
+  id,
+  title,
+  props: { k_title: title, k_status: status },
+  url: `https://docs.example/p/${id}`,
+  updated_at,
+})
+
+/** 内存里的适配器，记下每次调用。`m2: true` 时带上 db、room、databases、agent、sample 的方法。 */
+export function memoryAdapter(opts: { readonly?: boolean; comments?: boolean; upload?: boolean; m2?: boolean } = {}) {
   const data = new Map<string, StateEntry>()
   const threads: Thread[] = []
   const calls: string[] = []
@@ -157,5 +195,131 @@ export function memoryAdapter(opts: { readonly?: boolean; comments?: boolean; up
       return { id: 'f1', url: `__oaa/files/f1/${name}`, name: name ?? 'file', size: file.size, mime: file.type }
     }
   }
-  return { adapter, data, threads, calls }
+
+  // ---- M2 ----
+  const rows = new Map<string, Row>()
+  const room = fakeRoom()
+  const dbs = new Map<string, { title: string; rows: DbRow[] }>([['db1', { title: 'Tasks', rows: [dbRow('r1', 'Write report', 'todo')] }]])
+  const requests: AgentRequest[] = []
+  const samples: SampleRequest[] = []
+  const rowKey = (col: string, id: string) => `${col}/${id}`
+  const mustRow = (col: string, id: string) => {
+    const r = rows.get(rowKey(col, id))
+    if (!r) throw new AdapterError('not_found', 'no such row', { status: 404 })
+    return r
+  }
+  const checkRev = (r: Row | null, ifRev?: number) => {
+    if (ifRev !== undefined && (r?.rev ?? 0) !== ifRev) throw new AdapterError('rev_conflict', 'revision changed', { status: 409, current: r })
+  }
+  const put = (r: Row, data: Record<string, unknown>) => {
+    const next: Row = { ...r, data, rev: r.rev + 1, updated_at: ++n, updated_by: alice }
+    rows.set(rowKey(r.collection, r.id), next)
+    return structuredClone(next)
+  }
+  if (opts.m2) {
+    Object.assign(adapter, {
+      async dbList(col, q) {
+        calls.push(`dbList ${col}`)
+        let list = [...rows.values()].filter((r) => r.collection === col)
+        for (const [k, v] of Object.entries(q.where ?? {}))
+          list = list.filter((r) => (k === '$by' ? v === 'me' && r.created_by?.id === alice.id : r.data[k] === v))
+        if (q.order) {
+          const f = q.order.replace(/^-/, '')
+          const val = (r: Row) => Number((r as unknown as Record<string, unknown>)[f] ?? r.data[f] ?? 0)
+          list.sort((a, b) => val(a) - val(b))
+          if (q.order.startsWith('-')) list.reverse()
+        }
+        const start = Number(q.cursor ?? 0)
+        const limit = q.limit ?? 100
+        return { rows: structuredClone(list.slice(start, start + limit)), cursor: start + limit < list.length ? String(start + limit) : null }
+      },
+      async dbGet(col, id) {
+        calls.push(`dbGet ${col}/${id}`)
+        return structuredClone(rows.get(rowKey(col, id)) ?? null)
+      },
+      async dbInsert(col, data, id) {
+        calls.push(`dbInsert ${col}`)
+        const rid = id ?? `r${++n}`
+        if (rows.has(rowKey(col, rid))) throw new AdapterError('conflict', 'id taken', { status: 409, current: rows.get(rowKey(col, rid)) })
+        const r: Row = { id: rid, collection: col, data, rev: 1, created_at: ++n, created_by: alice, updated_at: n, updated_by: alice }
+        rows.set(rowKey(col, rid), r)
+        return structuredClone(r)
+      },
+      async dbUpdate(col, id, patch, ifRev) {
+        calls.push(`dbUpdate ${col}/${id}`)
+        const r = mustRow(col, id)
+        checkRev(r, ifRev)
+        const data = { ...r.data }
+        for (const [k, v] of Object.entries(patch)) if (v === null) delete data[k]
+        else data[k] = v
+        return put(r, data)
+      },
+      async dbReplace(col, id, data, ifRev) {
+        calls.push(`dbReplace ${col}/${id}`)
+        const r = rows.get(rowKey(col, id)) ?? null
+        checkRev(r, ifRev)
+        return put(mustRow(col, id), data)
+      },
+      async dbDelete(col, id, ifRev) {
+        calls.push(`dbDelete ${col}/${id}`)
+        checkRev(rows.get(rowKey(col, id)) ?? null, ifRev)
+        rows.delete(rowKey(col, id))
+      },
+      room() {
+        calls.push('room')
+        room.opened++
+        return room.conn
+      },
+      async dbOpen(id) {
+        calls.push(`dbOpen ${id}`)
+        const d = dbs.get(id)
+        return d ? { id, title: d.title } : null
+      },
+      async dbSchema(id) {
+        calls.push(`dbSchema ${id}`)
+        return {
+          props: [
+            { key: 'k_title', name: 'Name', type: 'title' },
+            { key: 'k_status', name: 'Status', type: 'status', options: [{ id: 'todo', name: 'To do' }, { id: 'done', name: 'Done' }] },
+          ],
+          views: [{ id: 'v1', name: 'Board', type: 'board' }],
+        }
+      },
+      async dbQuery(id, q) {
+        calls.push(`dbQuery ${id} ${JSON.stringify(q)}`)
+        return { rows: structuredClone(dbs.get(id)!.rows), cursor: null }
+      },
+      async dbAdd(id, props) {
+        calls.push(`dbAdd ${id}`)
+        const r = dbRow(`r${++n}`, String(props.Name ?? ''), String(props.Status ?? 'todo'))
+        dbs.get(id)!.rows.push(r)
+        return structuredClone(r)
+      },
+      async dbRowUpdate(id, rowId, props) {
+        calls.push(`dbRowUpdate ${id}/${rowId}`)
+        const r = dbs.get(id)!.rows.find((x) => x.id === rowId)
+        if (!r) throw new AdapterError('not_found', 'no such row', { status: 404 })
+        if (props.Status) r.props.k_status = props.Status
+        return structuredClone(r)
+      },
+      async agentSend(message, data) {
+        calls.push(`agentSend ${JSON.stringify(data ?? null)}`)
+        const q: AgentRequest = { id: `q${++n}`, message, status: 'open', replies: [] }
+        requests.unshift(q)
+        return { id: q.id }
+      },
+      async agentRequests() {
+        calls.push('agentRequests')
+        return structuredClone(requests)
+      },
+      async sample(req, onToken) {
+        calls.push('sample')
+        samples.push(req)
+        const parts = ['Hel', 'lo', '!']
+        if (onToken) for (const p of parts) onToken(p)
+        return parts.join('')
+      },
+    } satisfies Partial<HostAdapter>)
+  }
+  return { adapter, data, threads, calls, rows, room, dbs, requests, samples }
 }

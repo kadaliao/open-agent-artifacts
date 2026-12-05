@@ -1,11 +1,11 @@
-// runtime.js 压缩后 gzip ≤ 6 KB（docs/m1-contract.md §5、§8 第 9 条）。现打一次（不写文件），不依赖 dist/。
+// runtime.js 压缩后 gzip ≤ 8 KB（docs/m1-contract.md §5 定的 6 KB，M2 加了五个能力放宽到 8 KB：docs/m2-contract.md §8 第 6 条）。现打一次（不写文件），不依赖 dist/。
 import { gzipSync } from 'node:zlib'
 import { expect, it } from 'vitest'
 import { bundle } from '../scripts/build.mjs'
 
-const LIMIT = 6 * 1024
+const LIMIT = 8 * 1024
 
-it('runtime.js：IIFE、压缩、gzip ≤ 6 KB，不带 import/export', async () => {
+it('runtime.js：IIFE、压缩、gzip ≤ 8 KB，不带 import/export', async () => {
   const code: string = await bundle('runtime', { write: false })
   const gz = gzipSync(code, { level: 9 }).length
   console.log(`runtime.js: ${code.length} B, gzip ${gz} B（上限 ${LIMIT}）`)

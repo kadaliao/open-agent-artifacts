@@ -21,7 +21,7 @@ export class AdapterError extends Error {
   }
 }
 
-// 服务器的错误码（crates/oad-server/src/error.rs、openapi.rs 的 ErrorCode，加上 M1 新的）
+// 服务器的错误码（crates/oad-server/src/error.rs、openapi.rs 的 ErrorCode，加上 M1、M2 新的）
 const SERVER_CODES: Record<string, OaaErrorCode> = {
   rev_conflict: 'conflict',
   version_conflict: 'conflict',
@@ -35,6 +35,15 @@ const SERVER_CODES: Record<string, OaaErrorCode> = {
   forbidden: 'not_granted',
   forbidden_origin: 'not_granted',
   unauthorized: 'not_granted',
+  invalid_capabilities: 'invalid',
+  // M2：db 的集合数、行数到上限（409）不是冲突，是装不下了
+  limit_reached: 'too_large',
+  // agent：作品没有能接请求的 agent（409）
+  no_agent: 'not_found',
+  // sample：服务器没配模型（503；这时 use('sample') 本来就是 null）、上游模型出错（502）
+  not_configured: 'unavailable',
+  upstream_error: 'failed',
+  room_full: 'unavailable',
 }
 
 const STATUS: Record<number, OaaErrorCode> = {

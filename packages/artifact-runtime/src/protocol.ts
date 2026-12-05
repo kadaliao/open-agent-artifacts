@@ -5,7 +5,9 @@
 //   宿主 → 页面  { oaa: 'connect', v: 1, channel, nonce, info } + port2
 //   请求 { id, method, params } → 回答 { id, result } | { id, error: { code, message, current? } }
 //   不要回答的通知：请求里不带 id（page.error）
-//   宿主推送 { event, data }：state、comments、theme；disconnect（宿主关掉了，页面重新握手）
+//   宿主推送 { event, data }：state、comments、theme；disconnect（宿主关掉了，页面重新握手）；
+//   M2：db（{ collection, id, row, by }）、database（{ id, seq }）、agent（请求有变化）、
+//   room（{ t: 'self' | 'peers' | 'broadcast' | 'error', … }）、sample（{ sid, text }：流式的一段）
 //
 // nonce：页面每次加载随机生成一个。宿主收到同一个 nonce 的重发 hello（connect 还在路上）时不再建新连接；
 // 换了 nonce 就是页面重新加载了，旧连接作废。
@@ -28,6 +30,8 @@ export interface ConnectInfo {
   viewer: Person
   /** 适配器只读（公开链接的访客） */
   readonly: boolean
+  /** agent 能力的目标 agent（提供了 agent 能力时才有） */
+  agent?: Person | null
 }
 
 export interface ConnectMessage {
@@ -57,9 +61,16 @@ export interface ResponseMessage {
 }
 
 export interface PushMessage {
-  event: 'state' | 'comments' | 'theme' | 'disconnect'
+  event: 'state' | 'comments' | 'theme' | 'disconnect' | 'db' | 'database' | 'agent' | 'room' | 'sample'
   data?: unknown
 }
+
+/** 宿主推给页面的房间事件（event: 'room'） */
+export type RoomPush =
+  | { t: 'self'; self: { conn: string; person: Person } }
+  | { t: 'peers'; peers: { conn: string; person: Person; data: unknown }[] }
+  | { t: 'broadcast'; from: { conn: string; person: Person }; data: unknown }
+  | { t: 'error'; code: string; message?: string }
 
 /** 每个方法要的能力；page.* 不要。 */
 export const METHODS: Record<string, string> = {
@@ -79,6 +90,29 @@ export const METHODS: Record<string, string> = {
   'comments.unsubscribe': 'comments',
   'assets.upload': 'assets',
   'downloads.save': 'downloads',
+  'db.list': 'db',
+  'db.get': 'db',
+  'db.insert': 'db',
+  'db.update': 'db',
+  'db.replace': 'db',
+  'db.delete': 'db',
+  'db.subscribe': 'db',
+  'db.unsubscribe': 'db',
+  'room.join': 'room',
+  'room.presence': 'room',
+  'room.broadcast': 'room',
+  'databases.open': 'databases',
+  'databases.schema': 'databases',
+  'databases.query': 'databases',
+  'databases.add': 'databases',
+  'databases.update': 'databases',
+  'databases.subscribe': 'databases',
+  'databases.unsubscribe': 'databases',
+  'agent.send': 'agent',
+  'agent.requests': 'agent',
+  'agent.subscribe': 'agent',
+  'agent.unsubscribe': 'agent',
+  'sample.run': 'sample',
   'page.error': 'page',
 }
 
@@ -90,4 +124,14 @@ export const WRITE_METHODS = new Set([
   'comments.reply',
   'comments.resolve',
   'assets.upload',
+  'db.insert',
+  'db.update',
+  'db.replace',
+  'db.delete',
+  'room.presence',
+  'room.broadcast',
+  'databases.add',
+  'databases.update',
+  'agent.send',
+  'sample.run',
 ])
