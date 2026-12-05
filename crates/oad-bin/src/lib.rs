@@ -337,7 +337,9 @@ fn llm_config(env: &Env) -> Result<Option<oad_core::sample::SampleConfig>, Strin
     }
     let mut cfg = oad_core::sample::SampleConfig::new(&base, env.get("OAD_LLM_API_KEY"), &model);
     cfg.max_tokens = env.num::<u32>("OAD_LLM_MAX_TOKENS", 1024, "正整数")?.max(1);
-    cfg.rate = env.num::<u32>("OAD_LLM_RATE", 20, "正整数（每人每分钟多少次）")?;
+    cfg.rate = env
+        .num::<u32>("OAD_LLM_RATE", 20, "正整数（每人每分钟多少次）")?
+        .max(1);
     Ok(Some(cfg))
 }
 

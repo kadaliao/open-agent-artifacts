@@ -283,10 +283,10 @@ async fn signup_sheet() {
     assert!(l["cursor"].is_null());
     let (_, l) =
         json(as_user(c.get(db("signups")), "dave").query(&[("where", r#"{"$by":"me"}"#)])).await;
-    assert_eq!(ids_of(&l), [dave_row.clone()]);
+    assert_eq!(ids_of(&l), std::slice::from_ref(&dave_row));
     let (_, l) =
         json(as_user(c.get(db("signups")), "dave").query(&[("where", r#"{"team":"A"}"#)])).await;
-    assert_eq!(ids_of(&l), [carol_row.clone()]);
+    assert_eq!(ids_of(&l), std::slice::from_ref(&carol_row));
     let (_, l) = json(as_user(c.get(db("signups")), "dave").query(&[("order", "-n")])).await;
     assert_eq!(
         ids_of(&l),
@@ -1056,10 +1056,13 @@ async fn page_request_to_agent() {
     s.stop().await;
 }
 
+/// 假服务收到的请求：(Authorization 头, 请求体)。
+type Seen = Arc<Mutex<Vec<(Option<String>, Value)>>>;
+
 /// 假的 OpenAI 兼容服务：记下收到的请求；`fail` 为 true 时回 500（正文里故意带上 key，看服务器会不会传出去）。
 #[derive(Clone, Default)]
 struct FakeLlm {
-    seen: Arc<Mutex<Vec<(Option<String>, Value)>>>,
+    seen: Seen,
     fail: Arc<std::sync::atomic::AtomicBool>,
 }
 
