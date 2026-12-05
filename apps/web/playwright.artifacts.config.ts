@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 
 const port = Number(process.env.OAD_PORT ?? 18871)
+// 假模型服务（e2e-artifacts/fake-llm.mjs），给 sample 能力用
+const llmPort = port + 2
 const baseURL = `http://127.0.0.1:${port}`
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const bin = process.env.OAD_BIN ? `"${process.env.OAD_BIN}"` : 'cargo run -q -p oad-bin --'
@@ -40,23 +42,34 @@ export default defineConfig({
     serviceWorkers: 'block',
     locale: 'zh-CN',
   },
-  webServer: {
-    command: `${bin} serve --port ${port}`,
-    cwd: root,
-    url: `${baseURL}/api/v1/auth/config`,
-    timeout: 900_000,
-    reuseExistingServer: false,
-    stdout: 'ignore',
-    stderr: 'pipe',
-    env: {
-      OAD_AUTH: 'local',
-      OAD_ADMIN_EMAIL: ADMIN.email,
-      OAD_ADMIN_PASSWORD: ADMIN.password,
-      OAD_SIGNUP: 'invite',
-      OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-artifacts-e2e-')),
-      OAD_WEB_DIR: join(root, 'apps/web/dist'),
-      OAD_WEBHOOK_ALLOW_PRIVATE: '1',
-      RUST_LOG: 'warn',
+  webServer: [
+    {
+      command: `node e2e-artifacts/fake-llm.mjs ${llmPort}`,
+      url: `http://127.0.0.1:${llmPort}/`,
+      reuseExistingServer: false,
+      stdout: 'ignore',
     },
-  },
+    {
+      command: `${bin} serve --port ${port}`,
+      cwd: root,
+      url: `${baseURL}/api/v1/auth/config`,
+      timeout: 900_000,
+      reuseExistingServer: false,
+      stdout: 'ignore',
+      stderr: 'pipe',
+      env: {
+        OAD_AUTH: 'local',
+        OAD_ADMIN_EMAIL: ADMIN.email,
+        OAD_ADMIN_PASSWORD: ADMIN.password,
+        OAD_SIGNUP: 'invite',
+        OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-artifacts-e2e-')),
+        OAD_WEB_DIR: join(root, 'apps/web/dist'),
+        OAD_WEBHOOK_ALLOW_PRIVATE: '1',
+        OAD_LLM_BASE_URL: `http://127.0.0.1:${llmPort}/v1`,
+        OAD_LLM_API_KEY: 'fake-key-for-e2e',
+        OAD_LLM_MODEL: 'fake-model',
+        RUST_LOG: 'warn',
+      },
+    },
+  ],
 })
