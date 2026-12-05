@@ -12,6 +12,7 @@ const pollHtml = (title: string) => `<!DOCTYPE html>
 <h1 id="title">${title}</h1>
 <p id="data">…</p>
 <button id="a">A</button> <button id="b">B</button>
+<input id="key"> <button id="write">write</button>
 <p id="counts">A:0 B:0</p>
 <p id="status">loading</p>
 <pre id="sec"></pre>
@@ -43,6 +44,12 @@ const pollHtml = (title: string) => `<!DOCTYPE html>
     }
     $('a').onclick = () => vote('A')
     $('b').onclick = () => vote('B')
+    // 随便写一个键（验收写入规则用）
+    $('write').onclick = async () => {
+      const k = $('key').value
+      try { await state.set(k, 'X'); $('status').textContent = 'wrote ' + k }
+      catch (e) { $('status').textContent = 'write ' + k + ' error ' + (e.code || e) }
+    }
     $('status').textContent = 'ready v' + info.artifact.version + (state.readonly ? ' readonly' : '')
   } catch (e) { $('status').textContent = 'error ' + (e.code || e) }
 })()
@@ -67,7 +74,7 @@ test.describe.serial('M1 作品验收', () => {
     await login(admin, ADMIN.email, ADMIN.password)
     ws = (await (await admin.get('/api/v1/me')).json()).workspaces[0].id
 
-    // 第二个人：用邀请注册，角色是 viewer（只读的成员也能投票）
+    // 第二个人：用邀请注册，角色是 viewer（只读的成员也能投票：votes/ 的写入规则是 own）
     const inv = await (await admin.post(`/api/v1/workspaces/${ws}/invites`, { data: { role: 'viewer' } })).json()
     member = await pwRequest.newContext({ baseURL })
     const su = await member.post('/api/v1/auth/signup', {
@@ -97,7 +104,7 @@ test.describe.serial('M1 作品验收', () => {
         { path: 'index.html', content: pollHtml('Lunch poll') },
         { path: 'data.json', content: JSON.stringify({ question: '今天中午吃什么？' }) },
       ],
-      capabilities: { state: {}, user: {} },
+      capabilities: { state: { rules: { 'votes/': 'own' } }, user: {} },
     })
     expect(r.isError, r.text).toBe(false)
     artifactId = idOf(r.text)
@@ -167,7 +174,7 @@ test.describe.serial('M1 作品验收', () => {
     await anon.dispose()
   })
 
-  test('3. 投票：两个人在两个浏览器里投，1 秒内互相看到；agent 读到结果', async () => {
+  test('3. 投票：两个人在两个浏览器里投，1 秒内互相看到；agent 读到结果；只读成员改不了别人的票、写不了规则外的键', async () => {
     const a = await openArtifact(adminCtx, artifactId)
     const b = await openArtifact(memberCtx, artifactId)
     await frame(a).locator('#a').click()
@@ -184,8 +191,42 @@ test.describe.serial('M1 作品验收', () => {
     expect((r.text.match(/votes\//g) ?? []).length).toBeGreaterThanOrEqual(2)
     expect(r.text).toContain('"A"')
     expect(r.text).toContain('"B"')
+
+    // 写入规则（votes/ 是 own，别的键默认只有编辑者能写）：只读成员改不了管理员那一票，写不了规则外的键
+    const adminId = (await (await admin.get('/api/v1/me')).json()).user.id as string
+    await expect(frame(b).locator('#status')).not.toContainText('readonly')
+    await frame(b).locator('#key').fill(`votes/${adminId}`)
+    await frame(b).locator('#write').click()
+    await expect(frame(b).locator('#status')).toHaveText(`write votes/${adminId} error not_granted`)
+    await frame(b).locator('#key').fill('tally')
+    await frame(b).locator('#write').click()
+    await expect(frame(b).locator('#status')).toHaveText('write tally error not_granted')
+    const mine = await (await admin.get(`/api/v1/artifacts/${artifactId}/state/${encodeURIComponent(`votes/${adminId}`)}`)).json()
+    expect(mine).toMatchObject({ value: 'A', created_by: { id: adminId } })
+    expect((await admin.get(`/api/v1/artifacts/${artifactId}/state/tally`)).status()).toBe(404)
+    await expect(frame(a).locator('#counts')).toHaveText('A:1 B:1')
+    // 管理员（有编辑权限）能写规则外的键
+    await frame(a).locator('#key').fill('tally')
+    await frame(a).locator('#write').click()
+    await expect(frame(a).locator('#status')).toHaveText('wrote tally')
     await a.close()
     await b.close()
+
+    // 声明不带规则（默认 editors）的作品：只读成员的 state.readonly 是 true，写会 not_granted
+    const strict = idOf(
+      (
+        await mcp.call('publish_artifact', {
+          title: '严格的投票',
+          files: [{ path: 'index.html', content: pollHtml('Strict poll') }],
+          capabilities: { state: {}, user: {} },
+        })
+      ).text,
+    )
+    const c = await openArtifact(memberCtx, strict)
+    await expect(frame(c).locator('#status')).toHaveText('ready v1 readonly')
+    await frame(c).locator('#a').click()
+    await expect(frame(c).locator('#status')).toHaveText('error not_granted')
+    await c.close()
   })
 
   test('4. 改版：edit_artifact 生成 v2，网页提示新版本；旧 base_version 和对不上的原文整次不生效', async () => {
