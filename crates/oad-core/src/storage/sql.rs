@@ -2833,6 +2833,13 @@ impl<E: Engine> Storage for SqlStore<E> {
                     row
                 }
                 None => {
+                    // 同一个集合里建的时刻严格递增：同一毫秒建的几行也按建的先后排（翻页的游标也稳定）
+                    let last: Option<i64> = tx.query_row(
+                        "SELECT MAX(created_at) FROM artifact_rows WHERE page_id = ?1 AND collection = ?2",
+                        params![&id, &w.collection],
+                        |r| r.get(0),
+                    )?;
+                    let now = last.map_or(now, |l| now.max(l + 1));
                     let row = RecordRow {
                         collection: w.collection,
                         id: w.id,
