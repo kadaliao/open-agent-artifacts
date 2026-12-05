@@ -23,10 +23,15 @@
 } } }
 ```
 
-- `read`：`all`（能看作品的人都能读）、`own`（只读自己建的）、`editors`（editor 起才能读）、`none`（只有 agent 能读）。
+- `read`：`all`（能看作品的人都能读）、`own`（只读自己建的；对作品有编辑权限的人能读全部，方便看问卷结果）、
+  `editors`（对作品有编辑权限的人才能读）、`none`（只有 agent 能读）。
 - `write`：`all`、`own`（只能新建，以及改、删自己建的）、`editors`、`none`。
-- 没列出的集合，网页会话一律拒绝（`not_granted`）。
-- 公开访客：`read: all` 的能读，都不能写。
+- “对作品有编辑权限”指看的人在作品所在工作区的角色能写（`Role::can_write`，editor 起）。
+- 没列出的集合，网页会话一律 403 `capability_not_declared`（和 M1 一样，`error.capability` 是 `db:<集合>`）；
+  违反规则 403 `forbidden`。运行时把这两个都映射成 `not_granted`。
+- 公开访客：`read: all` 的集合能读（`GET /s/{token}/_/db/{collection}?page=` 等，形状同下），都不能写（`read_only`）。
+- 集合名：1–64 个字符，`[A-Za-z0-9_-]`；行 id 不给就由服务器生成（12 位），给的话同样的字符规则。
+- 声明里 `collections` 必须是对象，规则值不认识就 400。
 
 ### 数据
 
@@ -58,7 +63,10 @@ CREATE INDEX artifact_rows_order ON artifact_rows(page_id, collection, created_a
 | `DELETE /artifacts/{id}/db/{collection}/{row}?if_rev=` | |
 
 `Row = { id, collection, data, rev, created_at, created_by: Person, updated_at, updated_by: Person }`。SSE 事件 `artifact.db`：
-`{ page_id, collection, id, rev, deleted?, by }`。按 `read` 规则过滤：`own` 集合的事件只发给行的主人和 editor 起的人。
+`{ page_id, collection, id, rev, deleted?, by }`。按 `read` 规则过滤：`own` 集合的事件只发给行的主人和有编辑权限的人；
+`editors` 集合只发给有编辑权限的人；`none` 集合只发给 agent。
+`where` 是 URL 编码的 JSON。`rev_conflict` 的 `error.current` 是现在那一行（读不到时 null）。
+超限：413 `too_large`（单行 64 KB、作品合计 `OAD_DB_MAX_MB`）、409 `limit_reached`（集合数、行数）。
 
 ### 页面 API
 
@@ -87,6 +95,8 @@ interface Collection {
 不存盘，只在服务器内存里。
 
 - WebSocket `GET /api/v1/artifacts/{id}/room`（会话或 token 认证），由宿主打开、转给页面；公开访客不提供。
+  握手照现有的 `guard`（Origin 必须是允许的源，`Origin: null` 拒绝）；网页会话要求作品声明了 `room`。
+- 一个房间对应一个作品（不分版本），最多 100 个连接，满了握手后发 `{ t: "error", code: "room_full" }` 再关。
 - 消息（JSON）：
   - 客户端发：`{ t: "presence", data }`（≤ 4 KB，覆盖自己的）、`{ t: "broadcast", data }`（≤ 16 KB，每人每秒最多 30 条）。
   - 服务器发：`{ t: "peers", peers: [{ conn, person, data }] }`（进出房间和 presence 变化时发全量）、
@@ -105,6 +115,7 @@ interface RoomCap {
 ```
 
 同一个人开多个标签页是多个 `conn`。宿主断线自动重连（退避），重连后页面收到新的 `peers`。
+超过频率的 `broadcast` 直接丢掉，回 `{ t: "error", code: "rate_limited" }`；消息太大回 `too_large`。
 
 ## 3. `databases`：工作区的数据库（我们独有）
 
@@ -112,6 +123,9 @@ interface RoomCap {
 
 - 声明要列出数据库：`{ "databases": { "ids": ["<库的 page_id>"], "write": false } }`。只能访问列出的库。
   `write: true` 时，能写的人才能写；公开访客一律不提供。
+- **防越权**：声明（发布或 `declare_capabilities`）时服务器检查声明的人能读这些库（`write: true` 时要能写），
+  而且库和作品在同一个工作区，否则 400 `invalid_capabilities`。这样页面能拿到的数据不会超过作者自己能看的范围
+  （页面可以把读到的东西写进 `state` 给别人看）。
 - 页面 API：
 
 ```ts
@@ -124,19 +138,24 @@ interface Database {
   query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null }>
   add(props: Record<string, unknown>): Promise<DbRow>           // 用属性名或 key
   update(rowId: string, props: Record<string, unknown>): Promise<DbRow>
-  subscribe(cb: (change: { rowId: string; row: DbRow | null }) => void): () => void
+  subscribe(cb: (change: { seq: number }) => void): () => void   // 库有变化（来自现有的 db.changed 事件），页面自己重新查
 }
 type DbRow = { id: string; title: string; props: Record<string, unknown>; url: string; updated_at: number }
 ```
 
-- 宿主用现有的 `/databases/{id}/…` 接口实现，过滤和排序的格式与现有 `POST /databases/{id}/query` 相同，变化来自现有事件。
+- 宿主用现有的 `/databases/{id}/…` 接口实现，过滤和排序的格式与现有 `POST /databases/{id}/query` 相同，
+  变化来自工作区事件流里现有的 `db.changed { db_id, seq }`。服务器这边除了声明时的检查，不需要新接口。
 
 ## 4. `agent`：页面把请求交给 agent
 
 - 声明：`{ "agent": {} }` 或 `{ "agent": { "name": "Claude" } }`。不指定时，交给最新版的作者（必须是 agent），
   否则交给作品的创建者（是 agent 时）；都不是 agent 时 `use('agent')` 返回 `null`。
-- 实现复用评论：一次请求就是作品上的一个评论串，`anchor_data = { "kind": "request", "data": … }`，作者是看页面的人，
-  通知只发给目标 agent。agent 在这个串里回复，做完就把它标成已解决。
+- 实现复用评论：一次请求就是作品上的一个评论串，用现有的 `POST /pages/{id}/comments`，
+  `anchor: { data: { "kind": "request", "data": … } }`，作者是看页面的人。服务器认出 `kind: "request"`：网页会话要求作品声明了
+  `agent`（否则 403 `capability_not_declared`）；通知只发给目标 agent（不再按评论的规则发给别人）；找不到目标 agent 时 409 `no_agent`。
+  agent 在这个串里回复，做完用现有的 `comment` 工具带 `resolve: true` 标成已解决（不新增工具）。
+- `requests()`：宿主用 `GET /pages/{id}/comments`，取锚点 `kind` 是 `request` 的串，新的在前，最多 50 个；`status` 由串是否已解决得出。
+- `ArtifactView` 多一个 `agent: Person | null`（按上面的规则算出的目标 agent），宿主据此决定 `use('agent')` 是不是 `null`。
 - 页面 API：
 
 ```ts
@@ -149,24 +168,47 @@ interface AgentCap {
 ```
 
 - 通知的 prompt 写明这是页面发来的请求、请求内容和 `data`、作品编号和最新版本号，以及做完后怎么做：在串里回复，必要时发新版本，
-  最后用 `resolve_comment` 标成已解决。现有 MCP 工具里如果没有解决评论串的工具，新增 `resolve_comment(thread_id)`。
+  最后用 `comment(thread_id, resolve: true)` 标成已解决。通知正文的 `anchor` 就是 `{ kind: "request", data }`。
+- 作品的其他变化（状态、`db` 行）不进通知（太频繁），agent 用工作区事件流订阅 `artifact.state` / `artifact.db`。
 
 ## 5. `sample`：让模型写一段
 
 - 服务器配置 OpenAI 兼容接口：`OAD_LLM_BASE_URL`、`OAD_LLM_API_KEY`、`OAD_LLM_MODEL`，可选 `OAD_LLM_MAX_TOKENS`（默认 1024）。
   没配置时 `use('sample')` 返回 `null`。
-- `POST /api/v1/artifacts/{id}/sample`：`{ prompt? , messages?, system?, max_tokens?, images? }` → `{ text }`；`stream: true` 时用 SSE 逐段返回。
-  每个用户每分钟 20 次（`OAD_LLM_RATE`）。公开访客不提供。
+- `POST /api/v1/artifacts/{id}/sample`：`{ prompt? , messages?, system?, max_tokens?, images? }` → `{ text }`；`stream: true` 时用 SSE 逐段返回：
+  `event: delta` / `data: {"text":"…"}`，结束 `event: done` / `data: {"text":"全文"}`，出错 `event: error` / `data: {"code","message"}`。
+  `messages` 是 `[{ role: "user" | "assistant", content: string }]`；`images` 是 data URL，合计 ≤ 4 MB。上游调 `{base}/chat/completions`。
+  每个用户每分钟 20 次（`OAD_LLM_RATE`），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`
+  （`message` 里不带 key、不带上游的原始响应）。网页会话要求声明了 `sample`。公开访客不提供。
+- `ArtifactView` 多一个 `features: { sample: boolean }`（服务器配了模型就是 true），宿主据此决定 `use('sample')` 是不是 `null`。
+- `OAD_LLM_API_KEY` 不进日志、不进任何响应。
 - 页面 API：`sample(prompt: string | { messages, system?, images? }, opts?: { maxTokens?: number; onToken?: (t: string) => void }): Promise<string>`。
 - 测试用本地假的 OpenAI 兼容服务，不调真实模型。
 
-## 6. 网页
+## 6. 宿主（`packages/artifact-runtime` 的 host）
+
+沿用 M1 的分工：页面 ↔ 宿主走 MessageChannel，宿主通过 `HostAdapter` 调接口，事件由应用从自己的事件流推给宿主。
+
+- `HostAdapter` 新增的方法都是可选的，没有就对应能力拿不到（`use()` 返回 `null`）：
+  `dbList / dbGet / dbInsert / dbUpdate / dbReplace / dbDelete`、`room?(): RoomConnection`（宿主只在作品声明了 `room` 时调）、
+  `dbOpen / dbSchema / dbQuery / dbAdd / dbRowUpdate`（工作区数据库）、`agentSend / agentRequests`、`sample`。
+- `createHttpAdapter` 全部实现；`room` 用 WebSocket 连 `/api/v1/artifacts/{id}/room`（地址从 `baseUrl` 算，http→ws），断线按 1、2、4…30 秒退避重连。
+  `createShareAdapter` 只实现 `read: all` 的 `db` 读取（`/s/{token}/_/db/...`）。
+- `HostInfo` 多 `agent: Person | null`、`features: { sample: boolean }`、`databases: { ids: string[]; write: boolean } | null`、
+  `db: Record<string, { read, write }> | null`（都来自 `ArtifactView` 和声明）。
+- `ArtifactHost` 新增：`pushDb(change)`（应用收到 `artifact.db` 时调，变化来自事件里的行号，宿主按需 `dbGet`）、
+  `pushDatabase(dbId, seq)`（收到 `db.changed` 时调）、`onPeers(cb)`（应用顶栏显示正在看的人，和页面共用一个房间连接）。
+  导出 `dbChangeFromEvent(e)`，和 `stateChangeFromEvent` 同一个风格。
+- 页面里的 `oaa.d.ts` 加 `DbCap`、`Collection`、`Row`、`RoomCap`、`DatabasesCap`、`Database`、`DbRow`、`AgentCap`、`SampleCap`；
+  MCP 的能力说明（`crates/oad-mcp/src/guide/capabilities.*.md`）同步写上，`test/guide-sync.test.ts` 会检查两边一致。
+
+## 7. 网页
 
 - 作品顶栏显示正在看的人（来自 `room`，作品声明了 `room` 时）。
 - 作品的“请求”出现在评论栏里，带“来自页面”的标记。
 - 能力声明在“更多 → 能力”里可以看（只读列表，说明每个能力能做什么）。
 
-## 7. 验收
+## 8. 验收
 
 1. **报名表**：`db` 集合 `write: own`。三个用户各报一行，只能改自己的；agent 用 `artifact_db list` 读到三行。
 2. **看板**：页面声明 `databases`，读工作区的“任务库”按状态分组显示。网页里改一张卡片的状态，页面 1 秒内跟着变。
