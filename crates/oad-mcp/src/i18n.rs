@@ -28,6 +28,7 @@ pub const INSTRUCTIONS: &str = "这是 Open Agent Docs：人和 Agent 一起写�
 - 有人在评论里叫你时，用 my_notifications 取通知；回复和标成已解决用 comment。\n\
 - 数据库（表格）：db_create 建库，db_schema 改列，db_add 加行，db_update 改格子，db_query 按条件查。属性和值都写名字（“状态”: “进行中”），不用写编号。\n\
   库里的每一行也是一个页面：行的正文照样用 read_page / edit_page（page_id 就是行 id），read_page 读行时先列属性。\n\
+- 作品（artifact）是团队作品库里的网页（HTML 等一组文件，每次发布是一个新版本）：第一次写前先读 artifact_guide；publish_artifact 新建或发新版本，edit_artifact 小改，read_artifact 读。改的时候带上 base_version（最新版本号），冲突了就重读再改。\n\
 - 写给人看的内容用页面原来的语言。";
 
 const INSTRUCTIONS_EN: &str = "This is Open Agent Docs: documents written together by people and agents.\n\
@@ -38,6 +39,7 @@ const INSTRUCTIONS_EN: &str = "This is Open Agent Docs: documents written togeth
 - When someone mentions you in a comment, fetch it with my_notifications; reply and resolve with comment.\n\
 - Databases (tables): db_create creates one, db_schema changes columns, db_add adds rows, db_update changes cells, db_query queries by conditions. Write properties and values by name (\"Status\": \"In progress\"), not by id.\n\
   Every row of a database is also a page: read and edit a row's body with read_page / edit_page (page_id is the row id); read_page on a row lists its properties first.\n\
+- Artifacts are web pages in the team's library (a set of files such as HTML; every publish is a new version): read artifact_guide before writing your first one; publish_artifact creates one or publishes a new version, edit_artifact makes small changes, read_artifact reads it. Pass base_version (the latest version number) when changing one; on a conflict, read again and redo the change.\n\
 - Write content meant for people in the page's original language.";
 
 pub static MCP: Table = &[
@@ -48,8 +50,8 @@ pub static MCP: Table = &[
         "Full-text search over pages and database rows (Chinese by word, English by stem; titles rank first). Returns page ids (for a row, the row id), titles and matching snippets (matched words in **bold**), plus the block id when the hit is in the body. Use it when you don't know a page id, or browse with list_pages.",
     ),
     (
-        "页面目录：缩进表示层级，每行是标题、page_id 和更新时间。",
-        "Page tree: indentation shows nesting; each line has the title, page_id and last update time.",
+        "页面目录：缩进表示层级，每行是标题、page_id 和更新时间；数据库、作品会标出种类。",
+        "Page tree: indentation shows nesting; each line has the title, page_id and last update time; databases and artifacts are marked.",
     ),
     (
         "读一个页面：标题、正文（每个顶层块前面一行 ⟦块编号⟧，块内容是 Markdown）、base（改的时候带回来）和没解决的评论概要。页面很长时分段读：结果末尾会告诉你下一段从哪块开始。",
@@ -92,8 +94,8 @@ pub static MCP: Table = &[
         "A page's version history, newest first: each version has its number, time, kind (auto / agent write / restore / manual) and who changed it, plus which blocks changed compared with the previous version. Use restore_version to go back to a version.",
     ),
     (
-        "把页面恢复到某一版（version 是 page_history 里的版本号）。恢复是一次新的改动：现在的内容先存成一版，之后的历史都还在，随时能再恢复回来。",
-        "Restore a page to a version (version is the number from page_history). Restoring is a new change: the current content is saved as a version first and later history is kept, so you can always restore back.",
+        "把页面或作品恢复到某一版（页面用 page_history 里的版本号，作品用 artifact_versions 里的）。恢复是一次新的改动，之后的历史都还在，随时能再恢复回来。",
+        "Restore a page or an artifact to an earlier version (for pages the number from page_history, for artifacts the one from artifact_versions). Restoring is a new change; later history is kept, so you can always restore back.",
     ),
     (
         "建一个数据库（表格）。返回 db_id 和表结构。之后用 db_add 加行、db_query 查。",
@@ -231,8 +233,8 @@ pub static MCP: Table = &[
         "Maximum number of versions to list, default 30.",
     ),
     (
-        "版本号（page_history 列出来的 #后面的数）。",
-        "Version number (the number after # in page_history).",
+        "版本号（页面：page_history 里 # 后面的数；作品：artifact_versions 里 v 后面的数）。",
+        "Version number (pages: the number after # in page_history; artifacts: the number after v in artifact_versions).",
     ),
     (
         "属性（列），按顺序：`[{ \"name\": \"状态\", \"type\": \"status\" }, { \"name\": \"价格\", \"type\": \"number\", \"format\": \"cny\" },\n{ \"name\": \"标签\", \"type\": \"multi_select\", \"options\": [\"急\", \"慢\"] }, { \"name\": \"总价\", \"type\": \"formula\", \"formula\": \"prop(\\\"价格\\\") * 2\" }]`。\n类型：title、text、number、select、multi_select、status、date、person、checkbox、url、email、phone、files、\ncreated_time、updated_time、created_by、updated_by、relation（给 db_id，twoway: true 是双向）、rollup（给 relation、prop、fn）、formula、unique_id、button。\n标题列自动有（叫“名称”）；想换名字就放一个 type 为 title 的。",
@@ -531,6 +533,277 @@ pub static MCP: Table = &[
         "（加 {a} 块、改 {c} 块、删 {r} 块）",
         " (blocks: {a} added, {c} changed, {r} removed)",
     ),
+    // 作品：工具说明
+    (
+        "作品（artifact，团队作品库里的网页）怎么写：页面要求、沙箱里不能用什么、能从哪些 CDN 加载、运行时 window.oaa、发布和改版的规则，带一个完整的例子。第一次写作品前先读。topic: \"capabilities\" 给出能力列表和 oaa.d.ts。",
+        "How to write artifacts (web pages in the team's library): page requirements, what doesn't work in the sandbox, which CDNs can be loaded, the window.oaa runtime, rules for publishing and revising, with a complete example. Read it before writing your first artifact. topic: \"capabilities\" gives the capability list and oaa.d.ts.",
+    ),
+    (
+        "作品页面能用的能力（user、state、comments、assets、downloads）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。",
+        "Capabilities artifact pages can use (user, state, comments, assets, downloads). Without capability: one line per capability; with it: usage examples and type definitions for that capability.",
+    ),
+    (
+        "发布作品：不给 artifact_id 就新建一个（files 里至少要有 index.html，一个完整的 HTML 文档）；给了就在它上面发新版本，必须带 base_version（read_artifact 给的最新版本号，不是最新就整次不生效）。mode 默认 patch：没给的文件保留；replace：只留这次给的。小改用 edit_artifact。返回 artifact_id、版本号、网页地址和文件清单。写之前先看 artifact_guide。",
+        "Publish an artifact: without artifact_id a new one is created (files must include index.html, one complete HTML document); with it a new version is published on top of it, and base_version is required (the latest version number from read_artifact; if it isn't the latest, nothing changes). mode defaults to patch: files you don't send are kept; replace keeps only the files you send. Use edit_artifact for small changes. Returns artifact_id, the version number, the web link and the file list. Read artifact_guide before writing.",
+    ),
+    (
+        "小改作品：在一个文件里按原文替换。edits 依次执行：每段的 old_text 要和文件原文一字不差（包括空白和缩进），而且只出现一次；有一段对不上整次都不生效。改完发一个新版本。必须带 base_version（read_artifact 给的最新版本号）。失败时会说第几段、为什么：先 read_artifact 看清现在的内容再试。",
+        "Make small changes to an artifact by replacing text in one file. edits run in order: each old_text must match the file exactly (whitespace and indentation included) and occur exactly once; if one doesn't match, nothing is applied. The result is published as a new version. base_version is required (the latest version number from read_artifact). On failure you're told which edit and why: read_artifact to see the current content, then retry.",
+    ),
+    (
+        "读作品：摘要（标题、最新版本号、声明的能力、文件清单）加一个文件的原文（默认 index.html，按行分段；后面还有时给 offset 接着读）。二进制文件只给大小和类型。改作品前先读，拿最新版本号当 base_version。",
+        "Read an artifact: a summary (title, latest version number, declared capabilities, file list) plus the text of one file (index.html by default, by line ranges; when there's more you get the offset to continue). Binary files only show size and type. Read before changing an artifact and use the latest version number as base_version.",
+    ),
+    (
+        "声明作品页面要用的能力（user、state、comments、assets、downloads），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。",
+        "Declare the capabilities an artifact's page uses (user, state, comments, assets, downloads), replacing the previous declaration. Undeclared capabilities return null from oaa.use() in the page. Doesn't publish a new version.",
+    ),
+    (
+        "读写作品的共享状态（页面里 state 能力用的那份数据，键 → JSON）。action：list（按 prefix 列出）、get（给 key）、set（给 key、value，可带 if_rev：只有现在的修订号是它才写，0 表示必须还不存在）、delete（给 key，可带 if_rev）。写入会实时推给打开着页面的人。",
+        "Read and write an artifact's shared state (the data behind the page's state capability, key → JSON). action: list (by prefix), get (with key), set (with key and value, optionally if_rev: write only if the current revision is that; 0 means it must not exist yet), delete (with key, optionally if_rev). Writes are pushed live to people who have the page open.",
+    ),
+    (
+        "作品的版本列表：新的在前，每版有版本号、时间、发布者、文件数和说明。要回到某一版用 restore_version。",
+        "An artifact's versions, newest first: version number, time, who published it, file count and note. Use restore_version to go back to one.",
+    ),
+    // 作品：参数说明
+    (
+        "pages（默认）：怎么写页面；capabilities：能力列表和 oaa.d.ts。",
+        "pages (default): how to write pages; capabilities: the capability list and oaa.d.ts.",
+    ),
+    (
+        "能力名：user、state、comments、assets、downloads。",
+        "Capability name: user, state, comments, assets, downloads.",
+    ),
+    (
+        "作品里的路径，如 index.html、js/app.js、img/logo.png。",
+        "Path inside the artifact, e.g. index.html, js/app.js, img/logo.png.",
+    ),
+    ("文本内容。", "Text content."),
+    (
+        "二进制内容（base64），和 content 二选一。",
+        "Binary content (base64); give either this or content.",
+    ),
+    (
+        "要改的作品；不给就新建。",
+        "The artifact to update; omit to create a new one.",
+    ),
+    (
+        "改已有作品时必须给：你读到的最新版本号。",
+        "Required when updating an artifact: the latest version number you read.",
+    ),
+    (
+        "标题；新建时不给就用 index.html 的 <title>。",
+        "Title; when creating, defaults to the <title> of index.html.",
+    ),
+    ("图标（一个 emoji）。", "Icon (one emoji)."),
+    (
+        "新建时放在哪个页面下面；不给就在最外层。",
+        "When creating: the parent page; top level if omitted.",
+    ),
+    (
+        "文件：[{ path, content }]，二进制文件用 content_base64 代替 content。",
+        "Files: [{ path, content }]; for binary files use content_base64 instead of content.",
+    ),
+    ("要删掉的文件路径。", "Paths of files to delete."),
+    (
+        "patch（默认）：没给的文件保留；replace：只留这次给的文件。",
+        "patch (default): files you don't send are kept; replace: only the files you send are kept.",
+    ),
+    (
+        "声明页面要用的能力，如 {\"state\": {}, \"user\": {}}（也可以写 [\"state\", \"user\"]）；不给就不改。",
+        "Capabilities the page uses, e.g. {\"state\": {}, \"user\": {}} (or [\"state\", \"user\"]); omit to leave them unchanged.",
+    ),
+    (
+        "这一版的说明（比如“改了配色”）。",
+        "A note for this version (e.g. \"new colors\").",
+    ),
+    (
+        "要换掉的原文，必须在文件里恰好出现一次。",
+        "The original text to replace; must occur exactly once in the file.",
+    ),
+    (
+        "换成的新内容（给空字符串就是删掉）。",
+        "The new text (an empty string deletes the original).",
+    ),
+    (
+        "你读到的最新版本号（read_artifact 给的）。",
+        "The latest version number you read (from read_artifact).",
+    ),
+    (
+        "改哪个文件，默认 index.html。",
+        "Which file to change; index.html by default.",
+    ),
+    (
+        "依次执行的替换：[{ old_text, new_text }]。",
+        "Replacements applied in order: [{ old_text, new_text }].",
+    ),
+    (
+        "读哪个文件，默认 index.html。",
+        "Which file to read; index.html by default.",
+    ),
+    (
+        "读哪一版，默认最新版。",
+        "Which version to read; the latest by default.",
+    ),
+    (
+        "从第几行开始（从 1 数），默认 1。",
+        "Line to start from (counting from 1); 1 by default.",
+    ),
+    (
+        "最多读几行，默认 2000。",
+        "Maximum number of lines; 2000 by default.",
+    ),
+    (
+        "如 {\"state\": {}, \"user\": {}}，或 [\"state\", \"user\"]；给 {} 清空。",
+        "e.g. {\"state\": {}, \"user\": {}}, or [\"state\", \"user\"]; {} clears them.",
+    ),
+    ("list / get / set / delete。", "list / get / set / delete."),
+    ("键，如 votes/u1。", "Key, e.g. votes/u1."),
+    (
+        "set 要写的值（任意 JSON）。",
+        "The value to write with set (any JSON).",
+    ),
+    (
+        "只有现在的修订号是它才改；0 表示必须还不存在。",
+        "Only change it if the current revision is this; 0 means it must not exist yet.",
+    ),
+    (
+        "list 只列这个前缀下的键；不给列全部。",
+        "With list, only keys under this prefix; all keys if omitted.",
+    ),
+    // 作品：返回的文字
+    (
+        "版本冲突：{m}。先用 read_artifact 读最新版，在最新版上重新改，不要直接重试。",
+        "Version conflict: {m}. Read the latest version with read_artifact and redo your change on it; don't just retry.",
+    ),
+    (
+        "没改成，整次都没生效：{m}。先用 read_artifact 看清文件现在的内容，再带上更多上下文重试。",
+        "Nothing was changed: {m}. Use read_artifact to see the file's current content, then retry with more context.",
+    ),
+    (
+        "这是作品，不是文档：用 read_artifact 读，publish_artifact / edit_artifact 改。",
+        "This is an artifact, not a document: read it with read_artifact and change it with publish_artifact / edit_artifact.",
+    ),
+    ("\n现在的值：{value}", "\nCurrent value: {value}"),
+    ("太大了：{m}", "Too large: {m}"),
+    (
+        "《{title}》是作品，不是文档（artifact_id: {id}）。用 read_artifact(artifact_id: \"{id}\") 读，publish_artifact / edit_artifact 改。",
+        "\"{title}\" is an artifact, not a document (artifact_id: {id}). Read it with read_artifact(artifact_id: \"{id}\") and change it with publish_artifact / edit_artifact.",
+    ),
+    (
+        "已把作品恢复到 v{v}（新的一版是 v{new}）\nartifact_id: {id}\nversion: {new}",
+        "Restored the artifact to v{v} (the new version is v{new})\nartifact_id: {id}\nversion: {new}",
+    ),
+    (
+        "topic 只能是 pages 或 capabilities",
+        "topic must be pages or capabilities",
+    ),
+    (
+        "不认识的能力 {name}，可用的有：{all}",
+        "Unknown capability {name}; available: {all}",
+    ),
+    (
+        "改已有作品要给 base_version（read_artifact 给的最新版本号）",
+        "Updating an existing artifact needs base_version (the latest version number from read_artifact)",
+    ),
+    ("get / set / delete 要给 key", "get / set / delete need key"),
+    ("set 要给 value", "set needs value"),
+    (
+        "（下面读的是 v{v}，不是最新版）\n",
+        "(Below is v{v}, not the latest version)\n",
+    ),
+    ("已写入 {key}（rev {rev}）", "Wrote {key} (rev {rev})"),
+    ("已删掉 {key}", "Deleted {key}"),
+    (
+        "页面里用 `await oaa.use('名字')` 拿，先用 publish_artifact 的 capabilities 或 declare_capabilities 声明。某个能力的用法：describe_capabilities(capability: \"state\")。",
+        "In the page, get one with `await oaa.use('name')`; declare it first with the capabilities of publish_artifact or with declare_capabilities. Usage of one capability: describe_capabilities(capability: \"state\").",
+    ),
+    ("{n} 字节", "{n} bytes"),
+    ("（没有声明）", "(none declared)"),
+    (
+        "# {title}\nartifact_id: {id} · 最新版 v{v} · 更新于 {time}\n网页：{url}\n能力：{caps}\n",
+        "# {title}\nartifact_id: {id} · latest v{v} · updated {time}\nWeb: {url}\nCapabilities: {caps}\n",
+    ),
+    (
+        "文件（{n} 个，共 {size}）：\n",
+        "Files ({n}, {size} in total):\n",
+    ),
+    (
+        "- {path}（{mime}，{size}）\n",
+        "- {path} ({mime}, {size})\n",
+    ),
+    (
+        "已新建作品《{title}》，发布了 v{v}\n",
+        "Created artifact \"{title}\" and published v{v}\n",
+    ),
+    (
+        "已发布 v{v}《{title}》\n",
+        "Published v{v} of \"{title}\"\n",
+    ),
+    (
+        "artifact_id: {id}\nversion: {v}\n网页：{url}\n能力：{caps}\n",
+        "artifact_id: {id}\nversion: {v}\nWeb: {url}\nCapabilities: {caps}\n",
+    ),
+    (
+        "接着改用 base_version: {v}。",
+        "For further changes use base_version: {v}.",
+    ),
+    (
+        "## {path}（v{v}）\n（空文件）\n",
+        "## {path} (v{v})\n(empty file)\n",
+    ),
+    (
+        "## {path}（v{v}，共 {total} 行）\noffset 超出了文件末尾。\n",
+        "## {path} (v{v}, {total} lines)\noffset is past the end of the file.\n",
+    ),
+    (
+        "## {path}（v{v}，共 {total} 行）\n",
+        "## {path} (v{v}, {total} lines)\n",
+    ),
+    (
+        "## {path}（v{v}，第 {from}–{to} 行，共 {total} 行）\n",
+        "## {path} (v{v}, lines {from}–{to} of {total})\n",
+    ),
+    (
+        "（后面还有；接着读：offset: {next}）\n",
+        "(More follows; continue with offset: {next})\n",
+    ),
+    (
+        "## {path}（v{v}）\n二进制文件（{mime}，{size}），不显示内容。\n",
+        "## {path} (v{v})\nBinary file ({mime}, {size}); content not shown.\n",
+    ),
+    (
+        "《{title}》的版本（共 {n} 个，最新 v{v}）：\n",
+        "Versions of \"{title}\" ({n} in total, latest v{v}):\n",
+    ),
+    (
+        "- v{v} · {time} · {who} · {n} 个文件，{size}",
+        "- v{v} · {time} · {who} · {n} files, {size}",
+    ),
+    ("……还有更早的 {n} 个版本\n", "…and {n} older versions\n"),
+    (
+        "要回到某一版用 restore_version(page_id: \"{id}\", version: 版本号)；恢复也是发一个新版本。",
+        "To go back to a version use restore_version(page_id: \"{id}\", version: number); restoring publishes a new version.",
+    ),
+    (
+        "- {key} = {value}（rev {rev}，{who}，{time}）\n",
+        "- {key} = {value} (rev {rev}, {who}, {time})\n",
+    ),
+    ("共享状态是空的。", "The shared state is empty."),
+    ("前缀 {p} 下面没有状态。", "No state under prefix {p}."),
+    ("共享状态（共 {n} 条）：\n", "Shared state ({n} entries):\n"),
+    (
+        "共享状态（前缀 {p}，共 {n} 条）：\n",
+        "Shared state (prefix {p}, {n} entries):\n",
+    ),
+    (
+        "《{title}》现在声明的能力：{caps}",
+        "Capabilities now declared by \"{title}\": {caps}",
+    ),
+    ("（作品）", " (artifact)"),
+    ("［作品］", "[artifact] "),
+    (" · 锚点 {data}", " · anchor {data}"),
 ];
 
 /// 包一层引号（不进表：这种只有变量的模板反查时会误认别的句子）。

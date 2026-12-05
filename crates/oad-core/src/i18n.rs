@@ -637,6 +637,146 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
     ("加了选项", "Added options"),
     ("改了表结构", "Changed the schema"),
     ("，", ", "),
+    // 作品（artifacts）
+    ("作品 {id} 不存在", "Artifact {id} not found"),
+    ("作品 {id} 没有 v{seq}", "Artifact {id} has no v{seq}"),
+    (
+        "作品 {id} 没有共享状态",
+        "Artifact {id} has no shared state",
+    ),
+    (
+        "{id} 是作品，不是文档：用 /artifacts/{id}（MCP 用 read_artifact）",
+        "{id} is an artifact, not a document: use /artifacts/{id} (read_artifact in MCP)",
+    ),
+    (
+        "路径「{path}」不对：{why}",
+        "Invalid path \"{path}\": {why}",
+    ),
+    ("路径不能是空的", "The path can't be empty"),
+    ("超过 512 字节", "longer than 512 bytes"),
+    ("不能以 / 开头或结尾", "it can't start or end with /"),
+    ("不能有反斜杠", "backslashes aren't allowed"),
+    ("不能有控制字符", "control characters aren't allowed"),
+    (
+        "不能有空段、. 或 ..",
+        "empty, . or .. segments aren't allowed",
+    ),
+    (
+        "__oaa/ 开头的路径是保留的",
+        "paths starting with __oaa/ are reserved",
+    ),
+    (
+        "状态的键要 1–256 个字符",
+        "State keys must be 1–256 characters",
+    ),
+    (
+        "状态的键不能有控制字符",
+        "State keys can't contain control characters",
+    ),
+    (
+        "不认识的能力 {k}（能用的：{list}）",
+        "Unknown capability {k} (available: {list})",
+    ),
+    (
+        "capabilities 要是对象，如 {\"state\": {}}",
+        "capabilities must be an object, e.g. {\"state\": {}}",
+    ),
+    (
+        "能力 {k} 的设置要是对象",
+        "The settings of capability {k} must be an object",
+    ),
+    ("能力声明太大了", "The capability declaration is too large"),
+    (
+        "作品没有声明 {cap} 能力",
+        "The artifact hasn't declared the {cap} capability",
+    ),
+    ("edits 是空的", "edits is empty"),
+    ("第 {n} 段的 old_text 是空的", "Edit {n}: old_text is empty"),
+    (
+        "第 {n} 段的 old_text 在文件里找不到（要和文件原文一字不差，包括空白）",
+        "Edit {n}: old_text was not found in the file (it must match the file exactly, including whitespace)",
+    ),
+    (
+        "第 {n} 段的 old_text 在文件里出现了不止一次，多带一些上下文让它唯一",
+        "Edit {n}: old_text appears more than once in the file; include more context to make it unique",
+    ),
+    ("zip 读不出来：{e}", "Can't read the zip: {e}"),
+    (
+        "一个版本最多 {n} 个文件",
+        "A version can have at most {n} files",
+    ),
+    (
+        "文件 {path} 太大（单个文件最多 {n} MB）",
+        "File {path} is too large (at most {n} MB per file)",
+    ),
+    (
+        "一个版本的文件合计不能超过 {n} MB",
+        "The files of a version can total at most {n} MB",
+    ),
+    (
+        "文件 {path} 的 content_base64 不是 base64",
+        "content_base64 of file {path} is not valid base64",
+    ),
+    (
+        "文件 {path} 要给 content 或 content_base64（恰好一个）",
+        "File {path} needs exactly one of content or content_base64",
+    ),
+    ("文件 {path} 给了两次", "File {path} was given twice"),
+    ("作品要有 index.html", "An artifact must have an index.html"),
+    ("作品里没有文件 {path}", "The artifact has no file {path}"),
+    (
+        "文件 {path} 不是文本，只能整个替换",
+        "File {path} is not text; replace the whole file instead",
+    ),
+    ("文件 {id} 不存在", "File {id} not found"),
+    (
+        "base_version {base} 不是最新版（最新是 v{live}），先读最新版再改",
+        "base_version {base} is not the latest version (the latest is v{live}); read the latest version and try again",
+    ),
+    ("状态里没有 {key}", "No state key {key}"),
+    (
+        "状态的值太大了（序列化后最多 {n} KB）",
+        "The state value is too large (at most {n} KB serialized)",
+    ),
+    (
+        "共享状态最多 {n} 个键",
+        "Shared state can have at most {n} keys",
+    ),
+    (
+        "共享状态合计不能超过 {n} 字节",
+        "Shared state can total at most {n} bytes",
+    ),
+    (
+        "状态 {key} 已经被改过（现在是 rev {rev}）",
+        "State {key} has changed (now rev {rev})",
+    ),
+    ("状态 {key} 现在不存在", "State {key} doesn't exist now"),
+    (
+        "anchor.data 太大了（最多 4 KB）",
+        "anchor.data is too large (at most 4 KB)",
+    ),
+    (
+        "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上写了评论：",
+        "You were mentioned in Open Agent Docs. {who} commented on the artifact \"{title}\" (artifact_id: {id}, latest version v{v}):",
+    ),
+    (
+        "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上回复了评论：",
+        "You were mentioned in Open Agent Docs. {who} replied to a comment on the artifact \"{title}\" (artifact_id: {id}, latest version v{v}):",
+    ),
+    (
+        "锚点（页面给的数据）：{anchor}",
+        "Anchor (data from the page): {anchor}",
+    ),
+    (
+        "先用 read_artifact(artifact_id: \"{id}\") 看作品现在的样子（要看这串之前的对话用 list_comments）。\
+要改作品：小改用 edit_artifact(artifact_id, base_version: {v}, edits)，大改用 publish_artifact(artifact_id, base_version: {v}, files)；\
+版本冲突就重新 read_artifact 再改。回复评论用 comment(thread_id: \"{thread}\", body: \"...\")；\
+处理完用 comment(thread_id: \"{thread}\", resolve: true) 把这串标成已解决。",
+        "First call read_artifact(artifact_id: \"{id}\") to see the artifact as it is now (list_comments shows the earlier messages in this thread). \
+To change it, use edit_artifact(artifact_id, base_version: {v}, edits) for small changes or publish_artifact(artifact_id, base_version: {v}, files) for larger ones; \
+on a version conflict, read_artifact again and retry. Reply with comment(thread_id: \"{thread}\", body: \"...\"); \
+when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolve: true).",
+    ),
 ];
 
 /// oad-db 的话的英文（DbError、公式错误）：oad-db 只出中文，用到它的地方带上这张表翻。

@@ -1,0 +1,131 @@
+# How to write artifact pages
+
+An artifact is a web page in the team's library: a set of files (at least `index.html`); every publish creates a new
+version. Team members open it in the browser, use it and comment on it; comments come back to you. The page runs in a
+sandboxed iframe (opaque origin) and can only talk to the outside through the runtime, `window.oaa`.
+
+## Page requirements
+
+- Write `index.html` as one complete HTML document: `<!DOCTYPE html>`, `<html lang="…">`, `<head>` (`<meta charset="utf-8">`,
+  `<meta name="viewport" content="width=device-width, initial-scale=1">`, `<title>`), `<body>`.
+  The server inserts the runtime script right after `<head>` automatically; don't include it yourself.
+- Refer to the artifact's other files with relative paths: `<script src="app.js"></script>`,
+  `<link rel="stylesheet" href="css/site.css">`, `fetch('data.json')`, `<img src="img/logo.png">`. Don't use paths starting with `/`.
+- What can be loaded from outside (CSP allow-list): scripts, styles and fonts from `https://cdnjs.cloudflare.com`,
+  `https://cdn.jsdelivr.net`, `https://unpkg.com`, `https://cdn.tailwindcss.com`; fonts also from Google Fonts
+  (`fonts.googleapis.com`, `fonts.gstatic.com`). Libraries hosted anywhere else: download them and publish them as the
+  artifact's own files. Images, audio and video must be the artifact's own files, or `data:` / `blob:` URLs.
+- `fetch` / `XMLHttpRequest` / `WebSocket` can only reach the artifact's own files: no external APIs and no APIs of this
+  site. Data the page needs: publish it as `data.json`, or use the `state` capability (shared state).
+- Make it responsive (usable on phones) and good-looking in both light and dark themes (see Theme below).
+
+## Not available in the sandbox
+
+| Not available | Use instead |
+|---|---|
+| `alert` / `confirm` / `prompt` | Draw your own notice bars and dialogs in the page |
+| Top-level navigation (`top.location = …`, `target="_top"`) | Normal links `<a href="https://…" target="_blank" rel="noopener">`: links always open in a new tab |
+| Form submission (`<form action>`) | Handle it in JS: `form.addEventListener('submit', e => { e.preventDefault(); … })` |
+| `<a download>`, downloading blob links | The `downloads` capability: `(await oaa.use('downloads')).save(text, 'data.csv', 'text/csv')` |
+| `localStorage` / `sessionStorage` / `IndexedDB` / `document.cookie` (may be unavailable and throw) | Use the `state` capability for anything that must persist or be seen by others; keep temporary things in memory. Always wrap storage access in `try/catch` |
+| Workers from URLs (`new Worker('w.js')`) | Only from `blob:` URLs: `new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))` |
+| Accessing the `parent` / `top` page | Not needed: use the runtime |
+| `navigator.clipboard` (may be denied) | `try/catch`; on failure let the user copy by hand |
+
+## The runtime, `window.oaa`
+
+```html
+<script>
+  oaa.ready
+    .then(async ({ artifact, theme }) => {
+      const state = await oaa.use('state') // not declared, or not provided here → null
+      if (state) { /* use shared state */ }
+    })
+    .catch(() => {
+      // Not inside the host (the content URL was opened directly): still show the static content
+    })
+</script>
+```
+
+- **Declare before use**: `publish_artifact(…, capabilities: {"state": {}, "user": {}})` or `declare_capabilities`.
+  `oaa.use()` returns `null` for capabilities that aren't declared.
+- Capabilities: `user` (who is viewing, member list), `state` (shared state: everyone sees the same data, synced live),
+  `comments`, `assets` (file uploads), `downloads` (save files). See `artifact_guide(topic: "capabilities")` or
+  `describe_capabilities` for usage.
+- The page must still work without capabilities: `use()` may return `null`; visitors of a public link are read-only
+  (`state.readonly === true`, writes fail).
+- Theme: `<html>` carries `data-theme="light"` or `"dark"` and follows the app; style dark mode with
+  `[data-theme="dark"] …` and listen in JS with `oaa.on('theme', t => …)`.
+- Uncaught errors in the page are shown to the person viewing it, who can forward them to you; handle edge cases
+  (empty data, failed requests).
+
+## Publishing and revising
+
+- **New artifact**: `publish_artifact(title, files: [{ path: "index.html", content: "<!DOCTYPE html>…" }], capabilities?)`.
+  Binary files (images, fonts) use `content_base64`. Returns the `artifact_id` and the version number.
+- **Read before revising**: `read_artifact(artifact_id)` shows the latest version number and the files.
+- **Small changes: `edit_artifact`**: `edit_artifact(artifact_id, base_version, path?, edits: [{ old_text, new_text }])`.
+  `old_text` must match the file exactly (whitespace included) and occur exactly once; edits apply in order, and if one
+  doesn't match nothing is applied. On failure you're told which edit and why: `read_artifact` to see the current
+  content, then retry with more context.
+- **Bigger changes: `publish_artifact`** with `artifact_id` and `base_version`. The default `mode: "patch"` keeps files you
+  don't mention; `mode: "replace"` keeps only the files you send; `remove: ["old.js"]` deletes files.
+- `base_version` must be the latest version. On a conflict (someone just published a new version) **don't blindly
+  retry**: `read_artifact` again and redo your change on the latest version.
+- Every publish is a new version and old ones are kept: `artifact_versions` lists them, `restore_version` restores one
+  (as a new version).
+- Limits: 64 MB and at most 2000 files per version; paths can't start or end with `/`, can't contain `..`, empty
+  segments or `\`, and can't start with `__oaa/`.
+
+## A complete small example: a poll
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lunch poll</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 2rem auto; padding: 0 1rem; }
+    [data-theme="dark"] body { background: #111; color: #eee; }
+    button { margin: .25rem; padding: .5rem 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Lunch poll</h1>
+  <div id="opts"></div>
+  <p id="note"></p>
+  <script>
+    const options = ['Noodles', 'Rice', 'Salad']
+    const render = (counts, mine) => {
+      document.getElementById('opts').innerHTML = options
+        .map(o => `<button data-o="${o}">${o === mine ? '✓ ' : ''}${o} (${counts[o] || 0})</button>`)
+        .join('')
+    }
+    oaa.ready.then(async () => {
+      const [state, user] = [await oaa.use('state'), await oaa.use('user')]
+      if (!state || !user) return render({}, null)
+      const me = await user.me()
+      const refresh = async () => {
+        const votes = await state.list('votes/')
+        const counts = {}
+        votes.forEach(v => { counts[v.value] = (counts[v.value] || 0) + 1 })
+        render(counts, votes.find(v => v.key === 'votes/' + me.id)?.value)
+      }
+      document.getElementById('opts').onclick = async e => {
+        const o = e.target.dataset.o
+        if (!o || state.readonly) return
+        await state.set('votes/' + me.id, o)
+      }
+      state.subscribe('votes/', refresh)
+      if (state.readonly) document.getElementById('note').textContent = 'Read-only: sign in to vote'
+      refresh()
+    }).catch(() => render({}, null))
+  </script>
+</body>
+</html>
+```
+
+Publish: `publish_artifact(title: "Lunch poll", files: [{ path: "index.html", content: … }], capabilities: { "state": {}, "user": {} })`.
+Then read the results with `artifact_state(artifact_id, action: "list", prefix: "votes/")`.

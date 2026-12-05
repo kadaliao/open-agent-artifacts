@@ -80,10 +80,29 @@ impl UrlSigner {
     }
 
     pub fn sign(&self, subject: &str, exp: i64) -> String {
+        self.mac_b64(&format!("{subject}|{exp}"))
+    }
+
+    fn mac(&self, msg: &str) -> Vec<u8> {
         let mut m =
             <Hmac<Sha256> as KeyInit>::new_from_slice(&self.key).expect("HMAC 接受任意长度的密钥");
-        m.update(format!("{subject}|{exp}").as_bytes());
-        URL_SAFE_NO_PAD.encode(m.finalize().into_bytes())
+        m.update(msg.as_bytes());
+        m.finalize().into_bytes().to_vec()
+    }
+
+    /// 原样签一段话：base64url（不补 `=`）的 HMAC-SHA256。作品的内容票据用。
+    pub fn mac_b64(&self, msg: &str) -> String {
+        URL_SAFE_NO_PAD.encode(self.mac(msg))
+    }
+
+    /// 原样签一段话：十六进制的 HMAC-SHA256。
+    pub fn mac_hex(&self, msg: &str) -> String {
+        self.mac(msg).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// 对一段话验签（常数时间比较）。
+    pub fn check_b64(&self, msg: &str, sig: &str) -> bool {
+        bool::from(self.mac_b64(msg).as_bytes().ct_eq(sig.as_bytes()))
     }
 
     /// 加在地址后面的查询参数：`exp=…&sig=…`。

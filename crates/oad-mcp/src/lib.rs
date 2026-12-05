@@ -2,6 +2,7 @@
 //!
 //! 返回给 Agent 的都是给模型读的文字：页面里每个顶层块前面一行 `⟦块编号⟧`，按顶层块改；
 //! 读页给出 `base`（版本），写的时候带回来，服务器在那个版本上改再合并，人后来打的字留得住。
+mod artifact;
 mod i18n;
 mod render;
 
@@ -12,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use i18n::{INSTRUCTIONS, tr, tr_msg};
+use oad_core::artifacts::{FileInput, NewArtifact, Publish, PublishMode, TextEdit};
 use oad_core::i18n::Lang;
 use oad_core::{
     Anchor, AuthRequest, BlockOp, Core, Error as CoreError, NotifySpec, PagePatch, Principal,
@@ -54,9 +56,12 @@ pub fn router(core: Arc<Core>) -> axum::Router {
         });
     }
     let c = core.clone();
+    // 发作品时文件放在 JSON 里（二进制是 base64）：请求体上限按作品的大小上限放宽
+    let max_body = (core.artifacts.limits().max_total as usize / 3 * 4 + (1 << 20)).max(4 << 20);
     let config = StreamableHttpServerConfig::default()
         // Host / Origin 由 oad-server 的 guard 统一检查
         .disable_allowed_hosts()
+        .with_max_request_body_bytes(max_body)
         .with_cancellation_token(ct);
     let service: StreamableHttpService<OadMcp, LocalSessionManager> = StreamableHttpService::new(
         move || Ok(OadMcp::new(c.clone())),
@@ -123,8 +128,53 @@ fn fail(lang: Lang, e: CoreError) -> Result<CallToolResult, ErrorData> {
         CoreError::BadGateway(x) => tr!(lang, "去外部网站取东西失败：{m}", m = m(x)),
         CoreError::Unauthorized(x) => tr!(lang, "没有登录：{m}", m = m(x)),
         CoreError::Storage(_) | CoreError::Internal(_) => tr!(lang, "服务器内部错误，稍后再试"),
+        CoreError::Coded {
+            status,
+            code,
+            message,
+            extra,
+        } => coded_text(lang, *status, code, &m(message), extra),
     };
     Ok(CallToolResult::error(vec![ContentBlock::text(why)]))
+}
+
+/// 带错误码的错误（作品相关）：按码给下一步怎么做。
+fn coded_text(lang: Lang, status: u16, code: &str, m: &str, extra: &serde_json::Value) -> String {
+    match code {
+        "version_conflict" => tr!(
+            lang,
+            "版本冲突：{m}。先用 read_artifact 读最新版，在最新版上重新改，不要直接重试。",
+            m = m
+        ),
+        "edit_not_applied" => tr!(
+            lang,
+            "没改成，整次都没生效：{m}。先用 read_artifact 看清文件现在的内容，再带上更多上下文重试。",
+            m = m
+        ),
+        "not_a_document" => tr!(
+            lang,
+            "这是作品，不是文档：用 read_artifact 读，publish_artifact / edit_artifact 改。"
+        ),
+        "rev_conflict" => {
+            let mut s = tr!(lang, "冲突：{m}", m = m);
+            if let Some(v) = extra["current"].get("value") {
+                s.push_str(&tr!(
+                    lang,
+                    "\n现在的值：{value}",
+                    value = excerpt(&v.to_string(), 2000)
+                ));
+            }
+            s
+        }
+        _ => match status {
+            403 => tr!(lang, "没有权限：{m}", m = m),
+            404 => tr!(lang, "找不到：{m}", m = m),
+            409 => tr!(lang, "冲突：{m}", m = m),
+            413 => tr!(lang, "太大了：{m}", m = m),
+            400 | 422 => tr!(lang, "参数不对：{m}", m = m),
+            _ => m.to_string(),
+        },
+    }
 }
 
 macro_rules! tri {
@@ -319,7 +369,7 @@ pub struct HistoryArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct RestoreArgs {
     pub page_id: String,
-    /// 版本号（page_history 列出来的 #后面的数）。
+    /// 版本号（页面：page_history 里 # 后面的数；作品：artifact_versions 里 v 后面的数）。
     pub version: i64,
 }
 
@@ -385,6 +435,130 @@ pub struct DbUpdateArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct GuideArgs {
+    /// pages（默认）：怎么写页面；capabilities：能力列表和 oaa.d.ts。
+    pub topic: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DescribeArgs {
+    /// 能力名：user、state、comments、assets、downloads。
+    pub capability: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct FileArg {
+    /// 作品里的路径，如 index.html、js/app.js、img/logo.png。
+    pub path: String,
+    /// 文本内容。
+    pub content: Option<String>,
+    /// 二进制内容（base64），和 content 二选一。
+    pub content_base64: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum ModeArg {
+    Patch,
+    Replace,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct PublishArgs {
+    /// 要改的作品；不给就新建。
+    pub artifact_id: Option<String>,
+    /// 改已有作品时必须给：你读到的最新版本号。
+    pub base_version: Option<i64>,
+    /// 标题；新建时不给就用 index.html 的 <title>。
+    pub title: Option<String>,
+    /// 图标（一个 emoji）。
+    pub icon: Option<String>,
+    /// 新建时放在哪个页面下面；不给就在最外层。
+    pub parent_id: Option<String>,
+    /// 文件：[{ path, content }]，二进制文件用 content_base64 代替 content。
+    #[serde(default)]
+    pub files: Vec<FileArg>,
+    /// 要删掉的文件路径。
+    pub remove: Option<Vec<String>>,
+    /// patch（默认）：没给的文件保留；replace：只留这次给的文件。
+    pub mode: Option<ModeArg>,
+    /// 声明页面要用的能力，如 {"state": {}, "user": {}}（也可以写 ["state", "user"]）；不给就不改。
+    pub capabilities: Option<serde_json::Value>,
+    /// 这一版的说明（比如“改了配色”）。
+    pub label: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct TextEditArg {
+    /// 要换掉的原文，必须在文件里恰好出现一次。
+    pub old_text: String,
+    /// 换成的新内容（给空字符串就是删掉）。
+    pub new_text: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct EditArtifactArgs {
+    pub artifact_id: String,
+    /// 你读到的最新版本号（read_artifact 给的）。
+    pub base_version: i64,
+    /// 改哪个文件，默认 index.html。
+    pub path: Option<String>,
+    /// 依次执行的替换：[{ old_text, new_text }]。
+    pub edits: Vec<TextEditArg>,
+    /// 这一版的说明（比如“改了配色”）。
+    pub label: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ReadArtifactArgs {
+    pub artifact_id: String,
+    /// 读哪个文件，默认 index.html。
+    pub path: Option<String>,
+    /// 读哪一版，默认最新版。
+    pub version: Option<i64>,
+    /// 从第几行开始（从 1 数），默认 1。
+    pub offset: Option<usize>,
+    /// 最多读几行，默认 2000。
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DeclareArgs {
+    pub artifact_id: String,
+    /// 如 {"state": {}, "user": {}}，或 ["state", "user"]；给 {} 清空。
+    pub capabilities: serde_json::Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum StateAction {
+    List,
+    Get,
+    Set,
+    Delete,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StateArgs {
+    pub artifact_id: String,
+    /// list / get / set / delete。
+    pub action: StateAction,
+    /// 键，如 votes/u1。
+    pub key: Option<String>,
+    /// set 要写的值（任意 JSON）。
+    pub value: Option<serde_json::Value>,
+    /// 只有现在的修订号是它才改；0 表示必须还不存在。
+    pub if_rev: Option<i64>,
+    /// list 只列这个前缀下的键；不给列全部。
+    pub prefix: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ArtifactArg {
+    pub artifact_id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct NotesArgs {
     /// 上次处理到的通知编号：编号不大于它的会标成已处理，只返回它之后的。不给就返回所有还没处理的。
     pub after: Option<i64>,
@@ -407,6 +581,17 @@ impl OadMcp {
             .filter(|a| a.active())
             .map(|a| a.workspace_id)
             .ok_or_else(|| CoreError::Forbidden("Agent 已撤销".into()))
+    }
+
+    async fn versions_text(
+        &self,
+        id: &str,
+        who: &Principal,
+        lang: Lang,
+    ) -> Result<CallToolResult, ErrorData> {
+        let v = tri!(lang, self.core.get_artifact(id, who).await);
+        let vs = tri!(lang, self.core.artifact_versions(id, who).await);
+        ok(artifact::render_versions(lang, &v, &vs))
     }
 
     async fn new_base(&self, page: &str, who: &Principal) -> String {
@@ -440,7 +625,9 @@ impl OadMcp {
         ok(render_search(lang, &a.query, &hits))
     }
 
-    #[tool(description = "页面目录：缩进表示层级，每行是标题、page_id 和更新时间。")]
+    #[tool(
+        description = "页面目录：缩进表示层级，每行是标题、page_id 和更新时间；数据库、作品会标出种类。"
+    )]
     async fn list_pages(
         &self,
         Extension(parts): Extension<http::request::Parts>,
@@ -463,6 +650,14 @@ impl OadMcp {
         let (who, lang) = who!(self, parts);
         let id = bid(&a.page_id);
         let (page, _) = tri!(lang, self.core.page_for(&id, &who, false).await);
+        if page.kind == oad_core::artifacts::KIND {
+            return ok(tr!(
+                lang,
+                "《{title}》是作品，不是文档（artifact_id: {id}）。用 read_artifact(artifact_id: \"{id}\") 读，publish_artifact / edit_artifact 改。",
+                title = page.title,
+                id = page.id
+            ));
+        }
         let (doc, version) = tri!(lang, self.core.content(&id, &who).await);
         let threads = tri!(lang, self.core.threads(&id, &who, Some(false)).await);
         let max = a.max_blocks.unwrap_or(200).clamp(1, 2000) as usize;
@@ -851,6 +1046,9 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
         let (who, lang) = who!(self, parts);
         let id = bid(&a.page_id);
         let (page, _) = tri!(lang, self.core.page_for(&id, &who, false).await);
+        if page.kind == oad_core::artifacts::KIND {
+            return self.versions_text(&id, &who, lang).await;
+        }
         let limit = a.limit.unwrap_or(30).clamp(1, 200) as usize;
         let (versions, _) = tri!(
             lang,
@@ -876,7 +1074,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "把页面恢复到某一版（version 是 page_history 里的版本号）。恢复是一次新的改动：现在的内容先存成一版，之后的历史都还在，随时能再恢复回来。"
+        description = "把页面或作品恢复到某一版（页面用 page_history 里的版本号，作品用 artifact_versions 里的）。恢复是一次新的改动，之后的历史都还在，随时能再恢复回来。"
     )]
     async fn restore_version(
         &self,
@@ -885,6 +1083,20 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     ) -> Result<CallToolResult, ErrorData> {
         let (who, lang) = who!(self, parts);
         let id = bid(&a.page_id);
+        let (page, _) = tri!(lang, self.core.page_for(&id, &who, false).await);
+        if page.kind == oad_core::artifacts::KIND {
+            let v = tri!(
+                lang,
+                self.core.restore_artifact(&id, &who, a.version, None).await
+            );
+            return ok(tr!(
+                lang,
+                "已把作品恢复到 v{v}（新的一版是 v{new}）\nartifact_id: {id}\nversion: {new}",
+                v = a.version,
+                new = v.live_version,
+                id = id
+            ));
+        }
         let v = tri!(
             lang,
             self.core.restore_version(&id, a.version, &who, lang).await
@@ -897,6 +1109,298 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
             new = v.id,
             base = base
         ))
+    }
+
+    #[tool(
+        description = "作品（artifact，团队作品库里的网页）怎么写：页面要求、沙箱里不能用什么、能从哪些 CDN 加载、运行时 window.oaa、发布和改版的规则，带一个完整的例子。第一次写作品前先读。topic: \"capabilities\" 给出能力列表和 oaa.d.ts。"
+    )]
+    async fn artifact_guide(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<GuideArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (_, lang) = who!(self, parts);
+        let topic = a
+            .topic
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .unwrap_or("pages");
+        match artifact::guide(lang, topic) {
+            Some(g) => ok(g.to_string()),
+            None => fail(
+                lang,
+                CoreError::BadRequest("topic 只能是 pages 或 capabilities".into()),
+            ),
+        }
+    }
+
+    #[tool(
+        description = "作品页面能用的能力（user、state、comments、assets、downloads）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。"
+    )]
+    async fn describe_capabilities(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<DescribeArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (_, lang) = who!(self, parts);
+        match a
+            .capability
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            None => ok(artifact::capability_list(lang)),
+            Some(c) => match artifact::capability_section(lang, c) {
+                Some(s) => ok(s),
+                None => fail(
+                    lang,
+                    CoreError::BadRequest(tr!(
+                        Lang::Zh,
+                        "不认识的能力 {name}，可用的有：{all}",
+                        name = c,
+                        all = artifact::known_capabilities()
+                    )),
+                ),
+            },
+        }
+    }
+
+    #[tool(
+        description = "发布作品：不给 artifact_id 就新建一个（files 里至少要有 index.html，一个完整的 HTML 文档）；给了就在它上面发新版本，必须带 base_version（read_artifact 给的最新版本号，不是最新就整次不生效）。mode 默认 patch：没给的文件保留；replace：只留这次给的。小改用 edit_artifact。返回 artifact_id、版本号、网页地址和文件清单。写之前先看 artifact_guide。"
+    )]
+    async fn publish_artifact(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<PublishArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (who, lang) = who!(self, parts);
+        let files: Vec<FileInput> = a
+            .files
+            .into_iter()
+            .map(|f| FileInput {
+                path: f.path,
+                content: f.content,
+                content_base64: f.content_base64,
+            })
+            .collect();
+        let icon = a.icon.map(|i| (!i.trim().is_empty()).then_some(i));
+        let title = a.title.filter(|t| !t.trim().is_empty());
+        let Some(id) = opt_id(a.artifact_id) else {
+            let ws = tri!(lang, self.workspace(&who).await);
+            let v = tri!(
+                lang,
+                self.core
+                    .create_artifact(
+                        &ws,
+                        &who,
+                        NewArtifact {
+                            title,
+                            icon: icon.flatten(),
+                            parent_id: opt_id(a.parent_id),
+                            files,
+                            capabilities: a.capabilities,
+                            label: a.label,
+                        },
+                    )
+                    .await
+            );
+            return ok(artifact::render_published(lang, &v, true));
+        };
+        let Some(base) = a.base_version else {
+            return fail(
+                lang,
+                CoreError::BadRequest(
+                    "改已有作品要给 base_version（read_artifact 给的最新版本号）".into(),
+                ),
+            );
+        };
+        let mode = match a.mode {
+            Some(ModeArg::Replace) => PublishMode::Replace,
+            _ => PublishMode::Patch,
+        };
+        let mut v = tri!(
+            lang,
+            self.core
+                .publish_artifact(
+                    &id,
+                    &who,
+                    Publish {
+                        base_version: Some(base),
+                        files,
+                        remove: a.remove.unwrap_or_default(),
+                        mode,
+                        label: a.label,
+                        capabilities: a.capabilities,
+                    },
+                )
+                .await
+        );
+        if title.is_some() || icon.is_some() {
+            let patch = PagePatch {
+                title: title.clone(),
+                icon,
+                ..Default::default()
+            };
+            let p = tri!(lang, self.core.update_page(&id, &who, patch).await);
+            v.icon = p.icon;
+            if let Some(t) = title {
+                v.title = t;
+            }
+        }
+        ok(artifact::render_published(lang, &v, false))
+    }
+
+    #[tool(
+        description = "小改作品：在一个文件里按原文替换。edits 依次执行：每段的 old_text 要和文件原文一字不差（包括空白和缩进），而且只出现一次；有一段对不上整次都不生效。改完发一个新版本。必须带 base_version（read_artifact 给的最新版本号）。失败时会说第几段、为什么：先 read_artifact 看清现在的内容再试。"
+    )]
+    async fn edit_artifact(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<EditArtifactArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (who, lang) = who!(self, parts);
+        let id = bid(&a.artifact_id);
+        let edits: Vec<TextEdit> = a
+            .edits
+            .into_iter()
+            .map(|e| TextEdit {
+                old_text: e.old_text,
+                new_text: e.new_text,
+            })
+            .collect();
+        let path = a.path.as_deref().map(str::trim).filter(|p| !p.is_empty());
+        let v = tri!(
+            lang,
+            self.core
+                .edit_artifact(&id, &who, a.base_version, path, &edits, a.label)
+                .await
+        );
+        ok(artifact::render_published(lang, &v, false))
+    }
+
+    #[tool(
+        description = "读作品：摘要（标题、最新版本号、声明的能力、文件清单）加一个文件的原文（默认 index.html，按行分段；后面还有时给 offset 接着读）。二进制文件只给大小和类型。改作品前先读，拿最新版本号当 base_version。"
+    )]
+    async fn read_artifact(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<ReadArtifactArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (who, lang) = who!(self, parts);
+        let id = bid(&a.artifact_id);
+        let view = tri!(lang, self.core.get_artifact(&id, &who).await);
+        let path = a
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .unwrap_or(oad_core::artifacts::INDEX)
+            .to_string();
+        let (seq, f) = tri!(
+            lang,
+            self.core.artifact_file(&id, &who, &path, a.version).await
+        );
+        let mut s = artifact::render_summary(lang, &view);
+        if seq != view.live_version {
+            s.push_str(&tr!(lang, "（下面读的是 v{v}，不是最新版）\n", v = seq));
+        }
+        s.push('\n');
+        if oad_core::artifacts::is_text_mime(&f.mime) {
+            let data = tri!(lang, self.core.media.read(&f.hash, None).await);
+            let text = String::from_utf8_lossy(&data);
+            s.push_str(&artifact::render_text_part(
+                lang,
+                &f.path,
+                seq,
+                &text,
+                a.offset.unwrap_or(1),
+                a.limit.unwrap_or(2000).clamp(1, 20_000),
+            ));
+        } else {
+            s.push_str(&artifact::render_binary(
+                lang, &f.path, seq, &f.mime, f.size,
+            ));
+        }
+        ok(s)
+    }
+
+    #[tool(
+        description = "声明作品页面要用的能力（user、state、comments、assets、downloads），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。"
+    )]
+    async fn declare_capabilities(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<DeclareArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (who, lang) = who!(self, parts);
+        let id = bid(&a.artifact_id);
+        let v = tri!(
+            lang,
+            self.core
+                .declare_capabilities(&id, &who, &a.capabilities)
+                .await
+        );
+        ok(artifact::render_caps(lang, &v))
+    }
+
+    #[tool(
+        description = "读写作品的共享状态（页面里 state 能力用的那份数据，键 → JSON）。action：list（按 prefix 列出）、get（给 key）、set（给 key、value，可带 if_rev：只有现在的修订号是它才写，0 表示必须还不存在）、delete（给 key，可带 if_rev）。写入会实时推给打开着页面的人。"
+    )]
+    async fn artifact_state(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<StateArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (who, lang) = who!(self, parts);
+        let id = bid(&a.artifact_id);
+        let key = a.key.clone().filter(|k| !k.is_empty());
+        let need_key = || {
+            key.clone()
+                .ok_or_else(|| CoreError::BadRequest("get / set / delete 要给 key".into()))
+        };
+        match a.action {
+            StateAction::List => {
+                let p = a.prefix.unwrap_or_default();
+                let es = tri!(lang, self.core.state_list(&id, &who, &p).await);
+                ok(artifact::render_state_list(lang, &p, &es))
+            }
+            StateAction::Get => {
+                let k = tri!(lang, need_key());
+                let e = tri!(lang, self.core.state_get(&id, &who, &k).await);
+                ok(artifact::render_state_entry(lang, &e))
+            }
+            StateAction::Set => {
+                let k = tri!(lang, need_key());
+                let Some(v) = a.value else {
+                    return fail(lang, CoreError::BadRequest("set 要给 value".into()));
+                };
+                let e = tri!(lang, self.core.state_set(&id, &who, &k, &v, a.if_rev).await);
+                ok(tr!(
+                    lang,
+                    "已写入 {key}（rev {rev}）",
+                    key = e.key,
+                    rev = e.rev
+                ))
+            }
+            StateAction::Delete => {
+                let k = tri!(lang, need_key());
+                tri!(lang, self.core.state_delete(&id, &who, &k, a.if_rev).await);
+                ok(tr!(lang, "已删掉 {key}", key = k))
+            }
+        }
+    }
+
+    #[tool(
+        description = "作品的版本列表：新的在前，每版有版本号、时间、发布者、文件数和说明。要回到某一版用 restore_version。"
+    )]
+    async fn artifact_versions(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(a): Parameters<ArtifactArg>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (who, lang) = who!(self, parts);
+        self.versions_text(&bid(&a.artifact_id), &who, lang).await
     }
 
     #[tool(

@@ -1,0 +1,1713 @@
+//! 作品（Open Agent Artifacts，约定见 docs/m1-contract.md）：树上 kind = artifact 的节点，内容是一组文件的一个个版本。
+//! 文件内容放 blob 存储（按 SHA-256 去重），版本里只记清单；发布、改一处、恢复都生成新版本（seq 递增），
+//! 带 `base_version` 的写入在最新版不是它时整次不生效（409 `version_conflict`）。
+//!
+//! 页面在沙箱里跑：内容地址 `/c/{票据}/{路径}`，票据 `{作品}.{版本}.{看的人}.{过期}.{签名}` 只对那个作品的那个版本有效，
+//! 见 [`Core::artifact_ticket`]、[`Core::verify_ticket`]。共享状态是键 → JSON（带修订号 rev），见 [`Core::state_set`]。
+use crate::comments::AuthorRef;
+use crate::events::{Event, EventKind};
+use crate::model::*;
+use crate::{Core, Error, PageDoc, Result};
+use base64::Engine;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+/// pages.kind 里作品的取值。
+pub const KIND: &str = "artifact";
+/// 入口文件。
+pub const INDEX: &str = "index.html";
+/// 保留给运行时、资源的路径前缀。
+pub const RESERVED: &str = "__oaa/";
+/// M1 的能力。
+pub const CAPABILITIES: &[&str] = &["user", "state", "comments", "assets", "downloads"];
+
+/// 限制（见约定 §1；`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_CONTENT_TICKET_TTL` 能改）。单个文件的上限用上传的（`OAD_MAX_UPLOAD_MB`）。
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// 一个版本所有文件合计（字节）
+    pub max_total: u64,
+    /// 一个版本的文件数
+    pub max_files: usize,
+    /// 共享状态：每个作品合计（字节）、键数
+    pub state_max_bytes: i64,
+    pub state_max_keys: i64,
+    /// 共享状态：单个值（JSON 序列化后的字节数）
+    pub state_value_max: usize,
+    /// 内容票据有效期（秒）
+    pub ticket_ttl: u64,
+    /// 验票据时“作品还在、分享没撤销”的结果缓存多久
+    pub check_cache: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_total: 64 << 20,
+            max_files: 2000,
+            state_max_bytes: 32 << 20,
+            state_max_keys: 10_000,
+            state_value_max: 256 << 10,
+            ticket_ttl: 12 * 3600,
+            check_cache: Duration::from_secs(30),
+        }
+    }
+}
+
+/// 作品这部分的运行时状态：限制、票据校验的缓存。
+#[derive(Default)]
+pub struct Artifacts {
+    limits: RwLock<Limits>,
+    /// (作品, 看的人) → (查的时刻, 能不能看)
+    checks: Mutex<HashMap<(String, String), (Instant, bool)>>,
+}
+
+impl Artifacts {
+    pub fn limits(&self) -> Limits {
+        *self.limits.read().unwrap()
+    }
+
+    pub fn set_limits(&self, l: Limits) {
+        *self.limits.write().unwrap() = l;
+        self.checks.lock().unwrap().clear();
+    }
+}
+
+// ---- 输入 ----
+
+/// 发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。
+#[derive(Deserialize, Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct FileInput {
+    /// 作品里的路径，如 `index.html`、`js/app.js`
+    pub path: String,
+    /// 文本内容（UTF-8）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// 二进制内容，base64
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_base64: Option<String>,
+}
+
+/// 发新版本的方式。
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PublishMode {
+    /// 没提到的文件保留
+    #[default]
+    Patch,
+    /// 只留这次给的
+    Replace,
+}
+
+/// 一处替换：`old_text` 在当时的文件里要恰好出现一次。
+#[derive(Deserialize, Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct TextEdit {
+    pub old_text: String,
+    pub new_text: String,
+}
+
+/// 新建作品。
+#[derive(Default)]
+pub struct NewArtifact {
+    pub title: Option<String>,
+    pub icon: Option<String>,
+    pub parent_id: Option<String>,
+    pub files: Vec<FileInput>,
+    pub capabilities: Option<Value>,
+    pub label: Option<String>,
+}
+
+/// 发新版本。
+#[derive(Default)]
+pub struct Publish {
+    /// 基于哪一版改；不是最新版就整次不生效。None = 不检查（恢复版本时可以不给）
+    pub base_version: Option<i64>,
+    pub files: Vec<FileInput>,
+    pub remove: Vec<String>,
+    pub mode: PublishMode,
+    pub label: Option<String>,
+    pub capabilities: Option<Value>,
+}
+
+// ---- 视图 ----
+
+/// 作品的一个版本。
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct VersionView {
+    pub seq: i64,
+    pub label: Option<String>,
+    pub created_at: i64,
+    /// 发布的人或 agent
+    pub author: Option<AuthorRef>,
+    pub file_count: usize,
+    /// 所有文件合计（字节）
+    pub size: i64,
+    /// 文件清单（按路径排；版本列表里不带）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<ArtifactFile>>,
+}
+
+/// 作品。
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct ArtifactView {
+    pub id: String,
+    pub workspace_id: String,
+    pub parent_id: Option<String>,
+    pub title: String,
+    pub icon: Option<String>,
+    /// 总是 `artifact`
+    pub kind: String,
+    /// 作品类型（M3 起用）；null = 自由 HTML 作品
+    pub type_id: Option<String>,
+    pub live_version: i64,
+    /// 声明的能力，如 `{ "state": {}, "user": {} }`
+    #[schema(value_type = Object)]
+    pub capabilities: Value,
+    pub created_by: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// 网页里的地址
+    pub url: String,
+    /// 最新版（带文件清单）
+    pub version: VersionView,
+}
+
+/// 共享状态里的一条。
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct StateEntry {
+    pub key: String,
+    /// 任意 JSON
+    #[schema(value_type = Object)]
+    pub value: Value,
+    /// 这个键的修订号，从 1 起，每次写 +1
+    pub rev: i64,
+    pub updated_at: i64,
+    pub updated_by: Option<AuthorRef>,
+}
+
+/// 内容票据。
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct Ticket {
+    /// `index.html` 的完整地址（`{内容域名}/c/{票据}/index.html`）
+    pub url: String,
+    /// 宿主桥认运行时用的通道号
+    pub channel: String,
+    pub version: i64,
+    /// 过期时间（unix 秒）
+    pub expires_at: i64,
+}
+
+/// 上传的资源。
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct AssetView {
+    pub id: String,
+    pub name: String,
+    pub size: i64,
+    pub mime: String,
+    /// 页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址）
+    pub url: String,
+}
+
+// ---- 票据 ----
+
+/// 票据里看的人：登录的用户，或公开分享。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    User(String),
+    Share(String),
+}
+
+impl Viewer {
+    pub fn code(&self) -> String {
+        match self {
+            Viewer::User(id) => format!("u{id}"),
+            Viewer::Share(id) => format!("s{id}"),
+        }
+    }
+
+    fn parse(s: &str) -> Option<Viewer> {
+        let (k, id) = s.split_at_checked(1)?;
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        match k {
+            "u" => Some(Viewer::User(id.into())),
+            "s" => Some(Viewer::Share(id.into())),
+            _ => None,
+        }
+    }
+}
+
+/// 验过的票据。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TicketInfo {
+    pub artifact_id: String,
+    pub seq: i64,
+    pub viewer: Viewer,
+    pub exp: i64,
+}
+
+/// 验票据失败（都回 403）。
+#[derive(Debug, PartialEq, Eq)]
+pub enum TicketError {
+    /// 格式、签名不对
+    Bad,
+    Expired,
+    /// 作品删了、分享撤销了
+    Revoked,
+}
+
+// ---- 校验 ----
+
+fn bad_path(path: &str, why: &str) -> Error {
+    Error::BadRequest(format!("路径「{path}」不对：{why}"))
+}
+
+/// 作品里的文件路径：UTF-8，≤ 512 字节；不以 `/` 开头或结尾；没有空段、`.`、`..`、`\`、控制字符；不以 `__oaa/` 开头。
+pub fn check_path(path: &str) -> Result<()> {
+    if path.is_empty() {
+        return Err(Error::BadRequest("路径不能是空的".into()));
+    }
+    if path.len() > 512 {
+        return Err(bad_path(path, "超过 512 字节"));
+    }
+    if path.starts_with('/') || path.ends_with('/') {
+        return Err(bad_path(path, "不能以 / 开头或结尾"));
+    }
+    if path.contains('\\') {
+        return Err(bad_path(path, "不能有反斜杠"));
+    }
+    if path.chars().any(char::is_control) {
+        return Err(bad_path(path, "不能有控制字符"));
+    }
+    if path
+        .split('/')
+        .any(|s| s.is_empty() || s == "." || s == "..")
+    {
+        return Err(bad_path(path, "不能有空段、. 或 .."));
+    }
+    if path.starts_with(RESERVED) {
+        return Err(bad_path(path, "__oaa/ 开头的路径是保留的"));
+    }
+    Ok(())
+}
+
+/// 状态的键：1–256 个字符，不含控制字符。
+pub fn check_key(key: &str) -> Result<()> {
+    let n = key.chars().count();
+    if n == 0 || n > 256 {
+        return Err(Error::BadRequest("状态的键要 1–256 个字符".into()));
+    }
+    if key.chars().any(char::is_control) {
+        return Err(Error::BadRequest("状态的键不能有控制字符".into()));
+    }
+    Ok(())
+}
+
+/// 按扩展名的类型；文本类型带 `; charset=utf-8`。
+pub fn mime_for(path: &str) -> String {
+    let m = mime_guess::from_path(path)
+        .first_raw()
+        .unwrap_or("application/octet-stream");
+    if is_text_mime(m) {
+        format!("{m}; charset=utf-8")
+    } else {
+        m.to_string()
+    }
+}
+
+/// 文本类型（读的时候按 UTF-8 给 agent 看，服务时带 charset）。
+pub fn is_text_mime(m: &str) -> bool {
+    let m = m.split(';').next().unwrap_or("").trim();
+    m.starts_with("text/")
+        || matches!(
+            m,
+            "application/javascript"
+                | "application/json"
+                | "application/xml"
+                | "application/xhtml+xml"
+                | "application/manifest+json"
+                | "application/ld+json"
+                | "application/x-javascript"
+                | "image/svg+xml"
+        )
+}
+
+/// 能力声明：对象（`{"state": {}}`），也接受名字的数组（`["state", "user"]`）；值是 true / null 当 `{}`，false 当没声明。
+pub fn normalize_capabilities(v: &Value) -> Result<Value> {
+    let known = |k: &str| -> Result<()> {
+        if CAPABILITIES.contains(&k) {
+            Ok(())
+        } else {
+            Err(Error::BadRequest(format!(
+                "不认识的能力 {k}（能用的：{}）",
+                CAPABILITIES.join("、")
+            )))
+        }
+    };
+    let mut out = serde_json::Map::new();
+    match v {
+        Value::Null => {}
+        Value::Array(a) => {
+            for x in a {
+                let k = x.as_str().ok_or_else(|| {
+                    Error::BadRequest("capabilities 要是对象，如 {\"state\": {}}".into())
+                })?;
+                known(k)?;
+                out.insert(k.into(), json!({}));
+            }
+        }
+        Value::Object(m) => {
+            for (k, x) in m {
+                known(k)?;
+                match x {
+                    Value::Object(_) => {
+                        out.insert(k.clone(), x.clone());
+                    }
+                    Value::Bool(true) | Value::Null => {
+                        out.insert(k.clone(), json!({}));
+                    }
+                    Value::Bool(false) => {}
+                    _ => {
+                        return Err(Error::BadRequest(format!("能力 {k} 的设置要是对象")));
+                    }
+                }
+            }
+        }
+        _ => {
+            return Err(Error::BadRequest(
+                "capabilities 要是对象，如 {\"state\": {}}".into(),
+            ));
+        }
+    }
+    let v = Value::Object(out);
+    if v.to_string().len() > 16 << 10 {
+        return Err(Error::BadRequest("能力声明太大了".into()));
+    }
+    Ok(v)
+}
+
+/// 声明了这个能力没有。
+pub fn declared(caps: &Value, name: &str) -> bool {
+    caps.get(name)
+        .is_some_and(|v| !v.is_null() && v != &json!(false))
+}
+
+/// 声明了的能力名（按 M1 的顺序）。
+pub fn declared_names(caps: &Value) -> Vec<&'static str> {
+    CAPABILITIES
+        .iter()
+        .copied()
+        .filter(|c| declared(caps, c))
+        .collect()
+}
+
+fn not_declared(cap: &str) -> Error {
+    Error::coded(
+        403,
+        "capability_not_declared",
+        format!("作品没有声明 {cap} 能力"),
+        json!({ "capability": cap }),
+    )
+}
+
+fn too_large(msg: String) -> Error {
+    Error::coded(413, "too_large", msg, Value::Null)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// base64：标准或网址字母表都认，补不补 `=` 都行，忽略空白。
+fn decode_b64(s: &str) -> Option<Vec<u8>> {
+    let cfg = GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent);
+    let clean: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    GeneralPurpose::new(&base64::alphabet::STANDARD, cfg)
+        .decode(&clean)
+        .or_else(|_| GeneralPurpose::new(&base64::alphabet::URL_SAFE, cfg).decode(&clean))
+        .ok()
+}
+
+// ---- HTML ----
+
+/// `<title>` 里的字（建作品没给标题时用）。
+pub fn html_title(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let i = lower.find("<title")?;
+    let start = i + lower[i..].find('>')? + 1;
+    let end = start + lower[start..].find("</title")?;
+    let t = decode_entities(&html[start..end]);
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!t.is_empty()).then(|| t.chars().take(200).collect())
+}
+
+fn decode_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    s.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// HTML 里给人看的字：去掉标签、注释、`<script>`、`<style>`，空白合并。最多 `max` 个字符（搜索索引用）。
+pub fn html_text(html: &str, max: usize) -> String {
+    let lower = html.to_ascii_lowercase();
+    let b = html.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut last = 0;
+    let push = |out: &mut String, s: &str| {
+        for w in decode_entities(s).split_whitespace() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(w);
+        }
+    };
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        push(&mut out, &html[last..i]);
+        if out.len() >= max * 4 {
+            break;
+        }
+        let rest = &lower[i..];
+        let skip_to = if rest.starts_with("<!--") {
+            rest.find("-->").map(|j| i + j + 3)
+        } else if rest.starts_with("<script") || rest.starts_with("<style") {
+            let close = if rest.starts_with("<script") {
+                "</script"
+            } else {
+                "</style"
+            };
+            rest.find(close)
+                .map(|j| i + j)
+                .and_then(|j| lower[j..].find('>').map(|k| j + k + 1))
+        } else {
+            rest.find('>').map(|j| i + j + 1)
+        };
+        i = skip_to.unwrap_or(b.len());
+        last = i;
+    }
+    if last < b.len() && i >= b.len() {
+        push(&mut out, &html[last.min(b.len())..]);
+    }
+    if out.chars().count() > max {
+        out = out.chars().take(max).collect();
+    }
+    out
+}
+
+/// 一段替换要找的地方：恰好一处给位置；找不到、不止一处给原因。
+fn find_once(text: &str, old: &str) -> std::result::Result<usize, &'static str> {
+    let Some(i) = text.find(old) else {
+        return Err("not_found");
+    };
+    let step = old.chars().next().map_or(1, char::len_utf8);
+    if text[i + step..].contains(old) {
+        return Err("ambiguous");
+    }
+    Ok(i)
+}
+
+/// 按顺序在文本上做替换；有一段不满足就整次不生效（422 `edit_not_applied`，index 从 0 数）。
+pub fn apply_edits(text: &str, edits: &[TextEdit]) -> Result<String> {
+    if edits.is_empty() {
+        return Err(Error::BadRequest("edits 是空的".into()));
+    }
+    let mut cur = text.to_string();
+    for (i, e) in edits.iter().enumerate() {
+        let n = (i + 1).to_string();
+        if e.old_text.is_empty() {
+            return Err(Error::coded(
+                422,
+                "edit_not_applied",
+                format!("第 {n} 段的 old_text 是空的"),
+                json!({ "index": i, "reason": "not_found" }),
+            ));
+        }
+        match find_once(&cur, &e.old_text) {
+            Ok(at) => cur.replace_range(at..at + e.old_text.len(), &e.new_text),
+            Err(reason) => {
+                let msg = if reason == "not_found" {
+                    format!("第 {n} 段的 old_text 在文件里找不到（要和文件原文一字不差，包括空白）")
+                } else {
+                    format!("第 {n} 段的 old_text 在文件里出现了不止一次，多带一些上下文让它唯一")
+                };
+                return Err(Error::coded(
+                    422,
+                    "edit_not_applied",
+                    msg,
+                    json!({ "index": i, "reason": reason }),
+                ));
+            }
+        }
+    }
+    Ok(cur)
+}
+
+// ---- zip ----
+
+/// zip → 文件（去掉 `__MACOSX/`、`.DS_Store` 和目录；所有文件都在同一个顶层目录下时去掉这一层）。
+fn unzip(data: &[u8], lim: &Limits, max_file: usize) -> Result<Vec<(String, Vec<u8>)>> {
+    use std::io::Read;
+    let bad = |e: zip::result::ZipError| Error::BadRequest(format!("zip 读不出来：{e}"));
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(bad)?;
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut total: u64 = 0;
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).map_err(bad)?;
+        if f.is_dir() {
+            continue;
+        }
+        let name = f.name().map_err(bad)?.trim_start_matches("./").to_string();
+        if name.starts_with("__MACOSX/") || name.rsplit('/').next() == Some(".DS_Store") {
+            continue;
+        }
+        if out.len() >= lim.max_files {
+            return Err(too_large(format!("一个版本最多 {} 个文件", lim.max_files)));
+        }
+        // 按实际解出来的算（声明的大小可能是假的）
+        let cap = (max_file as u64).min(lim.max_total - total.min(lim.max_total)) + 1;
+        let mut buf = Vec::new();
+        f.by_ref()
+            .take(cap)
+            .read_to_end(&mut buf)
+            .map_err(|e| Error::BadRequest(format!("zip 读不出来：{e}")))?;
+        if buf.len() > max_file {
+            return Err(too_large(format!(
+                "文件 {name} 太大（单个文件最多 {} MB）",
+                max_file >> 20
+            )));
+        }
+        total += buf.len() as u64;
+        if total > lim.max_total {
+            return Err(too_large(format!(
+                "一个版本的文件合计不能超过 {} MB",
+                lim.max_total >> 20
+            )));
+        }
+        out.push((name, buf));
+    }
+    // 同一个顶层目录：去掉
+    let top = out
+        .first()
+        .and_then(|(n, _)| n.split_once('/'))
+        .map(|(d, _)| format!("{d}/"));
+    if let Some(top) = top
+        && out.iter().all(|(n, _)| n.starts_with(&top))
+    {
+        for (n, _) in out.iter_mut() {
+            *n = n[top.len()..].to_string();
+        }
+    }
+    Ok(out)
+}
+
+/// 打 zip（文本类型压缩，别的原样存）。
+fn zip_files(files: Vec<(ArtifactFile, Vec<u8>)>) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let err = |e: zip::result::ZipError| Error::Internal(e.to_string());
+    for (f, data) in files {
+        let method = if is_text_mime(&f.mime) {
+            zip::CompressionMethod::Deflated
+        } else {
+            zip::CompressionMethod::Stored
+        };
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(method)
+            .large_file(data.len() as u64 >= u32::MAX as u64);
+        w.start_file(f.path.as_str(), opts).map_err(err)?;
+        w.write_all(&data)
+            .map_err(|e| Error::Internal(e.to_string()))?;
+    }
+    Ok(w.finish().map_err(err)?.into_inner())
+}
+
+// ---- Core ----
+
+/// 共享状态的一条（库里的行 + 写的人）。
+async fn state_view(
+    core: &Core,
+    s: StateRow,
+    cache: &mut HashMap<String, AuthorRef>,
+) -> StateEntry {
+    let updated_by = match &s.updated_by {
+        Some(u) => Some(core.author_ref(cache, u).await),
+        None => None,
+    };
+    StateEntry {
+        value: serde_json::from_str(&s.value).unwrap_or(Value::Null),
+        key: s.key,
+        rev: s.rev,
+        updated_at: s.updated_at,
+        updated_by,
+    }
+}
+
+impl Core {
+    /// 作品和调用者的角色（不含回收站里的）。不是作品报不存在。
+    pub async fn artifact_for(
+        &self,
+        id: &str,
+        who: &Principal,
+        write: bool,
+    ) -> Result<(Page, ArtifactRow, Role)> {
+        let (page, role) = self.page_for(id, who, write).await?;
+        if page.kind != KIND {
+            return Err(Error::NotFound(format!("作品 {id} 不存在")));
+        }
+        let row = self
+            .storage
+            .artifact(id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
+        Ok((page, row, role))
+    }
+
+    /// 能看就能参与（写状态、传资源、评论）；read 范围的 agent 不行。
+    fn take_part(who: &Principal, role: Role) -> Result<()> {
+        if who.kind == PrincipalKind::Agent && !role.can_write() {
+            return Err(Error::Forbidden("只读权限".into()));
+        }
+        Ok(())
+    }
+
+    /// 网页会话要求作品声明过这个能力；agent 不受限（可以先写数据再声明）。
+    fn require_declared(who: &Principal, row: &ArtifactRow, cap: &str) -> Result<()> {
+        if who.kind != PrincipalKind::Agent && !declared(&row.capabilities, cap) {
+            return Err(not_declared(cap));
+        }
+        Ok(())
+    }
+
+    /// 某一版（不给是最新版）。
+    async fn version_of(&self, row: &ArtifactRow, version: Option<i64>) -> Result<ArtifactVersion> {
+        let seq = version.unwrap_or(row.live_version);
+        self.storage
+            .artifact_version(&row.page_id, seq)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("作品 {} 没有 v{seq}", row.page_id)))
+    }
+
+    pub async fn version_view(
+        &self,
+        v: &ArtifactVersion,
+        with_files: bool,
+        cache: &mut HashMap<String, AuthorRef>,
+    ) -> VersionView {
+        let author = match &v.created_by {
+            Some(u) => Some(self.author_ref(cache, u).await),
+            None => None,
+        };
+        VersionView {
+            seq: v.seq,
+            label: v.label.clone(),
+            created_at: v.created_at,
+            author,
+            file_count: v.files.len(),
+            size: v.files.iter().map(|f| f.size).sum(),
+            files: with_files.then(|| v.files.clone()),
+        }
+    }
+
+    pub async fn artifact_view(
+        &self,
+        page: &Page,
+        row: &ArtifactRow,
+        live: &ArtifactVersion,
+    ) -> ArtifactView {
+        ArtifactView {
+            id: page.id.clone(),
+            workspace_id: page.workspace_id.clone(),
+            parent_id: page.parent_id.clone(),
+            title: page.title.clone(),
+            icon: page.icon.clone(),
+            kind: KIND.into(),
+            type_id: row.type_id.clone(),
+            live_version: row.live_version,
+            capabilities: row.capabilities.clone(),
+            created_by: page.created_by.clone(),
+            created_at: page.created_at,
+            updated_at: page.updated_at,
+            url: self.notes.page_url(&page.id),
+            version: self.version_view(live, true, &mut HashMap::new()).await,
+        }
+    }
+
+    /// 作品（最新版带文件清单）。
+    pub async fn get_artifact(&self, id: &str, who: &Principal) -> Result<ArtifactView> {
+        let (page, row, _) = self.artifact_for(id, who, false).await?;
+        let live = self.version_of(&row, None).await?;
+        Ok(self.artifact_view(&page, &row, &live).await)
+    }
+
+    /// 存一个文件的内容：算哈希，没存过的放进 blob 存储。返回清单项和要记进 blobs 表的信息。
+    async fn store_file(&self, path: String, data: Vec<u8>) -> Result<(ArtifactFile, BlobInfo)> {
+        let max = self.media.max_upload;
+        if data.len() > max {
+            return Err(too_large(format!(
+                "文件 {path} 太大（单个文件最多 {} MB）",
+                max >> 20
+            )));
+        }
+        let hash = hex(&Sha256::digest(&data));
+        let mime = mime_for(&path);
+        let size = data.len() as i64;
+        if self.storage.blob(&hash).await?.is_none() {
+            self.media.blobs.put(&hash, data).await?;
+        }
+        let blob = BlobInfo {
+            hash: hash.clone(),
+            size,
+            mime: mime.split(';').next().unwrap_or("").trim().to_string(),
+            width: None,
+            height: None,
+            blurhash: None,
+            duration_ms: None,
+        };
+        Ok((
+            ArtifactFile {
+                path,
+                size,
+                mime,
+                hash,
+            },
+            blob,
+        ))
+    }
+
+    /// 输入的文件 → 解码、校验路径、存内容。同一路径给两次报错。
+    async fn store_inputs(
+        &self,
+        files: Vec<FileInput>,
+    ) -> Result<(BTreeMap<String, ArtifactFile>, Vec<BlobInfo>)> {
+        let mut decoded = Vec::with_capacity(files.len());
+        for f in files {
+            check_path(&f.path)?;
+            let data = match (f.content, f.content_base64) {
+                (Some(c), None) => c.into_bytes(),
+                (None, Some(b)) => decode_b64(&b).ok_or_else(|| {
+                    Error::BadRequest(format!("文件 {} 的 content_base64 不是 base64", f.path))
+                })?,
+                _ => {
+                    return Err(Error::BadRequest(format!(
+                        "文件 {} 要给 content 或 content_base64（恰好一个）",
+                        f.path
+                    )));
+                }
+            };
+            decoded.push((f.path, data));
+        }
+        self.store_raw(decoded).await
+    }
+
+    async fn store_raw(
+        &self,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(BTreeMap<String, ArtifactFile>, Vec<BlobInfo>)> {
+        let lim = self.artifacts.limits();
+        if files.len() > lim.max_files {
+            return Err(too_large(format!("一个版本最多 {} 个文件", lim.max_files)));
+        }
+        let mut out = BTreeMap::new();
+        let mut blobs = Vec::with_capacity(files.len());
+        for (path, data) in files {
+            check_path(&path)?;
+            if out.contains_key(&path) {
+                return Err(Error::BadRequest(format!("文件 {path} 给了两次")));
+            }
+            let (f, b) = self.store_file(path.clone(), data).await?;
+            out.insert(path, f);
+            blobs.push(b);
+        }
+        Ok((out, blobs))
+    }
+
+    /// 整个版本的检查：有 index.html，文件数、合计大小不超。
+    fn check_manifest(&self, files: &BTreeMap<String, ArtifactFile>) -> Result<()> {
+        let lim = self.artifacts.limits();
+        if !files.contains_key(INDEX) {
+            return Err(Error::BadRequest("作品要有 index.html".into()));
+        }
+        if files.len() > lim.max_files {
+            return Err(too_large(format!("一个版本最多 {} 个文件", lim.max_files)));
+        }
+        let total: i64 = files.values().map(|f| f.size).sum();
+        if total as u64 > lim.max_total {
+            return Err(too_large(format!(
+                "一个版本的文件合计不能超过 {} MB",
+                lim.max_total >> 20
+            )));
+        }
+        Ok(())
+    }
+
+    /// 发了新版本：通知、搜索。
+    async fn after_publish(&self, page: &Page, ver: &ArtifactVersion, who: &Principal) {
+        self.events.emit(Event {
+            workspace_id: page.workspace_id.clone(),
+            name: "artifact.version",
+            data: json!({
+                "page_id": page.id,
+                "seq": ver.seq,
+                "author": { "id": who.user_id, "name": who.name, "kind": who.kind },
+            }),
+            user_id: None,
+        });
+        if let Ok(Some(p)) = self.storage.page(&page.id).await {
+            self.events.page(EventKind::Updated, p);
+        }
+    }
+
+    /// 建作品（第 1 版）。没给标题用 index.html 的 `<title>`。
+    pub async fn create_artifact(
+        &self,
+        workspace_id: &str,
+        who: &Principal,
+        a: NewArtifact,
+    ) -> Result<ArtifactView> {
+        self.require(workspace_id, who, true).await?;
+        let caps = match &a.capabilities {
+            Some(c) => Some(normalize_capabilities(c)?),
+            None => None,
+        };
+        let (files, blobs) = self.store_inputs(a.files).await?;
+        self.create_from(
+            workspace_id,
+            who,
+            a.title,
+            a.icon,
+            a.parent_id,
+            files,
+            blobs,
+            caps,
+            a.label,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_from(
+        &self,
+        workspace_id: &str,
+        who: &Principal,
+        title: Option<String>,
+        icon: Option<String>,
+        parent_id: Option<String>,
+        files: BTreeMap<String, ArtifactFile>,
+        blobs: Vec<BlobInfo>,
+        caps: Option<Value>,
+        label: Option<String>,
+    ) -> Result<ArtifactView> {
+        self.check_manifest(&files)?;
+        let title = match title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+        {
+            Some(t) => t,
+            None => {
+                let index = &files[INDEX];
+                let html = self.media.read(&index.hash, Some((0, 64 << 10))).await?;
+                html_title(&String::from_utf8_lossy(&html)).unwrap_or_default()
+            }
+        };
+        // 标题也写进正文文档（改名走同步中心，和别的页面一样）
+        let doc = PageDoc::new(oad_doc::server_client_id());
+        doc.set_title(&title);
+        let (page, row, ver) = self
+            .storage
+            .create_artifact(
+                NewPage {
+                    workspace_id: workspace_id.into(),
+                    parent_id,
+                    place: Placement::Last,
+                    title,
+                    icon,
+                    created_by: Some(who.user_id.clone()),
+                    initial_state: doc.encode_state(),
+                    kind: KIND.into(),
+                },
+                NewArtifactVersion {
+                    files: files.into_values().collect(),
+                    blobs,
+                    label: clean_label(label),
+                    created_by: Some(who.user_id.clone()),
+                    capabilities: caps.map(|c| c.to_string()),
+                },
+            )
+            .await?;
+        self.events.page(EventKind::Created, page.clone());
+        self.after_publish(&page, &ver, who).await;
+        Ok(self.artifact_view(&page, &row, &ver).await)
+    }
+
+    /// 导入：zip（所有文件都在同一个顶层目录下时去掉这一层）或单个 HTML（存成 index.html）。
+    pub async fn import_artifact(
+        &self,
+        workspace_id: &str,
+        who: &Principal,
+        title: Option<String>,
+        parent_id: Option<String>,
+        data: Vec<u8>,
+        is_zip: bool,
+    ) -> Result<ArtifactView> {
+        self.require(workspace_id, who, true).await?;
+        let files = if is_zip {
+            let lim = self.artifacts.limits();
+            let max = self.media.max_upload;
+            tokio::task::spawn_blocking(move || unzip(&data, &lim, max))
+                .await
+                .map_err(|e| Error::Internal(e.to_string()))??
+        } else {
+            vec![(INDEX.to_string(), data)]
+        };
+        let (files, blobs) = self.store_raw(files).await?;
+        self.create_from(
+            workspace_id,
+            who,
+            title,
+            None,
+            parent_id,
+            files,
+            blobs,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// 发新版本：`patch` 在最新版上增删改，`replace` 只留这次给的。
+    pub async fn publish_artifact(
+        &self,
+        id: &str,
+        who: &Principal,
+        p: Publish,
+    ) -> Result<ArtifactView> {
+        let (page, row, _) = self.artifact_for(id, who, true).await?;
+        if let Some(b) = p.base_version
+            && b != row.live_version
+        {
+            return Err(version_conflict(b, row.live_version));
+        }
+        let caps = match &p.capabilities {
+            Some(c) => Some(normalize_capabilities(c)?.to_string()),
+            None => None,
+        };
+        let live = self.version_of(&row, None).await?;
+        let mut files: BTreeMap<String, ArtifactFile> = match p.mode {
+            PublishMode::Patch => live
+                .files
+                .into_iter()
+                .map(|f| (f.path.clone(), f))
+                .collect(),
+            PublishMode::Replace => BTreeMap::new(),
+        };
+        for r in &p.remove {
+            if files.remove(r).is_none() && p.mode == PublishMode::Patch {
+                return Err(Error::NotFound(format!("作品里没有文件 {r}")));
+            }
+        }
+        let (new, blobs) = self.store_inputs(p.files).await?;
+        files.extend(new);
+        self.check_manifest(&files)?;
+        let (row, ver) = self
+            .storage
+            .add_artifact_version(
+                id,
+                p.base_version,
+                NewArtifactVersion {
+                    files: files.into_values().collect(),
+                    blobs,
+                    label: clean_label(p.label),
+                    created_by: Some(who.user_id.clone()),
+                    capabilities: caps,
+                },
+            )
+            .await?;
+        self.after_publish(&page, &ver, who).await;
+        let page = self.storage.page(id).await?.unwrap_or(page);
+        Ok(self.artifact_view(&page, &row, &ver).await)
+    }
+
+    /// 改一个文本文件里的几处（每段 old_text 在当时的文件里恰好出现一次），生成新版本。
+    pub async fn edit_artifact(
+        &self,
+        id: &str,
+        who: &Principal,
+        base_version: i64,
+        path: Option<&str>,
+        edits: &[TextEdit],
+        label: Option<String>,
+    ) -> Result<ArtifactView> {
+        let (page, row, _) = self.artifact_for(id, who, true).await?;
+        if base_version != row.live_version {
+            return Err(version_conflict(base_version, row.live_version));
+        }
+        let path = path.filter(|p| !p.is_empty()).unwrap_or(INDEX);
+        let live = self.version_of(&row, None).await?;
+        let f = live
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .ok_or_else(|| Error::NotFound(format!("作品里没有文件 {path}")))?;
+        let data = self.media.read(&f.hash, None).await?;
+        let text = String::from_utf8(data)
+            .map_err(|_| Error::BadRequest(format!("文件 {path} 不是文本，只能整个替换")))?;
+        let out = apply_edits(&text, edits)?;
+        let (nf, blob) = self.store_file(path.to_string(), out.into_bytes()).await?;
+        let mut files: BTreeMap<String, ArtifactFile> = live
+            .files
+            .into_iter()
+            .map(|f| (f.path.clone(), f))
+            .collect();
+        files.insert(path.to_string(), nf);
+        self.check_manifest(&files)?;
+        let (row, ver) = self
+            .storage
+            .add_artifact_version(
+                id,
+                Some(base_version),
+                NewArtifactVersion {
+                    files: files.into_values().collect(),
+                    blobs: vec![blob],
+                    label: clean_label(label),
+                    created_by: Some(who.user_id.clone()),
+                    capabilities: None,
+                },
+            )
+            .await?;
+        self.after_publish(&page, &ver, who).await;
+        let page = self.storage.page(id).await?.unwrap_or(page);
+        Ok(self.artifact_view(&page, &row, &ver).await)
+    }
+
+    /// 恢复某一版：生成一个新版本，文件和那一版一样（能力声明不动）。
+    pub async fn restore_artifact(
+        &self,
+        id: &str,
+        who: &Principal,
+        seq: i64,
+        base_version: Option<i64>,
+    ) -> Result<ArtifactView> {
+        let (page, row, _) = self.artifact_for(id, who, true).await?;
+        if let Some(b) = base_version
+            && b != row.live_version
+        {
+            return Err(version_conflict(b, row.live_version));
+        }
+        let old = self.version_of(&row, Some(seq)).await?;
+        let (row, ver) = self
+            .storage
+            .add_artifact_version(
+                id,
+                base_version,
+                NewArtifactVersion {
+                    files: old.files,
+                    blobs: Vec::new(),
+                    label: Some(format!("↺ v{seq}")),
+                    created_by: Some(who.user_id.clone()),
+                    capabilities: None,
+                },
+            )
+            .await?;
+        self.after_publish(&page, &ver, who).await;
+        let page = self.storage.page(id).await?.unwrap_or(page);
+        Ok(self.artifact_view(&page, &row, &ver).await)
+    }
+
+    /// 版本列表（新的在前，不带文件清单）。
+    pub async fn artifact_versions(&self, id: &str, who: &Principal) -> Result<Vec<VersionView>> {
+        self.artifact_for(id, who, false).await?;
+        let mut cache = HashMap::new();
+        let mut out = Vec::new();
+        for v in self.storage.artifact_versions(id).await? {
+            out.push(self.version_view(&v, false, &mut cache).await);
+        }
+        Ok(out)
+    }
+
+    /// 某一版（带文件清单）。
+    pub async fn artifact_version(
+        &self,
+        id: &str,
+        who: &Principal,
+        seq: i64,
+    ) -> Result<VersionView> {
+        let (_, row, _) = self.artifact_for(id, who, false).await?;
+        let v = self.version_of(&row, Some(seq)).await?;
+        Ok(self.version_view(&v, true, &mut HashMap::new()).await)
+    }
+
+    /// 某一版（不给是最新版）的文件清单。
+    pub async fn artifact_files(
+        &self,
+        id: &str,
+        who: &Principal,
+        version: Option<i64>,
+    ) -> Result<(i64, Vec<ArtifactFile>)> {
+        let (_, row, _) = self.artifact_for(id, who, false).await?;
+        let v = self.version_of(&row, version).await?;
+        Ok((v.seq, v.files))
+    }
+
+    /// 某一版里的一个文件（清单项；内容去 `media.blobs` 按哈希取）。
+    pub async fn artifact_file(
+        &self,
+        id: &str,
+        who: &Principal,
+        path: &str,
+        version: Option<i64>,
+    ) -> Result<(i64, ArtifactFile)> {
+        let (seq, files) = self.artifact_files(id, who, version).await?;
+        let f = files
+            .into_iter()
+            .find(|f| f.path == path)
+            .ok_or_else(|| Error::NotFound(format!("作品里没有文件 {path}")))?;
+        Ok((seq, f))
+    }
+
+    /// 某一版打成 zip：(版本号, 标题, zip)。
+    pub async fn artifact_archive(
+        &self,
+        id: &str,
+        who: &Principal,
+        version: Option<i64>,
+    ) -> Result<(i64, String, Vec<u8>)> {
+        let (page, row, _) = self.artifact_for(id, who, false).await?;
+        let v = self.version_of(&row, version).await?;
+        let mut files = Vec::with_capacity(v.files.len());
+        for f in v.files {
+            let data = self.media.read(&f.hash, None).await?;
+            files.push((f, data));
+        }
+        let zip = tokio::task::spawn_blocking(move || zip_files(files))
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))??;
+        Ok((v.seq, page.title, zip))
+    }
+
+    /// 换掉能力声明。
+    pub async fn declare_capabilities(
+        &self,
+        id: &str,
+        who: &Principal,
+        caps: &Value,
+    ) -> Result<ArtifactView> {
+        let (page, _, _) = self.artifact_for(id, who, true).await?;
+        let caps = normalize_capabilities(caps)?;
+        let row = self
+            .storage
+            .set_artifact_capabilities(id, &caps.to_string())
+            .await?;
+        let page = self.storage.page(id).await?.unwrap_or(page);
+        self.events.page(EventKind::Updated, page.clone());
+        let live = self.version_of(&row, None).await?;
+        Ok(self.artifact_view(&page, &row, &live).await)
+    }
+
+    // ---- 票据 ----
+
+    fn sign_ticket(&self, id: &str, seq: i64, viewer: &Viewer, exp: i64) -> String {
+        let v = viewer.code();
+        let sig = self.signer.mac_b64(&format!("art:{id}:{seq}:{v}:{exp}"));
+        format!("{id}.{seq}.{v}.{exp}.{sig}")
+    }
+
+    /// 宿主桥认运行时用的通道号：`HMAC(密钥, "chan:" + 票据)` 的前 32 个十六进制字符。
+    pub fn ticket_channel(&self, ticket: &str) -> String {
+        let mut h = self.signer.mac_hex(&format!("chan:{ticket}"));
+        h.truncate(32);
+        h
+    }
+
+    fn make_ticket(&self, id: &str, seq: i64, viewer: &Viewer, content_base: &str) -> Ticket {
+        let lim = self.artifacts.limits();
+        let exp = crate::signed::expiry(lim.ticket_ttl, crate::signed::now_secs());
+        let t = self.sign_ticket(id, seq, viewer, exp);
+        Ticket {
+            url: format!("{}/c/{t}/{INDEX}", content_base.trim_end_matches('/')),
+            channel: self.ticket_channel(&t),
+            version: seq,
+            expires_at: exp,
+        }
+    }
+
+    /// 给登录的人：作品某一版（不给是最新版）的内容票据。
+    pub async fn artifact_ticket(
+        &self,
+        id: &str,
+        who: &Principal,
+        version: Option<i64>,
+        content_base: &str,
+    ) -> Result<Ticket> {
+        let (_, row, _) = self.artifact_for(id, who, false).await?;
+        let v = self.version_of(&row, version).await?;
+        Ok(self.make_ticket(id, v.seq, &Viewer::User(who.user_id.clone()), content_base))
+    }
+
+    /// 公开分享里的作品（最新版）的票据。调用方已经验过分享和范围。
+    pub async fn share_ticket(
+        &self,
+        share: &Share,
+        page: &Page,
+        content_base: &str,
+    ) -> Result<(Ticket, ArtifactRow)> {
+        let row = self
+            .storage
+            .artifact(&page.id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("作品 {} 不存在", page.id)))?;
+        let t = self.make_ticket(
+            &page.id,
+            row.live_version,
+            &Viewer::Share(share.id.clone()),
+            content_base,
+        );
+        Ok((t, row))
+    }
+
+    /// 验票据：签名对、没过期、作品没被删；看的人是分享时分享没被撤销、作品在分享范围里（后两项结果缓存）。
+    pub async fn verify_ticket(
+        &self,
+        ticket: &str,
+    ) -> std::result::Result<TicketInfo, TicketError> {
+        let parts: Vec<&str> = ticket.split('.').collect();
+        let [id, seq, viewer, exp, sig] = parts[..] else {
+            return Err(TicketError::Bad);
+        };
+        let digits =
+            |s: &str| !s.is_empty() && s.len() <= 19 && s.bytes().all(|b| b.is_ascii_digit());
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(TicketError::Bad);
+        }
+        if !digits(seq) || !digits(exp) || seq.starts_with('0') || exp.starts_with('0') {
+            return Err(TicketError::Bad);
+        }
+        let v = Viewer::parse(viewer).ok_or(TicketError::Bad)?;
+        if !self
+            .signer
+            .check_b64(&format!("art:{id}:{seq}:{viewer}:{exp}"), sig)
+        {
+            return Err(TicketError::Bad);
+        }
+        let exp: i64 = exp.parse().map_err(|_| TicketError::Bad)?;
+        if exp <= crate::signed::now_secs() {
+            return Err(TicketError::Expired);
+        }
+        let info = TicketInfo {
+            artifact_id: id.to_string(),
+            seq: seq.parse().map_err(|_| TicketError::Bad)?,
+            viewer: v,
+            exp,
+        };
+        if !self.ticket_still_valid(&info).await {
+            return Err(TicketError::Revoked);
+        }
+        Ok(info)
+    }
+
+    async fn ticket_still_valid(&self, t: &TicketInfo) -> bool {
+        let key = (t.artifact_id.clone(), t.viewer.code());
+        let ttl = self.artifacts.limits().check_cache;
+        if let Some((at, ok)) = self.artifacts.checks.lock().unwrap().get(&key)
+            && at.elapsed() < ttl
+        {
+            return *ok;
+        }
+        let ok = self.check_viewer(t).await.unwrap_or(false);
+        let mut m = self.artifacts.checks.lock().unwrap();
+        if m.len() > 10_000 {
+            m.retain(|_, (at, _)| at.elapsed() < ttl);
+        }
+        m.insert(key, (Instant::now(), ok));
+        ok
+    }
+
+    async fn check_viewer(&self, t: &TicketInfo) -> Result<bool> {
+        let Some(page) = self.storage.page(&t.artifact_id).await? else {
+            return Ok(false);
+        };
+        if page.deleted_at.is_some() || page.kind != KIND {
+            return Ok(false);
+        }
+        match &t.viewer {
+            Viewer::User(_) => Ok(true),
+            Viewer::Share(sid) => {
+                let Some(share) = self.storage.share(sid).await? else {
+                    return Ok(false);
+                };
+                if share.revoked_at.is_some() {
+                    return Ok(false);
+                }
+                if share.page_id == page.id {
+                    return Ok(true);
+                }
+                Ok(share.include_children
+                    && self
+                        .storage
+                        .ancestors(&page.id)
+                        .await?
+                        .contains(&share.page_id))
+            }
+        }
+    }
+
+    // ---- 共享状态 ----
+
+    /// 读状态（以 prefix 开头的，按 key 排）。
+    pub async fn state_list(
+        &self,
+        id: &str,
+        who: &Principal,
+        prefix: &str,
+    ) -> Result<Vec<StateEntry>> {
+        let (_, row, _) = self.artifact_for(id, who, false).await?;
+        Self::require_declared(who, &row, "state")?;
+        self.state_entries(id, prefix).await
+    }
+
+    async fn state_entries(&self, id: &str, prefix: &str) -> Result<Vec<StateEntry>> {
+        let mut cache = HashMap::new();
+        let mut out = Vec::new();
+        for s in self.storage.state_list(id, prefix).await? {
+            out.push(state_view(self, s, &mut cache).await);
+        }
+        Ok(out)
+    }
+
+    /// 公开分享里读状态（作品声明了 state 才有）。调用方已经验过分享和范围。
+    pub async fn public_state_list(&self, page: &Page, prefix: &str) -> Result<Vec<StateEntry>> {
+        let row = self
+            .storage
+            .artifact(&page.id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("作品 {} 不存在", page.id)))?;
+        if !declared(&row.capabilities, "state") {
+            return Err(Error::NotFound(format!("作品 {} 没有共享状态", page.id)));
+        }
+        self.state_entries(&page.id, prefix).await
+    }
+
+    pub async fn state_get(&self, id: &str, who: &Principal, key: &str) -> Result<StateEntry> {
+        let (_, row, _) = self.artifact_for(id, who, false).await?;
+        Self::require_declared(who, &row, "state")?;
+        let s = self
+            .storage
+            .state_get(id, key)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("状态里没有 {key}")))?;
+        Ok(state_view(self, s, &mut HashMap::new()).await)
+    }
+
+    /// 写一个键。if_rev 给了要对上（0 = 必须还不存在），对不上 409 `rev_conflict`（带 current）。
+    pub async fn state_set(
+        &self,
+        id: &str,
+        who: &Principal,
+        key: &str,
+        value: &Value,
+        if_rev: Option<i64>,
+    ) -> Result<StateEntry> {
+        let (page, row, role) = self.artifact_for(id, who, false).await?;
+        Self::take_part(who, role)?;
+        Self::require_declared(who, &row, "state")?;
+        check_key(key)?;
+        let lim = self.artifacts.limits();
+        let raw = value.to_string();
+        if raw.len() > lim.state_value_max {
+            return Err(too_large(format!(
+                "状态的值太大了（序列化后最多 {} KB）",
+                lim.state_value_max >> 10
+            )));
+        }
+        let out = self
+            .storage
+            .state_put(
+                id,
+                StateWrite {
+                    key: key.to_string(),
+                    value: raw,
+                    if_rev,
+                    by: Some(who.user_id.clone()),
+                    max_keys: lim.state_max_keys,
+                    max_bytes: lim.state_max_bytes,
+                },
+            )
+            .await?;
+        match out {
+            StateOutcome::Done(Some(s)) => {
+                let e = state_view(self, s, &mut HashMap::new()).await;
+                self.emit_state(&page, &e.key, e.rev, Some(&e.value), who);
+                Ok(e)
+            }
+            StateOutcome::Done(None) => Err(Error::Internal("写状态没有结果".into())),
+            StateOutcome::Conflict(cur) => Err(self.rev_conflict(key, cur).await),
+        }
+    }
+
+    /// 删一个键（本来就没有也算成功）。
+    pub async fn state_delete(
+        &self,
+        id: &str,
+        who: &Principal,
+        key: &str,
+        if_rev: Option<i64>,
+    ) -> Result<()> {
+        let (page, row, role) = self.artifact_for(id, who, false).await?;
+        Self::take_part(who, role)?;
+        Self::require_declared(who, &row, "state")?;
+        check_key(key)?;
+        match self.storage.state_delete(id, key, if_rev).await? {
+            StateOutcome::Done(Some(s)) => {
+                self.emit_state(&page, key, s.rev, None, who);
+                Ok(())
+            }
+            StateOutcome::Done(None) => Ok(()),
+            StateOutcome::Conflict(cur) => Err(self.rev_conflict(key, cur).await),
+        }
+    }
+
+    async fn rev_conflict(&self, key: &str, cur: Option<StateRow>) -> Error {
+        let current = match cur {
+            Some(s) => Some(state_view(self, s, &mut HashMap::new()).await),
+            None => None,
+        };
+        let msg = match &current {
+            Some(c) => format!("状态 {key} 已经被改过（现在是 rev {}）", c.rev),
+            None => format!("状态 {key} 现在不存在"),
+        };
+        Error::coded(409, "rev_conflict", msg, json!({ "current": current }))
+    }
+
+    /// `artifact.state` 事件：值序列化后 ≤ 8 KB 才带；删除时带 `deleted: true`。
+    fn emit_state(&self, page: &Page, key: &str, rev: i64, value: Option<&Value>, who: &Principal) {
+        let mut data = json!({
+            "page_id": page.id,
+            "key": key,
+            "rev": rev,
+            "by": { "id": who.user_id, "name": who.name, "kind": who.kind },
+        });
+        match value {
+            Some(v) if v.to_string().len() <= 8 << 10 => data["value"] = v.clone(),
+            Some(_) => {}
+            None => data["deleted"] = json!(true),
+        }
+        self.events.emit(Event {
+            workspace_id: page.workspace_id.clone(),
+            name: "artifact.state",
+            data,
+            user_id: None,
+        });
+    }
+
+    // ---- 资源 ----
+
+    /// 页面上传的资源：存进文件表，记 file_refs(作品, 文件)。
+    pub async fn upload_asset(
+        &self,
+        id: &str,
+        who: &Principal,
+        name: &str,
+        data: Vec<u8>,
+    ) -> Result<AssetView> {
+        let (page, row, role) = self.artifact_for(id, who, false).await?;
+        Self::take_part(who, role)?;
+        Self::require_declared(who, &row, "assets")?;
+        if data.len() > self.media.max_upload {
+            return Err(too_large(format!(
+                "文件太大（最多 {} MB）",
+                self.media.max_upload >> 20
+            )));
+        }
+        let up = self
+            .media
+            .upload(&page.workspace_id, who, name, data)
+            .await?;
+        self.storage.add_file_refs(id, vec![up.id.clone()]).await?;
+        Ok(AssetView {
+            url: format!("{RESERVED}files/{}/{}", up.id, pct_segment(&up.name)),
+            id: up.id,
+            name: up.name,
+            size: up.size,
+            mime: up.mime,
+        })
+    }
+
+    /// 作品上传过的资源（file_refs 里有）：文件信息。
+    pub async fn artifact_asset(&self, artifact_id: &str, file_id: &str) -> Result<FileRow> {
+        if !self.storage.page_uses_file(artifact_id, file_id).await? {
+            return Err(Error::NotFound(format!("文件 {file_id} 不存在")));
+        }
+        self.storage
+            .file(file_id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))
+    }
+}
+
+/// 作品最新版 index.html 里给人看的字（最多 10 万字）。
+pub(crate) async fn artifact_text(
+    storage: &dyn crate::Storage,
+    blobs: &dyn crate::BlobStore,
+    id: &str,
+) -> Result<String> {
+    let Some(row) = storage.artifact(id).await? else {
+        return Ok(String::new());
+    };
+    let Some(v) = storage.artifact_version(id, row.live_version).await? else {
+        return Ok(String::new());
+    };
+    let Some(f) = v.files.iter().find(|f| f.path == INDEX) else {
+        return Ok(String::new());
+    };
+    let Some(data) = blobs.get(&f.hash).await? else {
+        return Ok(String::new());
+    };
+    let html = String::from_utf8_lossy(&data).into_owned();
+    tokio::task::spawn_blocking(move || html_text(&html, 100_000))
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))
+}
+
+fn version_conflict(base: i64, live: i64) -> Error {
+    Error::coded(
+        409,
+        "version_conflict",
+        format!("base_version {base} 不是最新版（最新是 v{live}），先读最新版再改"),
+        json!({ "live_version": live }),
+    )
+}
+
+fn clean_label(l: Option<String>) -> Option<String> {
+    l.map(|s| s.trim().chars().take(200).collect::<String>())
+        .filter(|s| !s.is_empty())
+}
+
+/// 地址里的一段：只留网址安全的字符，别的按百分号编码。
+pub fn pct_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths() {
+        for ok in [
+            "index.html",
+            "js/app.js",
+            "a b/c.txt",
+            "数据/表.json",
+            "..a/b",
+        ] {
+            assert!(check_path(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "", "/x", "x/", "../x", "a/../b", "a//b", "./a", "a\\b", "__oaa/x", "a\u{1}b",
+        ] {
+            assert!(check_path(bad).is_err(), "{bad}");
+        }
+        assert!(check_path(&"a".repeat(513)).is_err());
+    }
+
+    #[test]
+    fn edits() {
+        let e = |o: &str, n: &str| TextEdit {
+            old_text: o.into(),
+            new_text: n.into(),
+        };
+        assert_eq!(
+            apply_edits("a b c", &[e("b", "B"), e("B c", "x")]).unwrap(),
+            "a x"
+        );
+        let err = apply_edits("aa b", &[e("b", "c"), e("a", "x")]).unwrap_err();
+        assert_eq!(err.code(), "edit_not_applied");
+        match err {
+            Error::Coded { extra, .. } => {
+                assert_eq!(extra, json!({ "index": 1, "reason": "ambiguous" }))
+            }
+            _ => unreachable!(),
+        }
+        // 重叠的也算两处
+        assert!(apply_edits("aaa", &[e("aa", "b")]).is_err());
+        match apply_edits("x", &[e("y", "z")]).unwrap_err() {
+            Error::Coded { extra, .. } => assert_eq!(extra["reason"], "not_found"),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn html() {
+        let h = "<!DOCTYPE html><html><head><title> 投票 &amp; 报名 </title><style>.a{}</style></head>\
+<body><h1>你好</h1><!-- 注释 --><script>var x = '<b>';</script><p>世界 &lt;3</p></body></html>";
+        assert_eq!(html_title(h).as_deref(), Some("投票 & 报名"));
+        assert_eq!(html_text(h, 1000), "投票 & 报名 你好 世界 <3");
+        assert_eq!(html_text("纯文字", 1000), "纯文字");
+        assert_eq!(html_text("ab <b>cd", 3), "ab ");
+    }
+
+    #[test]
+    fn caps_and_mime() {
+        assert_eq!(
+            normalize_capabilities(&json!(["state", "user"])).unwrap(),
+            json!({ "state": {}, "user": {} })
+        );
+        assert_eq!(
+            normalize_capabilities(&json!({ "state": true, "user": false })).unwrap(),
+            json!({ "state": {} })
+        );
+        assert!(normalize_capabilities(&json!({ "nope": {} })).is_err());
+        assert_eq!(mime_for("index.html"), "text/html; charset=utf-8");
+        assert_eq!(mime_for("a.png"), "image/png");
+        assert!(mime_for("data.json").starts_with("application/json"));
+        assert_eq!(mime_for("x.unknownext"), "application/octet-stream");
+    }
+
+    #[test]
+    fn zip_roundtrip() {
+        let lim = Limits::default();
+        let f = |p: &str| ArtifactFile {
+            path: p.into(),
+            size: 1,
+            mime: mime_for(p),
+            hash: String::new(),
+        };
+        let z = zip_files(vec![
+            (f("site/index.html"), b"<h1>x</h1>".to_vec()),
+            (f("site/a/b.png"), vec![1, 2, 3]),
+        ])
+        .unwrap();
+        let got = unzip(&z, &lim, 1 << 20).unwrap();
+        let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["index.html", "a/b.png"]);
+        assert_eq!(got[1].1, vec![1, 2, 3]);
+        let lim = Limits {
+            max_total: 5,
+            ..lim
+        };
+        assert!(unzip(&z, &lim, 1 << 20).is_err());
+    }
+}

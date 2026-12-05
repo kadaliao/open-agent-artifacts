@@ -39,6 +39,7 @@ tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 tokio-tungstenite = "0.30.0"
 postgres = "0.19.14"
+zip = { version = "9.4.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
 brotli = "9.1.3"

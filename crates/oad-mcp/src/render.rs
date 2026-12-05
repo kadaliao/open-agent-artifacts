@@ -64,10 +64,10 @@ pub fn render_search(lang: Lang, q: &str, hits: &[oad_core::search::SearchResult
     }
     let mut s = tr!(lang, "找到 {n} 条：\n", n = hits.len());
     for h in hits {
-        let kind = if h.kind == "row" {
-            tr!(lang, "（数据库的行）")
-        } else {
-            String::new()
+        let kind = match h.kind {
+            "row" => tr!(lang, "（数据库的行）"),
+            "artifact" => tr!(lang, "（作品）"),
+            _ => String::new(),
         };
         let t = if h.title.trim().is_empty() {
             tr!(lang, "无标题")
@@ -129,10 +129,10 @@ pub fn render_tree(lang: Lang, pages: &[Page], root: Option<&str>) -> String {
                 .as_deref()
                 .map(|i| format!("{i} "))
                 .unwrap_or_default();
-            let kind = if p.kind == "database" {
-                tr!(lang, "［数据库］")
-            } else {
-                String::new()
+            let kind = match p.kind.as_str() {
+                "database" => tr!(lang, "［数据库］"),
+                "artifact" => tr!(lang, "［作品］"),
+                _ => String::new(),
             };
             out.push_str(&tr!(
                 lang,
@@ -265,6 +265,14 @@ fn anchor_text(lang: Lang, t: &ThreadView) -> String {
             };
             if let Some(q) = a.quote.as_deref().filter(|q| !q.is_empty()) {
                 s.push_str(&quote(lang, &excerpt(q, 60)));
+            }
+            // 作品上的评论：页面给的锚点数据，一行 JSON
+            if let Some(d) = &a.data {
+                s.push_str(&tr!(
+                    lang,
+                    " · 锚点 {data}",
+                    data = excerpt(&d.to_string(), 200)
+                ));
             }
             s
         }

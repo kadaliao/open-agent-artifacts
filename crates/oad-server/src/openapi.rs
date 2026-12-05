@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi, ToSchema};
 
-/// 统一的错误：`{ error: { code, message } }`。message 按调用者的语言（中文 / 英文）。
+/// 统一的错误：`{ error: { code, message, ... } }`。message 按调用者的语言（中文 / 英文）。
+/// 有些错误带更多字段，和 code、message 放在一起：`version_conflict` 带 `live_version`；
+/// `edit_not_applied` 带 `index`（第几段，从 0 数）和 `reason`（`not_found` / `ambiguous`）；
+/// `rev_conflict` 带 `current`（现在的 StateEntry 或 null）；`capability_not_declared` 带 `capability`。
 #[derive(Serialize, ToSchema)]
 pub struct ErrorBody {
     pub error: ErrorInfo,
@@ -20,7 +23,10 @@ pub struct ErrorInfo {
 }
 
 /// 错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
-/// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500。
+/// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
+/// 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
+/// capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
+/// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -34,6 +40,12 @@ pub enum ErrorCode {
     TooManyRequests,
     BadGateway,
     Internal,
+    VersionConflict,
+    EditNotApplied,
+    RevConflict,
+    CapabilityNotDeclared,
+    NotADocument,
+    ForbiddenOrigin,
 }
 
 /// 正文的节点树（和编辑器的 ProseMirror JSON 一样）：`{ type, attrs?, content?, text?, marks? }`。
@@ -222,6 +234,21 @@ fn webhooks() -> Value {
         "SSE：给本人的通知（收件箱）",
         json!({ "type": "object" }),
     );
+    let by = json!({ "type": "object", "properties": {
+        "id": { "type": "string" }, "name": { "type": "string" }, "kind": { "type": "string" } } });
+    add(
+        "artifact.version",
+        "SSE：作品发了新版本（发布、改、恢复）",
+        json!({ "type": "object", "properties": {
+        "page_id": { "type": "string" }, "seq": { "type": "integer" }, "author": by } }),
+    );
+    add(
+        "artifact.state",
+        "SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true",
+        json!({ "type": "object", "properties": {
+        "page_id": { "type": "string" }, "key": { "type": "string" }, "rev": { "type": "integer" },
+        "value": {}, "deleted": { "type": "boolean" }, "by": by } }),
+    );
     add(
         "resync",
         "SSE：落下了事件，重新拉列表",
@@ -249,6 +276,19 @@ pub struct AgentNotification {
     pub quote: Option<String>,
     /// 一段可以直接当消息发给 Agent 的话（按 Agent 的语言）
     pub prompt: String,
+    /// 评论在作品上时才有：作品编号和最新版本号
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<NoteArtifact>,
+    /// 评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub anchor: Option<Value>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NoteArtifact {
+    pub id: String,
+    pub live_version: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -282,7 +322,7 @@ pub struct NoteComment {
     ),
     servers((url = "/api/v1")),
     modifiers(&Security, &RateHeaders),
-    components(schemas(ErrorBody, ErrorInfo, ErrorCode, DocNode, DocMark, AgentNotification, NoteAgent, NotePage, NoteComment))
+    components(schemas(ErrorBody, ErrorInfo, ErrorCode, DocNode, DocMark, AgentNotification, NoteAgent, NotePage, NoteComment, NoteArtifact))
 )]
 pub struct ApiDoc;
 
@@ -291,6 +331,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut api = ApiDoc::openapi();
     for part in [
         crate::api::Doc::openapi(),
+        crate::artifacts::Doc::openapi(),
         crate::collab::Doc::openapi(),
         crate::files::Doc::openapi(),
         crate::dbs::Doc::openapi(),
@@ -329,6 +370,7 @@ fn tidy(v: &mut Value) {
         "410" => "已失效",
         "413" => "太大",
         "416" => "Range 不对",
+        "422" => "没改成",
         "429" => "请求太多",
         "502" => "外部网站出错",
         _ => "响应",

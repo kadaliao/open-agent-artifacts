@@ -35,6 +35,23 @@
 > 签名的密钥第一次启动时随机生成、存在数据库里（多租户每个租户一把）。想让已经发出去的签名地址全部作废：删掉 `settings` 表里的
 > `url_signing_key` 再重启。
 
+## 作品
+
+作品（artifact）是用户或 Agent 发布的网页（HTML 等一组文件）。用户写的 HTML 一律在沙箱 iframe 里跑（不透明源），
+内容从 `/c/{票据}/…` 给出，带严格的 CSP。
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `OAD_CONTENT_URL` | 无 | 作品内容用的独立域名，如 `https://usercontent.example.com`（只写协议和主机）。设了以后，这个域名上只服务 `/c/…` 和 `/healthz`，应用域名上的 `/c/…` 返回 404。要同时设 `OAD_PUBLIC_URL`，两者域名不能相同；多租户模式暂不支持。不设就用应用自己的域名（内容照样在沙箱里，靠 CSP `sandbox` 隔离） |
+| `OAD_CONTENT_CSP_SOURCES` | 见说明 | 作品页面能从哪里加载脚本、样式、字体，逗号分隔，追加在默认的 `https://cdnjs.cloudflare.com`、`https://cdn.jsdelivr.net`、`https://unpkg.com`、`https://cdn.tailwindcss.com` 后面（字体另外允许 Google Fonts）。写 `none` 清掉默认的，比如 `none,https://cdn.example.com` 只留自己的 |
+| `OAD_CONTENT_TICKET_TTL` | `43200` | 内容票据（`/c/{票据}/` 里那段）的有效期，秒。网页会在过期前换新的 |
+| `OAD_ARTIFACT_MAX_MB` | `64` | 作品一个版本所有文件合计的上限（MB）。单个文件的上限是 `OAD_MAX_UPLOAD_MB` |
+| `OAD_STATE_MAX_MB` | `32` | 一个作品的共享状态合计的上限（MB）。单个值最多 256 KB、一个作品最多 10000 个键 |
+
+> [!TIP]
+> 对外服务时建议配 `OAD_CONTENT_URL`：用户的 HTML 和应用不同域名，即使浏览器的沙箱有漏洞也碰不到应用的 cookie。
+> 两个域名都指向同一个服务；反向代理要把内容域名也转过来。
+
 ## 存储
 
 | 变量 | 默认 | 说明 |

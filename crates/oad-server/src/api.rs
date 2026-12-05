@@ -45,6 +45,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/sync/{page_id}", get(sync::handler))
         .merge(crate::collab::routes())
+        .merge(crate::artifacts::routes())
         .merge(crate::files::routes())
         .merge(crate::dbs::routes())
         .merge(crate::history::routes())

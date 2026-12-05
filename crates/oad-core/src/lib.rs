@@ -2,6 +2,7 @@
 //!
 //! 可替换的部分是 trait：[`Storage`]（首版 SQLite）、[`AuthProvider`]（内置账号 / 可信请求头 / 不登录）。
 pub mod agents;
+pub mod artifacts;
 pub mod auth;
 pub mod blob;
 pub mod comments;
@@ -49,6 +50,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub const DEFAULT_WORKSPACE: &str = "默认工作区";
+
+/// 对作品做文档的操作。
+pub fn not_a_document(id: &str) -> Error {
+    Error::coded(
+        409,
+        "not_a_document",
+        format!("{id} 是作品，不是文档：用 /artifacts/{id}（MCP 用 read_artifact）"),
+        serde_json::Value::Null,
+    )
+}
 const LOCAL_USER_EMAIL: &str = "local@localhost";
 
 /// 文件和链接解析的配置。
@@ -156,6 +167,8 @@ pub struct Core {
     signup: std::sync::atomic::AtomicU8,
     /// 签文件地址（`?exp=&sig=`）的密钥，见 [`signed`]。
     pub signer: signed::UrlSigner,
+    /// 作品的限制、票据校验的缓存，见 [`artifacts`]。
+    pub artifacts: artifacts::Artifacts,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -266,6 +279,7 @@ impl Core {
         let (search, index_sink) = search::SearchService::start(
             media_cfg.search_dir.as_deref(),
             storage.clone(),
+            media_cfg.blobs.clone(),
             events.subscribe(),
             async move {
                 let _ = stop_rx.wait_for(|s| *s).await;
@@ -288,6 +302,7 @@ impl Core {
             timezone: tz::server_tz(),
             signup: std::sync::atomic::AtomicU8::new(members::SignupMode::from_env() as u8),
             signer,
+            artifacts: Default::default(),
         });
         tokio::spawn(notes.run(Box::pin(core.on_shutdown())));
         core.spawn_trash_purger();
@@ -387,6 +402,15 @@ impl Core {
         Ok((page, role))
     }
 
+    /// 文档页面（作品不是：409 `not_a_document`，作品用 `/artifacts/{id}`）。
+    pub async fn doc_for(&self, id: &str, who: &Principal, write: bool) -> Result<(Page, Role)> {
+        let (page, role) = self.page_for(id, who, write).await?;
+        if page.kind == artifacts::KIND {
+            return Err(not_a_document(id));
+        }
+        Ok((page, role))
+    }
+
     pub async fn list_pages(&self, workspace_id: &str, who: &Principal) -> Result<Vec<Page>> {
         self.require(workspace_id, who, false).await?;
         self.storage.pages(workspace_id).await
@@ -475,7 +499,7 @@ impl Core {
 
     /// 正文（节点树）和当前版本。
     pub async fn content(&self, id: &str, who: &Principal) -> Result<(Node, Vec<u8>)> {
-        self.page_for(id, who, false).await?;
+        self.doc_for(id, who, false).await?;
         self.hub.content(id).await
     }
 
@@ -486,7 +510,7 @@ impl Core {
         who: &Principal,
         limit: Option<usize>,
     ) -> Result<(Node, usize, Vec<u8>)> {
-        self.page_for(id, who, false).await?;
+        self.doc_for(id, who, false).await?;
         self.hub.content_head(id, limit).await
     }
 
@@ -499,7 +523,7 @@ impl Core {
         doc: Node,
         base: Option<Vec<u8>>,
     ) -> Result<()> {
-        self.page_for(id, who, true).await?;
+        self.doc_for(id, who, true).await?;
         let w = Writer {
             principal: who.clone(),
             block: None,
@@ -523,7 +547,7 @@ impl Core {
 
     /// 当前版本（写完之后给 Agent 接着改用）。
     pub async fn version(&self, id: &str, who: &Principal) -> Result<Vec<u8>> {
-        self.page_for(id, who, false).await?;
+        self.doc_for(id, who, false).await?;
         self.hub.version(id).await
     }
 
@@ -534,7 +558,7 @@ impl Core {
         block_id: &str,
         who: &Principal,
     ) -> Result<(Node, Vec<u8>)> {
-        self.page_for(id, who, false).await?;
+        self.doc_for(id, who, false).await?;
         let b = block_id.to_string();
         let (node, version) = self.hub.block(id, &b).await?;
         let node = node.ok_or_else(|| Error::NotFound(format!("找不到块 {block_id}")))?;
@@ -550,7 +574,7 @@ impl Core {
         nodes: Vec<Node>,
         base: Option<Vec<u8>>,
     ) -> Result<Vec<String>> {
-        self.page_for(id, who, true).await?;
+        self.doc_for(id, who, true).await?;
         let b = block_id.to_string();
         let w = Writer {
             principal: who.clone(),
@@ -578,7 +602,7 @@ impl Core {
         who: &Principal,
         nodes: Vec<Node>,
     ) -> Result<Vec<String>> {
-        self.page_for(id, who, true).await?;
+        self.doc_for(id, who, true).await?;
         let w = Writer {
             principal: who.clone(),
             block: after.clone(),
@@ -598,7 +622,7 @@ impl Core {
     }
 
     pub async fn delete_block(&self, id: &str, block_id: &str, who: &Principal) -> Result<()> {
-        self.page_for(id, who, true).await?;
+        self.doc_for(id, who, true).await?;
         let b = block_id.to_string();
         let w = Writer {
             principal: who.clone(),
@@ -619,7 +643,7 @@ impl Core {
         base: Option<Vec<u8>>,
         ops: Vec<BlockOp>,
     ) -> Result<Vec<Vec<String>>> {
-        self.page_for(id, who, true).await?;
+        self.doc_for(id, who, true).await?;
         if ops.is_empty() {
             return Err(Error::BadRequest("ops 是空的".into()));
         }

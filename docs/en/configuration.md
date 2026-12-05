@@ -36,6 +36,23 @@ An empty value counts as unset. The tables list every `OAD_*` variable the code 
 > The signing key is generated at first start and stored in the database (one per tenant). To revoke every signed URL already handed out,
 > delete `url_signing_key` from the `settings` table and restart.
 
+## Artifacts
+
+Artifacts are web pages (HTML and other files) published by users or agents. User HTML always runs in a sandboxed iframe
+(opaque origin); content is served from `/c/{ticket}/…` with a strict CSP.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `OAD_CONTENT_URL` | none | A separate domain for artifact content, e.g. `https://usercontent.example.com` (scheme and host only). When set, that domain serves only `/c/…` and `/healthz`, and `/c/…` on the app domain returns 404. Requires `OAD_PUBLIC_URL` with a different domain; not supported in multi-tenant mode yet. When unset, the app's own domain is used (content still runs sandboxed, isolated by the CSP `sandbox`) |
+| `OAD_CONTENT_CSP_SOURCES` | see description | Where artifact pages may load scripts, styles and fonts from, comma-separated, added to the defaults `https://cdnjs.cloudflare.com`, `https://cdn.jsdelivr.net`, `https://unpkg.com`, `https://cdn.tailwindcss.com` (fonts may also come from Google Fonts). `none` clears the defaults, e.g. `none,https://cdn.example.com` keeps only your own |
+| `OAD_CONTENT_TICKET_TTL` | `43200` | Lifetime in seconds of content tickets (the part after `/c/`). The web app fetches a new one before it expires |
+| `OAD_ARTIFACT_MAX_MB` | `64` | Limit on the total size of all files in one artifact version (MB). The per-file limit is `OAD_MAX_UPLOAD_MB` |
+| `OAD_STATE_MAX_MB` | `32` | Limit on the total shared state of one artifact (MB). A single value is at most 256 KB, and an artifact has at most 10000 keys |
+
+> [!TIP]
+> When serving others, set `OAD_CONTENT_URL`: user HTML then lives on a different domain from the app, so even a browser sandbox bug
+> can't reach the app's cookies. Point both domains at the same server, and have the reverse proxy forward the content domain too.
+
 ## Storage
 
 | Variable | Default | Meaning |

@@ -151,6 +151,11 @@ async fn lookup(s: &AppState, path: &str, headers: &HeaderMap) -> Option<Respons
     Some(embedded(find(path)?, headers).await)
 }
 
+/// 网页构建产物里的一个文件（作品的运行时、宿主桥用）；没有是 None。
+pub(crate) async fn asset(s: &AppState, path: &str, headers: &HeaderMap) -> Option<Response> {
+    lookup(s, path, headers).await
+}
+
 pub async fn serve(State(s): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path == "api" || path.starts_with("api/") {

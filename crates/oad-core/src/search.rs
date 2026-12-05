@@ -30,7 +30,7 @@ pub struct SearchResult {
     pub block_id: Option<String>,
     pub title: String,
     pub snippet: String,
-    /// page / database / row
+    /// page / database / row / artifact
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -71,6 +71,7 @@ impl SearchService {
     pub fn start(
         dir: Option<&Path>,
         storage: Arc<dyn Storage>,
+        blobs: Arc<dyn crate::BlobStore>,
         events: broadcast::Receiver<crate::Event>,
         stop: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> Result<(Arc<SearchService>, mpsc::UnboundedSender<String>)> {
@@ -84,7 +85,15 @@ impl SearchService {
         });
         // 同步中心那一路：页面 id
         let (ptx, prx) = mpsc::unbounded_channel::<String>();
-        tokio::spawn(run(svc.clone(), storage, rx, prx, events, Box::pin(stop)));
+        tokio::spawn(run(
+            svc.clone(),
+            storage,
+            blobs,
+            rx,
+            prx,
+            events,
+            Box::pin(stop),
+        ));
         Ok((svc, ptx))
     }
 
@@ -171,6 +180,8 @@ fn row_text(schema: &oad_db::schema::Schema, row: &DbRow) -> (String, String) {
 struct Ctx {
     svc: Arc<SearchService>,
     storage: Arc<dyn Storage>,
+    /// 读作品的 index.html
+    blobs: Arc<dyn crate::BlobStore>,
 }
 
 impl Ctx {
@@ -189,6 +200,26 @@ impl Ctx {
         };
         // 先记版本、再读正文：读到的只会更新
         let at = page.updated_at;
+        // 作品：标题 + 最新版 index.html 里的字，一条
+        if page.kind == crate::artifacts::KIND {
+            self.svc.blocks.lock().unwrap().remove(id);
+            let text = crate::artifacts::artifact_text(&*self.storage, &*self.blobs, id)
+                .await
+                .unwrap_or_default();
+            let ops = vec![
+                Op::DeletePage(id.into()),
+                Op::Put(Doc {
+                    page_id: id.into(),
+                    block_id: None,
+                    db_id: None,
+                    workspace_id: page.workspace_id.clone(),
+                    kind: Kind::Page,
+                    title: page.title.clone(),
+                    text,
+                }),
+            ];
+            return Ok((ops, Some(at)));
+        }
         let log = self.storage.load_doc(id).await?;
         let node = tokio::task::spawn_blocking(move || -> Result<Node> {
             let doc = PageDoc::new(oad_doc::server_client_id());
@@ -418,12 +449,17 @@ impl Ctx {
 async fn run(
     svc: Arc<SearchService>,
     storage: Arc<dyn Storage>,
+    blobs: Arc<dyn crate::BlobStore>,
     mut rx: mpsc::UnboundedReceiver<Job>,
     mut prx: mpsc::UnboundedReceiver<String>,
     mut events: broadcast::Receiver<crate::Event>,
     mut stop: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
 ) {
-    let ctx = Ctx { svc, storage };
+    let ctx = Ctx {
+        svc,
+        storage,
+        blobs,
+    };
     let mut pages: HashSet<String> = HashSet::new();
     let mut dbs: HashMap<String, bool> = HashMap::new();
     match ctx.catch_up().await {
@@ -584,10 +620,10 @@ impl Core {
                 block_id: h.block_id,
                 title: p.title,
                 snippet: h.snippet,
-                kind: if p.kind == "database" {
-                    "database"
-                } else {
-                    h.kind.as_str()
+                kind: match p.kind.as_str() {
+                    "database" => "database",
+                    crate::artifacts::KIND => "artifact",
+                    _ => h.kind.as_str(),
                 },
                 icon: p.icon.clone(),
                 score: h.score,

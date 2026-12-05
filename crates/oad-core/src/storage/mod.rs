@@ -315,4 +315,41 @@ pub trait Storage: Send + Sync + 'static {
     async fn set_db_schema(&self, db_id: &str, w: SchemaWrite, by: &str) -> Result<i64>;
     async fn db_schema_op(&self, db_id: &str, seq: i64) -> Result<Option<SchemaOpRow>>;
     async fn set_db_views(&self, db_id: &str, views: serde_json::Value) -> Result<()>;
+
+    // 作品
+    /// 建作品：一个 kind = artifact 的页面 + 第 1 版（能力声明不给就是 `{}`）。
+    async fn create_artifact(
+        &self,
+        page: NewPage,
+        v: NewArtifactVersion,
+    ) -> Result<(Page, ArtifactRow, ArtifactVersion)>;
+    async fn artifact(&self, page_id: &str) -> Result<Option<ArtifactRow>>;
+    /// 发新版本（成为最新版）。base 给了而不是最新版：409 `version_conflict`（带 live_version），什么也不写。
+    /// 顺带更新 pages.updated_at。作品在回收站里报不存在。
+    async fn add_artifact_version(
+        &self,
+        page_id: &str,
+        base: Option<i64>,
+        v: NewArtifactVersion,
+    ) -> Result<(ArtifactRow, ArtifactVersion)>;
+    /// 新的在前。
+    async fn artifact_versions(&self, page_id: &str) -> Result<Vec<ArtifactVersion>>;
+    async fn artifact_version(&self, page_id: &str, seq: i64) -> Result<Option<ArtifactVersion>>;
+    /// 换掉能力声明（JSON 原文）。
+    async fn set_artifact_capabilities(&self, page_id: &str, caps: &str) -> Result<ArtifactRow>;
+    // 作品的共享状态
+    async fn state_get(&self, page_id: &str, key: &str) -> Result<Option<StateRow>>;
+    /// 以 prefix 开头的（空串是全部），按 key 排。
+    async fn state_list(&self, page_id: &str, prefix: &str) -> Result<Vec<StateRow>>;
+    /// 写一个键（rev 加一）。超过键数、总字节数上限：413 `too_large`。
+    async fn state_put(&self, page_id: &str, w: StateWrite) -> Result<StateOutcome>;
+    /// 删一个键；if_rev 给了要对上（0 = 必须不存在）。
+    async fn state_delete(
+        &self,
+        page_id: &str,
+        key: &str,
+        if_rev: Option<i64>,
+    ) -> Result<StateOutcome>;
+    /// 分享（按编号，撤销了的也给）。
+    async fn share(&self, id: &str) -> Result<Option<Share>>;
 }

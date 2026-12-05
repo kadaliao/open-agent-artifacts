@@ -22,6 +22,15 @@ pub enum Error {
     Storage(String),
     #[error("内部错误：{0}")]
     Internal(String),
+    /// 带自己的错误码和附加字段的错误（作品的版本冲突、改不上、状态冲突、超限、没声明能力……）。
+    /// `status` 是 HTTP 状态码，`extra` 是要并进 `{ error: {...} }` 里的字段（JSON 对象，没有就是 null）。
+    #[error("{message}")]
+    Coded {
+        status: u16,
+        code: &'static str,
+        message: String,
+        extra: serde_json::Value,
+    },
 }
 
 impl Error {
@@ -36,6 +45,22 @@ impl Error {
             Error::Gone(_) => "gone",
             Error::BadGateway(_) => "bad_gateway",
             Error::Storage(_) | Error::Internal(_) => "internal",
+            Error::Coded { code, .. } => code,
+        }
+    }
+
+    /// 带错误码的错误（附加字段 extra 是 JSON 对象或 null）。
+    pub fn coded(
+        status: u16,
+        code: &'static str,
+        message: impl Into<String>,
+        extra: serde_json::Value,
+    ) -> Error {
+        Error::Coded {
+            status,
+            code,
+            message: message.into(),
+            extra,
         }
     }
 }
