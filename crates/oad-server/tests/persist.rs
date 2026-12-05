@@ -54,7 +54,8 @@ async fn compaction() {
     let hub = HubConfig {
         flush_window: Duration::from_millis(1),
         compact_after: 5,
-        idle_unload: Duration::from_millis(300),
+        // 空闲从最后一次改动算起：太短的话，机器忙时改完到读日志之间就卸载（顺带压缩掉剩下的增量）
+        idle_unload: Duration::from_secs(2),
         ..HubConfig::default()
     };
     let c = http();
