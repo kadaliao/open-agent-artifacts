@@ -1,0 +1,62 @@
+// 作品（M1）的真服务器验收：起一个本地登录模式的服务器（管理员 + 邀请来的第二个人 + 一个 agent），
+// 网页用 apps/web/dist。先 `pnpm --filter @open-agent-docs/web build`。
+// 有编好的二进制：OAD_BIN=/path/to/open-agent-docs，省掉 cargo run。
+// 本机没装 Playwright 自带的 Chromium 时用系统的 Chrome（OAA_E2E_CHANNEL 可以指定）。
+import { defineConfig, devices } from '@playwright/test'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from '@playwright/test'
+
+const port = Number(process.env.OAD_PORT ?? 18871)
+const baseURL = `http://127.0.0.1:${port}`
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const bin = process.env.OAD_BIN ? `"${process.env.OAD_BIN}"` : 'cargo run -q -p oad-bin --'
+
+const bundled = (() => {
+  try {
+    return existsSync(chromium.executablePath())
+  } catch {
+    return false
+  }
+})()
+const channel = process.env.OAA_E2E_CHANNEL ?? (bundled ? undefined : 'chrome')
+
+export const ADMIN = { email: 'admin@example.com', password: 'admin-password-1', name: '管理员' }
+
+export default defineConfig({
+  testDir: './e2e-artifacts',
+  timeout: 120_000,
+  fullyParallel: false,
+  workers: 1,
+  reporter: [['list']],
+  use: {
+    baseURL,
+    ...devices['Desktop Chrome'],
+    channel,
+    viewport: { width: 1320, height: 900 },
+    headless: true,
+    serviceWorkers: 'block',
+    locale: 'zh-CN',
+  },
+  webServer: {
+    command: `${bin} serve --port ${port}`,
+    cwd: root,
+    url: `${baseURL}/api/v1/auth/config`,
+    timeout: 900_000,
+    reuseExistingServer: false,
+    stdout: 'ignore',
+    stderr: 'pipe',
+    env: {
+      OAD_AUTH: 'local',
+      OAD_ADMIN_EMAIL: ADMIN.email,
+      OAD_ADMIN_PASSWORD: ADMIN.password,
+      OAD_SIGNUP: 'invite',
+      OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-artifacts-e2e-')),
+      OAD_WEB_DIR: join(root, 'apps/web/dist'),
+      OAD_WEBHOOK_ALLOW_PRIVATE: '1',
+      RUST_LOG: 'warn',
+    },
+  },
+})

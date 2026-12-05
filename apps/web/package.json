@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "e2e": "vite build && playwright test",
     "e2e:mock": "vite build && playwright test -c playwright.mock.config.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e:artifacts": "vite build && playwright test -c playwright.artifacts.config.ts"
   },
   "dependencies": {
     "@open-agent-docs/artifact-runtime": "workspace:*",
