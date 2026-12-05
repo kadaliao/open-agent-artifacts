@@ -48,6 +48,12 @@ Artifacts are web pages (HTML and other files) published by users or agents. Use
 | `OAD_CONTENT_TICKET_TTL` | `43200` | Lifetime in seconds of content tickets (the part after `/c/`). The web app fetches a new one before it expires |
 | `OAD_ARTIFACT_MAX_MB` | `64` | Limit on the total size of all files in one artifact version (MB). The per-file limit is `OAD_MAX_UPLOAD_MB` |
 | `OAD_STATE_MAX_MB` | `32` | Limit on the total shared state of one artifact (MB). A single value is at most 256 KB, and an artifact has at most 10000 keys |
+| `OAD_DB_MAX_MB` | `64` | Limit on the total db data of one artifact (MB). A row is at most 64 KB, and an artifact has at most 50 collections and 100,000 rows |
+| `OAD_LLM_BASE_URL` | none | The model behind the artifact `sample` capability: base URL of an OpenAI-compatible API, e.g. `https://api.openai.com/v1` (the server posts to `<url>/chat/completions`). Set together with `OAD_LLM_MODEL`; when unset, `sample` returns 503 `not_configured` |
+| `OAD_LLM_MODEL` | none | Model name |
+| `OAD_LLM_API_KEY` | none | The upstream key, sent as `Authorization: Bearer`; never logged or returned. Can be left unset for a local model server that needs no key |
+| `OAD_LLM_MAX_TOKENS` | `1024` | The most tokens one call may generate (pages asking for more get this many) |
+| `OAD_LLM_RATE` | `20` | Calls per person per minute; beyond that 429 `rate_limited` |
 
 > [!TIP]
 > When serving others, set `OAD_CONTENT_URL`: user HTML then lives on a different domain from the app, so even a browser sandbox bug

@@ -47,6 +47,12 @@
 | `OAD_CONTENT_TICKET_TTL` | `43200` | 内容票据（`/c/{票据}/` 里那段）的有效期，秒。网页会在过期前换新的 |
 | `OAD_ARTIFACT_MAX_MB` | `64` | 作品一个版本所有文件合计的上限（MB）。单个文件的上限是 `OAD_MAX_UPLOAD_MB` |
 | `OAD_STATE_MAX_MB` | `32` | 一个作品的共享状态合计的上限（MB）。单个值最多 256 KB、一个作品最多 10000 个键 |
+| `OAD_DB_MAX_MB` | `64` | 一个作品的 db 合计的上限（MB）。一行最多 64 KB，一个作品最多 50 个集合、10 万行 |
+| `OAD_LLM_BASE_URL` | 无 | 作品的 `sample` 能力用的模型：OpenAI 兼容接口的地址，如 `https://api.openai.com/v1`（服务器往 `<地址>/chat/completions` 发）。要和 `OAD_LLM_MODEL` 一起设；不设时 `sample` 回 503 `not_configured` |
+| `OAD_LLM_MODEL` | 无 | 模型名 |
+| `OAD_LLM_API_KEY` | 无 | 上游的 key，作为 `Authorization: Bearer` 发出；不进日志和任何响应。本机的模型服务不要 key 时可以不设 |
+| `OAD_LLM_MAX_TOKENS` | `1024` | 一次最多生成多少 token（页面要得更多也按这个） |
+| `OAD_LLM_RATE` | `20` | 每人每分钟最多调几次，超了 429 `rate_limited` |
 
 > [!TIP]
 > 对外服务时建议配 `OAD_CONTENT_URL`：用户的 HTML 和应用不同域名，即使浏览器的沙箱有漏洞也碰不到应用的 cookie。
