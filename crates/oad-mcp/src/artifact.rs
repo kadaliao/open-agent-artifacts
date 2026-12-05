@@ -299,19 +299,32 @@ fn json_line(v: &Value, n: usize) -> String {
     excerpt(&v.to_string(), n)
 }
 
+/// 一条状态：建的人和最后写的人是同一个时只写一个（写入规则 own 按建的人判断）。
 fn entry_line(lang: Lang, e: &StateEntry, n: usize) -> String {
-    let by = match &e.updated_by {
-        Some(a) if a.kind == PrincipalKind::Agent => agent_name(lang, &a.name),
-        Some(a) => a.name.clone(),
-        None => tr!(lang, "（不知道是谁）"),
+    let same = match (&e.created_by, &e.updated_by) {
+        (Some(c), Some(u)) => c.id == u.id,
+        (None, _) => true,
+        _ => false,
     };
+    if same {
+        return tr!(
+            lang,
+            "- {key} = {value}（rev {rev}，{who}，{time}）\n",
+            key = e.key,
+            value = json_line(&e.value, n),
+            rev = e.rev,
+            who = person(lang, e.updated_by.as_ref()),
+            time = fmt_time(e.updated_at)
+        );
+    }
     tr!(
         lang,
-        "- {key} = {value}（rev {rev}，{who}，{time}）\n",
+        "- {key} = {value}（rev {rev}，{creator} 建的，{who} 最后改于 {time}）\n",
         key = e.key,
         value = json_line(&e.value, n),
         rev = e.rev,
-        who = by,
+        creator = person(lang, e.created_by.as_ref()),
+        who = person(lang, e.updated_by.as_ref()),
         time = fmt_time(e.updated_at)
     )
 }

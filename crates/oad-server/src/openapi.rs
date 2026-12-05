@@ -254,10 +254,10 @@ fn webhooks() -> Value {
     );
     add(
         "artifact.state",
-        "SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true",
+        "SSE：作品的共享状态改了；写入时带 created_by（建这个键的人），value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true",
         json!({ "type": "object", "properties": {
         "page_id": { "type": "string" }, "key": { "type": "string" }, "rev": { "type": "integer" },
-        "value": {}, "deleted": { "type": "boolean" }, "by": by } }),
+        "value": {}, "deleted": { "type": "boolean" }, "created_by": by, "by": by } }),
     );
     add(
         "artifact.db",

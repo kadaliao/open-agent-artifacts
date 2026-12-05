@@ -2325,10 +2325,14 @@ impl<'de> Deserialize<'de> for SignupMode {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StateEntry {
+    /// 建这个键的人（删掉再建算新建；写入规则 `own` 按它判断；公开链接里是 null）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<AuthorRef>,
     pub key: String,
     /// 这个键的修订号，从 1 起，每次写 +1
     pub rev: i64,
     pub updated_at: i64,
+    /// 最后写的人（公开链接里是 null）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_by: Option<AuthorRef>,
     /// 任意 JSON
@@ -2690,9 +2694,22 @@ pub struct ArtifactStateEventBy {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ArtifactStateEventCreatedBy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ArtifactStateEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<ArtifactStateEventBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<ArtifactStateEventCreatedBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2771,7 +2788,7 @@ pub struct PagePurgedEvent {
 pub enum WorkspaceEvent {
     /// `artifact.db`：SSE：作品 db 的一行变了（新建、改、删）。按集合的读规则过滤：own 只发给行的主人和对作品有编辑权限的人，editors 只发给有编辑权限的人，none 和没声明的集合只发给 agent。删掉时 deleted 为 true；没删且数据序列化后不超过 8 KB 时带整行 row
     ArtifactDb(ArtifactDbEvent),
-    /// `artifact.state`：SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true
+    /// `artifact.state`：SSE：作品的共享状态改了；写入时带 created_by（建这个键的人），value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true
     ArtifactState(ArtifactStateEvent),
     /// `artifact.version`：SSE：作品发了新版本（发布、改、恢复）
     ArtifactVersion(ArtifactVersionEvent),

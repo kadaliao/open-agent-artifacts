@@ -2608,6 +2608,9 @@ impl<E: Engine> Storage for SqlStore<E> {
                 .optional()?
                 .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
             let cur = get_state(&mut tx, &id, &w.key)?;
+            if let Some(s) = not_owner(&cur, w.owner.as_deref()) {
+                return Ok(StateOutcome::NotOwner(s));
+            }
             if let Some(want) = w.if_rev
                 && want != cur.as_ref().map_or(0, |s| s.rev)
             {
@@ -2634,6 +2637,11 @@ impl<E: Engine> Storage for SqlStore<E> {
             }
             let rev = cur.as_ref().map_or(1, |s| s.rev + 1);
             let now = ids::now_ms();
+            // 改已有的键：建的人不变；新建：写的人就是建的人
+            let created_by = match &cur {
+                Some(s) => s.created_by.clone(),
+                None => w.by.clone(),
+            };
             if cur.is_some() {
                 tx.prepare_cached(
                     "UPDATE artifact_state SET size = ?3, value = ?4, rev = ?5, updated_by = ?6, updated_at = ?7
@@ -2642,10 +2650,19 @@ impl<E: Engine> Storage for SqlStore<E> {
                 .execute(params![&id, &w.key, size, &w.value, rev, &w.by, now])?;
             } else {
                 tx.prepare_cached(
-                    "INSERT INTO artifact_state (page_id, key, size, value, rev, updated_by, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO artifact_state (page_id, key, size, value, rev, created_by, updated_by, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 )?
-                .execute(params![&id, &w.key, size, &w.value, rev, &w.by, now])?;
+                .execute(params![
+                    &id,
+                    &w.key,
+                    size,
+                    &w.value,
+                    rev,
+                    &created_by,
+                    &w.by,
+                    now
+                ])?;
             }
             tx.prepare_cached(
                 "UPDATE artifacts SET state_keys = ?2, state_bytes = ?3 WHERE page_id = ?1",
@@ -2656,6 +2673,7 @@ impl<E: Engine> Storage for SqlStore<E> {
                 key: w.key,
                 value: w.value,
                 rev,
+                created_by,
                 updated_by: w.by,
                 updated_at: now,
             })))
@@ -2668,11 +2686,16 @@ impl<E: Engine> Storage for SqlStore<E> {
         page_id: &str,
         key: &str,
         if_rev: Option<i64>,
+        owner: Option<&str>,
     ) -> Result<StateOutcome> {
         let (id, key) = (page_id.to_string(), key.to_string());
+        let owner = owner.map(str::to_string);
         self.write(move |c| {
             let mut tx = c.transaction()?;
             let cur = get_state(&mut tx, &id, &key)?;
+            if let Some(s) = not_owner(&cur, owner.as_deref()) {
+                return Ok(StateOutcome::NotOwner(s));
+            }
             if let Some(want) = if_rev
                 && want != cur.as_ref().map_or(0, |s| s.rev)
             {
@@ -3022,16 +3045,25 @@ fn version_conflict(base: i64, live: i64) -> Error {
     )
 }
 
-const STATE_COLS: &str = "key, value, rev, updated_by, updated_at";
+const STATE_COLS: &str = "key, value, rev, created_by, updated_by, updated_at";
 
 fn state_row(r: &Row) -> RowResult<StateRow> {
     Ok(StateRow {
         key: r.get(0)?,
         value: r.get(1)?,
         rev: r.get(2)?,
-        updated_by: r.get(3)?,
-        updated_at: r.get(4)?,
+        created_by: r.get(3)?,
+        updated_by: r.get(4)?,
+        updated_at: r.get(5)?,
     })
+}
+
+/// 写入规则是 `own`（给了 owner）而键已经有了、又不是这个人建的：现在那一条。
+fn not_owner(cur: &Option<StateRow>, owner: Option<&str>) -> Option<StateRow> {
+    match (cur, owner) {
+        (Some(s), Some(me)) if s.created_by.as_deref() != Some(me) => Some(s.clone()),
+        _ => None,
+    }
 }
 
 fn get_state(c: &mut Conn, page_id: &str, key: &str) -> Result<Option<StateRow>> {

@@ -563,8 +563,8 @@ pub static MCP: Table = &[
         "Read and write an artifact's db (the data behind the page's db capability: collections whose rows are JSON objects, each with its creator and a revision). action: list (optionally where, order, limit, cursor), get (with id), insert (with data, id optional), update (with id and data, shallow merge), replace (with id and data, replaces the whole row, creating it if missing), delete (with id); writes may carry if_rev. Agents aren't bound by the collections' read/write rules (read-only agents can only read). Writes are pushed live to people who have the page open.",
     ),
     (
-        "读写作品的共享状态（页面里 state 能力用的那份数据，键 → JSON）。action：list（按 prefix 列出）、get（给 key）、set（给 key、value，可带 if_rev：只有现在的修订号是它才写，0 表示必须还不存在）、delete（给 key，可带 if_rev）。写入会实时推给打开着页面的人。",
-        "Read and write an artifact's shared state (the data behind the page's state capability, key → JSON). action: list (by prefix), get (with key), set (with key and value, optionally if_rev: write only if the current revision is that; 0 means it must not exist yet), delete (with key, optionally if_rev). Writes are pushed live to people who have the page open.",
+        "读写作品的共享状态（页面里 state 能力用的那份数据，键 → JSON）。action：list（按 prefix 列出）、get（给 key）、set（给 key、value，可带 if_rev：只有现在的修订号是它才写，0 表示必须还不存在）、delete（给 key，可带 if_rev）。agent 不受声明里 state 的写入规则限制（只读权限的 agent 只能读）。写入会实时推给打开着页面的人。",
+        "Read and write an artifact's shared state (the data behind the page's state capability, key → JSON). action: list (by prefix), get (with key), set (with key and value, optionally if_rev: write only if the current revision is that; 0 means it must not exist yet), delete (with key, optionally if_rev). Agents aren't bound by the write rules declared for state (read-only agents can only read). Writes are pushed live to people who have the page open.",
     ),
     (
         "作品的版本列表：新的在前，每版有版本号、时间、发布者、文件数和说明。要回到某一版用 restore_version。",
@@ -856,6 +856,10 @@ pub static MCP: Table = &[
     (
         "- {key} = {value}（rev {rev}，{who}，{time}）\n",
         "- {key} = {value} (rev {rev}, {who}, {time})\n",
+    ),
+    (
+        "- {key} = {value}（rev {rev}，{creator} 建的，{who} 最后改于 {time}）\n",
+        "- {key} = {value} (rev {rev}, created by {creator}, last written by {who} at {time})\n",
     ),
     ("共享状态是空的。", "The shared state is empty."),
     ("前缀 {p} 下面没有状态。", "No state under prefix {p}."),
