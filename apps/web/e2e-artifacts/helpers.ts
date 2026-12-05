@@ -81,6 +81,9 @@ export async function openArtifact(ctx: BrowserContext, id: string) {
   const page = await ctx.newPage()
   await page.goto(`/p/${id}`)
   await expect(frame(page).locator('#status')).toHaveText(/^ready v\d+/, { timeout: 20_000 })
+  // 沙箱 iframe（不透明源）在 Chrome 里是单独的进程：刚画出来的几十毫秒内浏览器的命中测试数据还没更新，
+  // 这时的鼠标点击会派给外层页面而丢掉（冷启动的第一个页面常见；人点不了这么快）。等一下再操作。
+  await page.waitForTimeout(200)
   return page
 }
 
