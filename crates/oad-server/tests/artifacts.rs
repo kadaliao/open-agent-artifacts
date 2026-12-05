@@ -407,6 +407,13 @@ async fn publish_edit_and_serve() {
     assert_eq!(e["error"]["code"], "not_a_document");
     let (st, _) = json(c.get(s.api(&format!("/pages/{id}/versions")))).await;
     assert_eq!(st, 409);
+    // 也进不了文档同步
+    let mut y = YClient::new(9101);
+    y.connect(&s.ws(&id), &[]).await;
+    eventually("同步被拒", async || {
+        y.state.lock().unwrap().denied.as_deref() == Some("not_a_document")
+    })
+    .await;
     let (_, pages) = json(c.get(s.api(&format!("/workspaces/{ws}/pages")))).await;
     assert!(
         pages["pages"]

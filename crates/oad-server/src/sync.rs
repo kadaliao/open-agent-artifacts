@@ -28,8 +28,15 @@ pub async fn handler(
             .core
             .page_for(&page_id, &p, false)
             .await
-            .map(|(_, role)| (role, p))
-            .map_err(|e| e.code().to_string()),
+            .map_err(|e| e.code().to_string())
+            .and_then(|(page, role)| {
+                // 作品没有文档内容：不让它进同步中心（不然能往作品页面里写一份文档）
+                if page.kind == oad_core::artifacts::KIND {
+                    Err("not_a_document".to_string())
+                } else {
+                    Ok((role, p))
+                }
+            }),
         Ok(None) => Err("unauthorized".to_string()),
         Err(e) => Err(e.code.to_string()),
     };
