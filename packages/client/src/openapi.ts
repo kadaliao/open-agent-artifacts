@@ -183,6 +183,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/artifacts/{id}/db/{collection}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 一页行。
+         * @description 读一页行。网页会话：集合要在 `db` 声明里（否则 403 `capability_not_declared`，`error.capability` 是 `db:<集合>`），按 read 规则：all 都能读；own 只看到自己建的（对作品有编辑权限的人看到全部）；editors、none 读不了是 403 forbidden。agent 不受规则限制。
+         */
+        get: operations["list_artifact_rows"];
+        put?: never;
+        /**
+         * 新建一行。
+         * @description 新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+         */
+        post: operations["insert_artifact_row"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/db/{collection}/{row}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 一行。 */
+        get: operations["get_artifact_row"];
+        /**
+         * 整行替换（不存在就建）。
+         * @description 整行替换；行不存在就建（if_rev 给 0 表示必须是新建）。冲突、规则、限额同 PATCH 和 POST。
+         */
+        put: operations["replace_artifact_row"];
+        post?: never;
+        /**
+         * 删一行。
+         * @description 删一行（本来就没有也算成功）。if_rev 对不上：409 `rev_conflict`。
+         */
+        delete: operations["delete_artifact_row"];
+        options?: never;
+        head?: never;
+        /**
+         * 改一行（浅合并）。
+         * @description 浅合并：data 里的字段盖上去，值为 null 的删掉。if_rev 对不上：409 `rev_conflict`，`error.current` 是现在那一行（读不到时 null）。write 规则是 own 时只能改自己建的（否则 403 forbidden）。
+         */
+        patch: operations["update_artifact_row"];
+        trace?: never;
+    };
     "/artifacts/{id}/edit": {
         parameters: {
             query?: never;
@@ -234,6 +287,46 @@ export interface paths {
         get: operations["get_artifact_file"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/room": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket：作品的 room（谁在看、互相发消息），见 docs/m2-contract.md §2。消息是 JSON 文本：客户端发 `{t:"presence",data}`（≤ 4 KB，覆盖自己的）、`{t:"broadcast",data}`（≤ 16 KB，每人每秒最多 30 条）；服务器发 `{t:"welcome",conn,person}`（进来后第一条）、`{t:"peers",peers:[{conn,person,data}]}`（全量，含自己）、`{t:"broadcast",from:{conn,person},data}`（不发回给自己）、`{t:"error",code,message}`（`rate_limited`、`too_large`、`bad_request`）。网页会话要求作品声明了 room。没权限、没声明、房间满了（100 个连接，`room_full`）：升级后发 error 再关。公开访客不提供。
+         * @description WebSocket：作品的 room（谁在看、互相发消息），见 docs/m2-contract.md §2。消息是 JSON 文本：客户端发 `{t:"presence",data}`（≤ 4 KB，覆盖自己的）、`{t:"broadcast",data}`（≤ 16 KB，每人每秒最多 30 条）；服务器发 `{t:"welcome",conn,person}`（进来后第一条）、`{t:"peers",peers:[{conn,person,data}]}`（全量，含自己）、`{t:"broadcast",from:{conn,person},data}`（不发回给自己）、`{t:"error",code,message}`（`rate_limited`、`too_large`、`bad_request`）。网页会话要求作品声明了 room。没权限、没声明、房间满了（100 个连接，`room_full`）：升级后发 error 再关。公开访客不提供。
+         */
+        get: operations["artifact_room"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {"text":"…"}`，结束 `event: done` / `data: {"text":"全文"}`，出错 `event: error` / `data: {"code","message"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。
+         * @description 让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {"text":"…"}`，结束 `event: done` / `data: {"text":"全文"}`，出错 `event: error` / `data: {"code","message"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。
+         */
+        post: operations["sample_artifact"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1453,6 +1546,23 @@ export interface webhooks {
         patch?: never;
         trace?: never;
     };
+    "artifact.db": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** SSE：作品 db 的一行变了（新建、改、删）。按集合的读规则过滤：own 只发给行的主人和对作品有编辑权限的人，editors 只发给有编辑权限的人，none 和没声明的集合只发给 agent。删掉时 deleted 为 true；没删且数据序列化后不超过 8 KB 时带整行 row */
+        post: operations["artifact_db"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "artifact.state": {
         parameters: {
             query?: never;
@@ -1854,11 +1964,14 @@ export interface components {
         };
         /** @description 作品。 */
         ArtifactView: {
+            agent?: components["schemas"]["AuthorRef"] | null;
             /** @description 声明的能力，如 `{ "state": {}, "user": {} }` */
             capabilities: Record<string, unknown>;
             /** Format: int64 */
             created_at: number;
             created_by?: string | null;
+            /** @description 服务器提供的功能（宿主据此决定 `use()` 给不给） */
+            features: components["schemas"]["Features"];
             icon?: string | null;
             id: string;
             /** @description 总是 `artifact` */
@@ -1944,7 +2057,7 @@ export interface components {
             ids: string[];
         };
         CapabilitiesBody: {
-            /** @description 如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads */
+            /** @description 如 `{ "state": {}, "user": {} }`；能力：user、state、comments、assets、downloads、db、room、databases、agent、sample（见 docs/m1-contract.md、docs/m2-contract.md） */
             capabilities: Record<string, unknown>;
         };
         /** @description 一格的改动。 */
@@ -2232,14 +2345,22 @@ export interface components {
          *     too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
          *     作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
          *     capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
-         *     forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
+         *     forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
+         *     M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
+         *     no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
+         *     upstream_error 502（模型服务出错）。
          * @enum {string}
          */
-        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin";
+        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin" | "row_exists" | "limit_reached" | "invalid_capabilities" | "no_agent" | "rate_limited" | "not_configured" | "upstream_error";
         ErrorInfo: {
             code: components["schemas"]["ErrorCode"];
             /** @description 给人看的原因 */
             message: string;
+        };
+        /** @description 服务器这边配没配的功能。 */
+        Features: {
+            /** @description 配了模型（`OAD_LLM_*`），`sample` 能用 */
+            sample: boolean;
         };
         /** @description 发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。 */
         FileInput: {
@@ -2290,6 +2411,12 @@ export interface components {
             /** @description mention / reply / resolved */
             type: string;
             workspace_id: string;
+        };
+        InsertRowBody: {
+            /** @description 这一行的数据（JSON 对象，序列化后 ≤ 64 KB） */
+            data: Record<string, unknown>;
+            /** @description 行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位） */
+            id?: string | null;
         };
         InviteBy: {
             name: string;
@@ -2690,12 +2817,61 @@ export interface components {
             prop: string;
             relation: string;
         };
+        /** @description 一页行。 */
+        RowList: {
+            /** @description 还有下一页时给下一页的游标 */
+            cursor?: string | null;
+            rows: components["schemas"]["RowView"][];
+        };
+        /** @description 一行（给页面、agent 的样子）。 */
+        RowView: {
+            collection: string;
+            /** Format: int64 */
+            created_at: number;
+            created_by?: components["schemas"]["AuthorRef"] | null;
+            /** @description 这一行的数据（JSON 对象） */
+            data: Record<string, unknown>;
+            id: string;
+            /**
+             * Format: int64
+             * @description 修订号：新建是 1，每次写 +1
+             */
+            rev: number;
+            /** Format: int64 */
+            updated_at: number;
+            updated_by?: components["schemas"]["AuthorRef"] | null;
+        };
         /** @description 增量（GET /databases/{id}/rows）。 */
         RowsDelta: {
             deleted: string[];
             rows: components["schemas"]["DbRow"][];
             /** Format: int64 */
             seq: number;
+        };
+        /** @description 一条对话。 */
+        SampleMessage: {
+            content: string;
+            /** @description `user` 或 `assistant` */
+            role: string;
+        };
+        /** @description 页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。 */
+        SampleRequest: {
+            /** @description 图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里 */
+            images?: string[] | null;
+            /**
+             * Format: int32
+             * @description 最多写多少 token（不能超过服务器配置的）
+             */
+            max_tokens?: number | null;
+            messages?: components["schemas"]["SampleMessage"][] | null;
+            prompt?: string | null;
+            /** @description true：用 SSE 逐段返回 */
+            stream?: boolean;
+            system?: string | null;
+        };
+        /** @description 模型写的全文。 */
+        Sampled: {
+            text: string;
         };
         SaveBody: {
             /** @description 这一版的名字 */
@@ -2996,6 +3172,15 @@ export interface components {
             icon?: string | null;
             id: string;
             name: string;
+        };
+        WriteRowBody: {
+            /** @description PATCH：要改的字段（浅合并，值为 null 删掉这个字段）；PUT：整行的数据 */
+            data: Record<string, unknown>;
+            /**
+             * Format: int64
+             * @description 要对上的修订号（PUT 时 0 = 必须是新建）
+             */
+            if_rev?: number | null;
         };
         WsPatch: {
             /** @description 图标（emoji 或图片地址）；null = 去掉 */
@@ -3635,6 +3820,445 @@ export interface operations {
             };
         };
     };
+    list_artifact_rows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 集合 */
+                collection: string;
+                /** @description 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的 */
+                where: string | null;
+                /** @description 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后 */
+                order: string | null;
+                /** @description 一页几行（默认 100，最多 500） */
+                limit: number | null;
+                /** @description 上一页返回的 cursor */
+                cursor: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowList"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    insert_artifact_row: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 集合 */
+                collection: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InsertRowBody"];
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_artifact_row: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 集合 */
+                collection: string;
+                /** @description 行 id */
+                row: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowView"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replace_artifact_row: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 集合 */
+                collection: string;
+                /** @description 行 id */
+                row: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteRowBody"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_artifact_row: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 集合 */
+                collection: string;
+                /** @description 行 id */
+                row: string;
+                /** @description 要对上的修订号 */
+                if_rev: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功，没有内容 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_artifact_row: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 集合 */
+                collection: string;
+                /** @description 行 id */
+                row: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteRowBody"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     edit_artifact: {
         parameters: {
             query?: never;
@@ -3840,6 +4464,126 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    artifact_room: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 升级成 WebSocket */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sample_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SampleRequest"];
+            };
+        };
+        responses: {
+            /** @description 全文；stream 为 true 时是 text/event-stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sampled"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 请求太多 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 外部网站出错 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 响应 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -9023,6 +9767,40 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": components["schemas"]["AgentNotification"];
+            };
+        };
+        responses: {
+            /** @description 收到 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    artifact_db: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    by?: {
+                        id?: string;
+                        kind?: string;
+                        name?: string;
+                    };
+                    collection?: string;
+                    deleted?: boolean;
+                    id?: string;
+                    page_id?: string;
+                    rev?: number;
+                    row?: components["schemas"]["RowView"];
+                };
             };
         };
         responses: {

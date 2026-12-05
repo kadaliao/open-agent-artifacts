@@ -407,6 +407,17 @@
       "ArtifactView": {
         "description": "作品。",
         "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef",
+                "description": "页面请求（`agent` 能力）交给的 agent：声明里指定的名字，否则最新版的作者、作品的创建者里是 agent 的那个；都不是时 null"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "capabilities": {
             "description": "声明的能力，如 `{ \"state\": {}, \"user\": {} }`",
             "type": "object"
@@ -420,6 +431,10 @@
               "string",
               "null"
             ]
+          },
+          "features": {
+            "$ref": "#/components/schemas/Features",
+            "description": "服务器提供的功能（宿主据此决定 `use()` 给不给）"
           },
           "icon": {
             "type": [
@@ -480,7 +495,8 @@
           "created_at",
           "updated_at",
           "url",
-          "version"
+          "version",
+          "features"
         ],
         "type": "object"
       },
@@ -693,7 +709,7 @@
       "CapabilitiesBody": {
         "properties": {
           "capabilities": {
-            "description": "如 `{ \"state\": {}, \"user\": {} }`；M1 的能力：user、state、comments、assets、downloads",
+            "description": "如 `{ \"state\": {}, \"user\": {} }`；能力：user、state、comments、assets、downloads、db、room、databases、agent、sample（见 docs/m1-contract.md、docs/m2-contract.md）",
             "type": "object"
           }
         },
@@ -1548,7 +1564,7 @@
         "type": "object"
       },
       "ErrorCode": {
-        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；\n作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、\ncapability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、\nforbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。",
+        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；\n作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、\ncapability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、\nforbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；\nM2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、\nno_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、\nupstream_error 502（模型服务出错）。",
         "enum": [
           "not_found",
           "bad_request",
@@ -1565,7 +1581,14 @@
           "rev_conflict",
           "capability_not_declared",
           "not_a_document",
-          "forbidden_origin"
+          "forbidden_origin",
+          "row_exists",
+          "limit_reached",
+          "invalid_capabilities",
+          "no_agent",
+          "rate_limited",
+          "not_configured",
+          "upstream_error"
         ],
         "type": "string"
       },
@@ -1582,6 +1605,19 @@
         "required": [
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "Features": {
+        "description": "服务器这边配没配的功能。",
+        "properties": {
+          "sample": {
+            "description": "配了模型（`OAD_LLM_*`），`sample` 能用",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sample"
         ],
         "type": "object"
       },
@@ -1720,6 +1756,25 @@
           "type",
           "data",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "InsertRowBody": {
+        "properties": {
+          "data": {
+            "description": "这一行的数据（JSON 对象，序列化后 ≤ 64 KB）",
+            "type": "object"
+          },
+          "id": {
+            "description": "行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位）",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data"
         ],
         "type": "object"
       },
@@ -3035,6 +3090,86 @@
         ],
         "type": "object"
       },
+      "RowList": {
+        "description": "一页行。",
+        "properties": {
+          "cursor": {
+            "description": "还有下一页时给下一页的游标",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/RowView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "type": "object"
+      },
+      "RowView": {
+        "description": "一行（给页面、agent 的样子）。",
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef",
+                "description": "建这行的人（公开访客看到的是 null）"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data": {
+            "description": "这一行的数据（JSON 对象）",
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "description": "修订号：新建是 1，每次写 +1",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "collection",
+          "data",
+          "rev",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "RowsDelta": {
         "description": "增量（GET /databases/{id}/rows）。",
         "properties": {
@@ -3059,6 +3194,85 @@
           "seq",
           "rows",
           "deleted"
+        ],
+        "type": "object"
+      },
+      "SampleMessage": {
+        "description": "一条对话。",
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "role": {
+            "description": "`user` 或 `assistant`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "type": "object"
+      },
+      "SampleRequest": {
+        "description": "页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。",
+        "properties": {
+          "images": {
+            "description": "图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "max_tokens": {
+            "description": "最多写多少 token（不能超过服务器配置的）",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/SampleMessage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream": {
+            "description": "true：用 SSE 逐段返回",
+            "type": "boolean"
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Sampled": {
+        "description": "模型写的全文。",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -3983,6 +4197,26 @@
         ],
         "type": "object"
       },
+      "WriteRowBody": {
+        "properties": {
+          "data": {
+            "description": "PATCH：要改的字段（浅合并，值为 null 删掉这个字段）；PUT：整行的数据",
+            "type": "object"
+          },
+          "if_rev": {
+            "description": "要对上的修订号（PUT 时 0 = 必须是新建）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "WsPatch": {
         "properties": {
           "icon": {
@@ -4864,6 +5098,660 @@
         ]
       }
     },
+    "/artifacts/{id}/db/{collection}": {
+      "get": {
+        "description": "读一页行。网页会话：集合要在 `db` 声明里（否则 403 `capability_not_declared`，`error.capability` 是 `db:<集合>`），按 read 规则：all 都能读；own 只看到自己建的（对作品有编辑权限的人看到全部）；editors、none 读不了是 403 forbidden。agent 不受规则限制。",
+        "operationId": "list_artifact_rows",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "集合",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{\"$by\":\"me\"}` 是自己建的",
+            "in": "path",
+            "name": "where",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后",
+            "in": "path",
+            "name": "order",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "一页几行（默认 100，最多 500）",
+            "in": "path",
+            "name": "limit",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "上一页返回的 cursor",
+            "in": "path",
+            "name": "cursor",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowList"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "一页行。",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。",
+        "operationId": "insert_artifact_row",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "集合",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InsertRowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowView"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "新建一行。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/db/{collection}/{row}": {
+      "delete": {
+        "description": "删一行（本来就没有也算成功）。if_rev 对不上：409 `rev_conflict`。",
+        "operationId": "delete_artifact_row",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "集合",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "行 id",
+            "in": "path",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "要对上的修订号",
+            "in": "path",
+            "name": "if_rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "成功，没有内容"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          }
+        },
+        "summary": "删一行。",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "operationId": "get_artifact_row",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "集合",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "行 id",
+            "in": "path",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "一行。",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "浅合并：data 里的字段盖上去，值为 null 的删掉。if_rev 对不上：409 `rev_conflict`，`error.current` 是现在那一行（读不到时 null）。write 规则是 own 时只能改自己建的（否则 403 forbidden）。",
+        "operationId": "update_artifact_row",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "集合",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "行 id",
+            "in": "path",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteRowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "改一行（浅合并）。",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "整行替换；行不存在就建（if_rev 给 0 表示必须是新建）。冲突、规则、限额同 PATCH 和 POST。",
+        "operationId": "replace_artifact_row",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "集合",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "行 id",
+            "in": "path",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteRowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "整行替换（不存在就建）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/artifacts/{id}/edit": {
       "post": {
         "description": "按顺序替换，每段 old_text 必须在当时的文件里恰好出现一次，有一处不满足就整次不生效：422，`error.code = edit_not_applied`，`error.index`（第几段，从 0 数）、`error.reason`（not_found / ambiguous）。base_version 不是最新版：409 `version_conflict`。",
@@ -5127,6 +6015,155 @@
           }
         },
         "summary": "读一个文件的原始字节：一律是附件、`nosniff`、`CSP: sandbox`，HTML 按纯文本给（用户的 HTML 永远不在应用的源上渲染）。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/room": {
+      "get": {
+        "description": "WebSocket：作品的 room（谁在看、互相发消息），见 docs/m2-contract.md §2。消息是 JSON 文本：客户端发 `{t:\"presence\",data}`（≤ 4 KB，覆盖自己的）、`{t:\"broadcast\",data}`（≤ 16 KB，每人每秒最多 30 条）；服务器发 `{t:\"welcome\",conn,person}`（进来后第一条）、`{t:\"peers\",peers:[{conn,person,data}]}`（全量，含自己）、`{t:\"broadcast\",from:{conn,person},data}`（不发回给自己）、`{t:\"error\",code,message}`（`rate_limited`、`too_large`、`bad_request`）。网页会话要求作品声明了 room。没权限、没声明、房间满了（100 个连接，`room_full`）：升级后发 error 再关。公开访客不提供。",
+        "operationId": "artifact_room",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "升级成 WebSocket"
+          }
+        },
+        "summary": "WebSocket：作品的 room（谁在看、互相发消息），见 docs/m2-contract.md §2。消息是 JSON 文本：客户端发 `{t:\"presence\",data}`（≤ 4 KB，覆盖自己的）、`{t:\"broadcast\",data}`（≤ 16 KB，每人每秒最多 30 条）；服务器发 `{t:\"welcome\",conn,person}`（进来后第一条）、`{t:\"peers\",peers:[{conn,person,data}]}`（全量，含自己）、`{t:\"broadcast\",from:{conn,person},data}`（不发回给自己）、`{t:\"error\",code,message}`（`rate_limited`、`too_large`、`bad_request`）。网页会话要求作品声明了 room。没权限、没声明、房间满了（100 个连接，`room_full`）：升级后发 error 再关。公开访客不提供。",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/artifacts/{id}/sample": {
+      "post": {
+        "description": "让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {\"text\":\"…\"}`，结束 `event: done` / `data: {\"text\":\"全文\"}`，出错 `event: error` / `data: {\"code\",\"message\"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。",
+        "operationId": "sample_artifact",
+        "parameters": [
+          {
+            "description": "作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SampleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sampled"
+                }
+              }
+            },
+            "description": "全文；stream 为 true 时是 text/event-stream"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "请求太多"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "外部网站出错"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "响应"
+          }
+        },
+        "summary": "让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {\"text\":\"…\"}`，结束 `event: done` / `data: {\"text\":\"全文\"}`，出错 `event: error` / `data: {\"code\",\"message\"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。",
         "tags": [
           "artifacts"
         ]
@@ -11970,6 +13007,60 @@
           }
         },
         "summary": "Agent 的 webhook：POST 到 Agent 设的地址；头 X-OAD-Timestamp（毫秒）、X-OAD-Signature: sha256=<hex(HMAC-SHA256(webhook_secret, \"<timestamp>.<body>\"))>、X-OAD-Delivery（通知编号）。回 2xx 算送到，否则退避重试"
+      }
+    },
+    "artifact.db": {
+      "post": {
+        "operationId": "artifact_db",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "by": {
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "collection": {
+                    "type": "string"
+                  },
+                  "deleted": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "page_id": {
+                    "type": "string"
+                  },
+                  "rev": {
+                    "type": "integer"
+                  },
+                  "row": {
+                    "$ref": "#/components/schemas/RowView"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "收到"
+          }
+        },
+        "summary": "SSE：作品 db 的一行变了（新建、改、删）。按集合的读规则过滤：own 只发给行的主人和对作品有编辑权限的人，editors 只发给有编辑权限的人，none 和没声明的集合只发给 agent。删掉时 deleted 为 true；没删且数据序列化后不超过 8 KB 时带整行 row"
       }
     },
     "artifact.state": {

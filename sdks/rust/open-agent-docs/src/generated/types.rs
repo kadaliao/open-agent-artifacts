@@ -203,11 +203,16 @@ pub struct ArtifactVersionList {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtifactView {
+    /// 页面请求（`agent` 能力）交给的 agent：声明里指定的名字，否则最新版的作者、作品的创建者里是 agent 的那个；都不是时 null
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AuthorRef>,
     /// 声明的能力，如 `{ "state": {}, "user": {} }`
     pub capabilities: serde_json::Value,
     pub created_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
+    /// 服务器提供的功能（宿主据此决定 `use()` 给不给）
+    pub features: Features,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub id: String,
@@ -381,7 +386,7 @@ pub struct BlockIds {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CapabilitiesBody {
-    /// 如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads
+    /// 如 `{ "state": {}, "user": {} }`；能力：user、state、comments、assets、downloads、db、room、databases、agent、sample（见 docs/m1-contract.md、docs/m2-contract.md）
     pub capabilities: serde_json::Value,
 }
 
@@ -824,7 +829,10 @@ pub struct ErrorBody {
 /// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
 /// 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
 /// capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
-/// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
+/// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
+/// M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
+/// no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
+/// upstream_error 502（模型服务出错）。
 ///
 /// 服务器以后加了新的值时是 `Other`。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -863,6 +871,20 @@ pub enum ErrorCode {
     NotADocument,
     /// `forbidden_origin`
     ForbiddenOrigin,
+    /// `row_exists`
+    RowExists,
+    /// `limit_reached`
+    LimitReached,
+    /// `invalid_capabilities`
+    InvalidCapabilities,
+    /// `no_agent`
+    NoAgent,
+    /// `rate_limited`
+    RateLimited,
+    /// `not_configured`
+    NotConfigured,
+    /// `upstream_error`
+    UpstreamError,
     /// 这个版本的 SDK 还不认识的值
     Other(String),
 }
@@ -887,6 +909,13 @@ impl ErrorCode {
             ErrorCode::CapabilityNotDeclared => "capability_not_declared",
             ErrorCode::NotADocument => "not_a_document",
             ErrorCode::ForbiddenOrigin => "forbidden_origin",
+            ErrorCode::RowExists => "row_exists",
+            ErrorCode::LimitReached => "limit_reached",
+            ErrorCode::InvalidCapabilities => "invalid_capabilities",
+            ErrorCode::NoAgent => "no_agent",
+            ErrorCode::RateLimited => "rate_limited",
+            ErrorCode::NotConfigured => "not_configured",
+            ErrorCode::UpstreamError => "upstream_error",
             ErrorCode::Other(s) => s,
         }
     }
@@ -911,6 +940,13 @@ impl From<&str> for ErrorCode {
             "capability_not_declared" => ErrorCode::CapabilityNotDeclared,
             "not_a_document" => ErrorCode::NotADocument,
             "forbidden_origin" => ErrorCode::ForbiddenOrigin,
+            "row_exists" => ErrorCode::RowExists,
+            "limit_reached" => ErrorCode::LimitReached,
+            "invalid_capabilities" => ErrorCode::InvalidCapabilities,
+            "no_agent" => ErrorCode::NoAgent,
+            "rate_limited" => ErrorCode::RateLimited,
+            "not_configured" => ErrorCode::NotConfigured,
+            "upstream_error" => ErrorCode::UpstreamError,
             other => ErrorCode::Other(other.to_string()),
         }
     }
@@ -941,6 +977,14 @@ pub struct ErrorInfo {
     pub code: ErrorCode,
     /// 给人看的原因
     pub message: String,
+}
+
+/// 服务器这边配没配的功能。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Features {
+    /// 配了模型（`OAD_LLM_*`），`sample` 能用
+    pub sample: bool,
 }
 
 /// 发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。
@@ -1004,6 +1048,16 @@ pub struct InboxNotification {
     /// mention / reply / resolved
     pub r#type: String,
     pub workspace_id: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InsertRowBody {
+    /// 这一行的数据（JSON 对象，序列化后 ≤ 64 KB）
+    pub data: serde_json::Value,
+    /// 行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub id: crate::Nullable<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1943,6 +1997,35 @@ pub struct RollupConf {
     pub relation: String,
 }
 
+/// 一页行。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RowList {
+    /// 还有下一页时给下一页的游标
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    pub rows: Vec<RowView>,
+}
+
+/// 一行（给页面、agent 的样子）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RowView {
+    pub collection: String,
+    pub created_at: i64,
+    /// 建这行的人（公开访客看到的是 null）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<AuthorRef>,
+    /// 这一行的数据（JSON 对象）
+    pub data: serde_json::Value,
+    pub id: String,
+    /// 修订号：新建是 1，每次写 +1
+    pub rev: i64,
+    pub updated_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<AuthorRef>,
+}
+
 /// 增量（GET /databases/{id}/rows）。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1950,6 +2033,43 @@ pub struct RowsDelta {
     pub deleted: Vec<String>,
     pub rows: Vec<DbRow>,
     pub seq: i64,
+}
+
+/// 一条对话。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SampleMessage {
+    pub content: String,
+    /// `user` 或 `assistant`
+    pub role: String,
+}
+
+/// 页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SampleRequest {
+    /// 图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub images: crate::Nullable<Vec<String>>,
+    /// 最多写多少 token（不能超过服务器配置的）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub max_tokens: crate::Nullable<u32>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub messages: crate::Nullable<Vec<SampleMessage>>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub prompt: crate::Nullable<String>,
+    /// true：用 SSE 逐段返回
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<bool>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub system: crate::Nullable<String>,
+}
+
+/// 模型写的全文。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sampled {
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2508,6 +2628,16 @@ pub struct Workspace {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct WriteRowBody {
+    /// PATCH：要改的字段（浅合并，值为 null 删掉这个字段）；PUT：整行的数据
+    pub data: serde_json::Value,
+    /// 要对上的修订号（PUT 时 0 = 必须是新建）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub if_rev: crate::Nullable<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WsPatch {
     /// 图标（emoji 或图片地址）；null = 去掉
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
@@ -2515,6 +2645,36 @@ pub struct WsPatch {
     /// 新名字
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub name: crate::Nullable<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactDbEventBy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactDbEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<ArtifactDbEventBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rev: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowView>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2609,6 +2769,8 @@ pub struct PagePurgedEvent {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum WorkspaceEvent {
+    /// `artifact.db`：SSE：作品 db 的一行变了（新建、改、删）。按集合的读规则过滤：own 只发给行的主人和对作品有编辑权限的人，editors 只发给有编辑权限的人，none 和没声明的集合只发给 agent。删掉时 deleted 为 true；没删且数据序列化后不超过 8 KB 时带整行 row
+    ArtifactDb(ArtifactDbEvent),
     /// `artifact.state`：SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true
     ArtifactState(ArtifactStateEvent),
     /// `artifact.version`：SSE：作品发了新版本（发布、改、恢复）
@@ -2652,6 +2814,7 @@ impl WorkspaceEvent {
             T::deserialize(v).ok()
         }
         let parsed = match name {
+            "artifact.db" => conv(&data).map(WorkspaceEvent::ArtifactDb),
             "artifact.state" => conv(&data).map(WorkspaceEvent::ArtifactState),
             "artifact.version" => conv(&data).map(WorkspaceEvent::ArtifactVersion),
             "comment.created" => conv(&data).map(WorkspaceEvent::CommentCreated),

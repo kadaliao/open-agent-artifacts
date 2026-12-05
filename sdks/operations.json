@@ -114,6 +114,14 @@
     "get_artifact_state": "M5 加进 SDK",
     "put_artifact_state": "M5 加进 SDK",
     "delete_artifact_state": "M5 加进 SDK",
-    "upload_artifact_asset": "M5 加进 SDK"
+    "upload_artifact_asset": "M5 加进 SDK",
+    "list_artifact_rows": "M5 加进 SDK",
+    "get_artifact_row": "M5 加进 SDK",
+    "insert_artifact_row": "M5 加进 SDK",
+    "update_artifact_row": "M5 加进 SDK",
+    "replace_artifact_row": "M5 加进 SDK",
+    "delete_artifact_row": "M5 加进 SDK",
+    "artifact_room": "WebSocket，宿主用",
+    "sample_artifact": "M5 加进 SDK"
   }
 }

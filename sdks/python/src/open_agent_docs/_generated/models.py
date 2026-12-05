@@ -21,6 +21,7 @@ __all__ = [
     "AgentNotification",
     "AgentView",
     "Anchor",
+    "ArtifactDbEvent",
     "ArtifactFile",
     "ArtifactFileList",
     "ArtifactStateEvent",
@@ -67,11 +68,13 @@ __all__ = [
     "ErrorBody",
     "ErrorCode",
     "ErrorInfo",
+    "Features",
     "FileInput",
     "Ids",
     "ImportForm",
     "Inbox",
     "InboxNotification",
+    "InsertRowBody",
     "InviteBy",
     "InviteInfo",
     "InviteList",
@@ -128,7 +131,12 @@ __all__ = [
     "Role",
     "RoleBody",
     "RollupConf",
+    "RowList",
+    "RowView",
     "RowsDelta",
+    "SampleMessage",
+    "SampleRequest",
+    "Sampled",
     "SaveBody",
     "SchemaChanged",
     "SchemaOps",
@@ -165,6 +173,7 @@ __all__ = [
     "ViewType",
     "Views",
     "Workspace",
+    "WriteRowBody",
     "WsPatch",
 ]
 
@@ -267,6 +276,17 @@ class Anchor(BaseModel):
     start: Optional[str] = None
 
 
+class ArtifactDbEvent(BaseModel):
+    """SSE 事件 `artifact.db` 的 data。"""
+    by: Optional[Dict[str, Any]] = None
+    collection: Optional[str] = None
+    deleted: Optional[bool] = None
+    id: Optional[str] = None
+    page_id: Optional[str] = None
+    rev: Optional[int] = None
+    row: Optional[RowView] = None
+
+
 class ArtifactFile(BaseModel):
     """作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。"""
     hash: str
@@ -312,10 +332,13 @@ class ArtifactVersionList(BaseModel):
 
 class ArtifactView(BaseModel):
     """作品。"""
+    agent: Optional[AuthorRef] = None
     capabilities: Dict[str, Any]
     """声明的能力，如 `{ "state": {}, "user": {} }`"""
     created_at: int
     created_by: Optional[str] = None
+    features: Features
+    """服务器提供的功能（宿主据此决定 `use()` 给不给）"""
     icon: Optional[str] = None
     id: str
     kind: str
@@ -402,7 +425,7 @@ class BlockIds(BaseModel):
 
 class CapabilitiesBody(BaseModel):
     capabilities: Dict[str, Any]
-    """如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads"""
+    """如 `{ "state": {}, "user": {} }`；能力：user、state、comments、assets、downloads、db、room、databases、agent、sample（见 docs/m1-contract.md、docs/m2-contract.md）"""
 
 
 class CellChange(BaseModel):
@@ -699,6 +722,12 @@ class ErrorInfo(BaseModel):
     """给人看的原因"""
 
 
+class Features(BaseModel):
+    """服务器这边配没配的功能。"""
+    sample: bool
+    """配了模型（`OAD_LLM_*`），`sample` 能用"""
+
+
 class FileInput(BaseModel):
     """发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。"""
     content: Optional[str] = None
@@ -744,6 +773,13 @@ class InboxNotification(BaseModel):
     type: str
     """mention / reply / resolved"""
     workspace_id: str
+
+
+class InsertRowBody(BaseModel):
+    data: Dict[str, Any]
+    """这一行的数据（JSON 对象，序列化后 ≤ 64 KB）"""
+    id: Optional[str] = None
+    """行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位）"""
 
 
 class InviteBy(BaseModel):
@@ -1135,11 +1171,57 @@ class RollupConf(BaseModel):
     relation: str
 
 
+class RowList(BaseModel):
+    """一页行。"""
+    cursor: Optional[str] = None
+    """还有下一页时给下一页的游标"""
+    rows: List[RowView]
+
+
+class RowView(BaseModel):
+    """一行（给页面、agent 的样子）。"""
+    collection: str
+    created_at: int
+    created_by: Optional[AuthorRef] = None
+    data: Dict[str, Any]
+    """这一行的数据（JSON 对象）"""
+    id: str
+    rev: int
+    """修订号：新建是 1，每次写 +1"""
+    updated_at: int
+    updated_by: Optional[AuthorRef] = None
+
+
 class RowsDelta(BaseModel):
     """增量（GET /databases/{id}/rows）。"""
     deleted: List[str]
     rows: List[DbRow]
     seq: int
+
+
+class SampleMessage(BaseModel):
+    """一条对话。"""
+    content: str
+    role: str
+    """`user` 或 `assistant`"""
+
+
+class SampleRequest(BaseModel):
+    """页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。"""
+    images: Optional[List[str]] = None
+    """图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里"""
+    max_tokens: Optional[int] = None
+    """最多写多少 token（不能超过服务器配置的）"""
+    messages: Optional[List[SampleMessage]] = None
+    prompt: Optional[str] = None
+    stream: Optional[bool] = None
+    """true：用 SSE 逐段返回"""
+    system: Optional[str] = None
+
+
+class Sampled(BaseModel):
+    """模型写的全文。"""
+    text: str
 
 
 class SaveBody(BaseModel):
@@ -1416,6 +1498,13 @@ class Workspace(BaseModel):
     name: str
 
 
+class WriteRowBody(BaseModel):
+    data: Dict[str, Any]
+    """PATCH：要改的字段（浅合并，值为 null 删掉这个字段）；PUT：整行的数据"""
+    if_rev: Optional[int] = None
+    """要对上的修订号（PUT 时 0 = 必须是新建）"""
+
+
 class WsPatch(BaseModel):
     icon: Optional[str] = None
     """图标（emoji 或图片地址）；null = 去掉"""
@@ -1428,12 +1517,15 @@ AuthMode = Union[Literal["local", "header", "none", "jwt"], str]
 DiffTo = Union[int, str]
 """对比的另一头：版本号，或 `"current"`。"""
 
-ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal", "version_conflict", "edit_not_applied", "rev_conflict", "capability_not_declared", "not_a_document", "forbidden_origin"], str]
+ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal", "version_conflict", "edit_not_applied", "rev_conflict", "capability_not_declared", "not_a_document", "forbidden_origin", "row_exists", "limit_reached", "invalid_capabilities", "no_agent", "rate_limited", "not_configured", "upstream_error"], str]
 """错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
 too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
 capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
-forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
+forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
+M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
+no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
+upstream_error 502（模型服务出错）。
 """
 
 Notify = Union[bool, List[str]]
@@ -1467,6 +1559,7 @@ ViewType = Union[Literal["table", "board", "calendar", "gallery", "list"], str]
 # 工作区事件流里，事件名 → data 的模型（没列的给原始 JSON）
 EVENT_MODELS: Dict[str, Type[BaseModel]] = {
     "agent.notification": AgentNotification,
+    "artifact.db": ArtifactDbEvent,
     "artifact.state": ArtifactStateEvent,
     "artifact.version": ArtifactVersionEvent,
     "comment.created": CommentCreatedEvent,
@@ -1493,6 +1586,7 @@ for _m in (
     AgentNotification,
     AgentView,
     Anchor,
+    ArtifactDbEvent,
     ArtifactFile,
     ArtifactFileList,
     ArtifactStateEvent,
@@ -1536,11 +1630,13 @@ for _m in (
     EditComment,
     ErrorBody,
     ErrorInfo,
+    Features,
     FileInput,
     Ids,
     ImportForm,
     Inbox,
     InboxNotification,
+    InsertRowBody,
     InviteBy,
     InviteInfo,
     InviteList,
@@ -1591,7 +1687,12 @@ for _m in (
     RestoredPage,
     RoleBody,
     RollupConf,
+    RowList,
+    RowView,
     RowsDelta,
+    SampleMessage,
+    SampleRequest,
+    Sampled,
     SaveBody,
     SchemaChanged,
     SchemaOps,
@@ -1624,6 +1725,7 @@ for _m in (
     VersionView,
     Views,
     Workspace,
+    WriteRowBody,
     WsPatch,
 ):
     _m.model_rebuild()
