@@ -4,9 +4,16 @@ import { api, type InboxItem } from './api'
 import { ago, colorFor, initials, navigate, pagePath, threadPath } from './lib'
 import type { PageStore } from './store'
 import { t } from './strings'
+import { suggestionLabel } from './docs/util'
 
-function label(n: InboxItem) {
+/** 修订建议被处理了（docs/m3-contract.md §8.4）：data 是 { page_id, ids, action, by }，收件箱里拍平在通知上 */
+type SuggestionNote = InboxItem & { page_id?: string; ids?: unknown; action?: string }
+
+const pageOf = (n: InboxItem) => n.page?.id ?? (n as SuggestionNote).page_id ?? null
+
+function label(n: InboxItem, title: string) {
   const k = n.type ?? ''
+  if (k === 'suggestion') return suggestionLabel(n as SuggestionNote, title)
   if (k.includes('mention')) return t('notifMention')
   if (k.includes('reply')) return t('notifReply')
   if (k.includes('resolve')) return t('notifResolved')
@@ -43,7 +50,7 @@ export function Inbox({ store }: { store: PageStore }) {
       setItems((xs) => xs.map((x) => (x.id === n.id ? { ...x, read_at: Date.now() } : x)))
       api.markRead({ ids: [n.id] }).catch(() => {})
     }
-    const page = n.page?.id
+    const page = pageOf(n)
     if (page) navigate(n.thread_id ? threadPath(page, n.thread_id) : pagePath(page))
   }
 
@@ -76,6 +83,8 @@ export function Inbox({ store }: { store: PageStore }) {
             {items.length === 0 && <div className="inbox-empty">{t('inboxEmpty')}</div>}
             {items.map((n) => {
               const who = n.by ?? n.comment?.author
+              const pid = pageOf(n)
+              const title = n.page?.title || (pid ? store.pages.get(pid)?.title : '') || ''
               return (
                 <button key={n.id} className={'inbox-item' + (n.read_at ? '' : ' is-unread')} onClick={() => go(n)}>
                   <span className={'avatar avatar-sm' + (who?.kind === 'agent' ? ' is-agent' : '')} style={{ background: colorFor(who?.id ?? '?') }}>
@@ -83,13 +92,13 @@ export function Inbox({ store }: { store: PageStore }) {
                   </span>
                   <span className="inbox-text">
                     <span className="inbox-line">
-                      <b>{who?.name ?? ''}</b> {label(n)}
+                      <b>{who?.name ?? ''}</b> {label(n, title)}
                     </span>
                     {(n.comment?.body || n.quote) && (
                       <span className="inbox-snippet">{(n.comment?.body || '“' + n.quote + '”').replace(/@\[([^\]]+)\]\([^)]*\)/g, '@$1')}</span>
                     )}
                     <span className="inbox-meta">
-                      {n.page?.title || t('untitled')} · {ago(n.created_at)}
+                      {title || t('untitled')} · {ago(n.created_at)}
                     </span>
                   </span>
                 </button>

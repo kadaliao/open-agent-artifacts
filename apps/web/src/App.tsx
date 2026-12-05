@@ -14,6 +14,7 @@ import { onToken } from './token'
 import { PageStore, usePages } from './store'
 import { markFirstContent, onFirstScreen, peekFirstScreen, prefetchFirstScreen } from './firstscreen'
 import { PageTitle } from './PageTitle'
+import { printOf } from './docs/route'
 import { t } from './strings'
 
 // 编辑器那一块单独打包；一启动就开始下载，和外壳并行。
@@ -84,6 +85,8 @@ function usePageView() {
 const SettingsPage = lazy(() => import('./settings/Settings'))
 const TrashPage = lazy(() => import('./settings/Trash'))
 const InvitePage = lazy(() => import('./settings/Invite'))
+// 文档的打印视图（/p/{id}/print）：导出 PDF 时打开
+const PrintPage = lazy(() => import('./docs/Print'))
 
 const ME_KEY = 'oad:me'
 const noSubscribe = () => () => {}
@@ -221,6 +224,7 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
   // 打开的是作品：不等编辑器那个包，直接用作品页（只在“是不是作品”变了时重画）
   const isArtifact = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => !!pageId && store?.pages.get(pageId)?.kind === 'artifact')
   const full = fullOf(path)
+  const print = printOf(path)
 
   useEffect(() => {
     if (!store) return
@@ -261,6 +265,13 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
 
   if (!ws || !store) return <div className="splash">{t('error')}</div>
   const canWrite = ws.role !== 'viewer'
+  // /p/{id}/print：文档的打印视图（只有标题和正文）
+  if (print)
+    return (
+      <Suspense fallback={<div className="page-skeleton" />}>
+        <PrintPage pageId={print} me={me} store={store} />
+      </Suspense>
+    )
   // /p/{id}/full：只有作品的 iframe（新标签页全屏打开）
   if (full) return <ArtifactFullPage id={full.id} version={full.version} me={me} store={store} />
   const pageProps = {

@@ -4,6 +4,7 @@ import { api, type Me, type Page } from './api'
 import { ArtifactIcon, Logo, SidebarIcon, UploadIcon } from './icons'
 import { applyTheme, colorFor, initials, navigate, onCommand, pagePath, runCommand, storageGet, storageSet, useTheme, type Theme } from './lib'
 import { buildTree, createAndOpen, uploadAndOpen, usePages, type PageStore, type TreeNode } from './store'
+import { importAndOpen, importErrorText } from './docs/importDoc'
 import { useLocale } from './i18n'
 import { t } from './strings'
 
@@ -81,6 +82,26 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
       window.alert(t('uploadArtifactFailed', { msg: e instanceof Error ? e.message : String(e) }))
     } finally {
       setUploading(false)
+    }
+  }
+  // 导入 Markdown / Word 建文档：和上传作品一样，记着这次要放在谁下面
+  const importInput = useRef<HTMLInputElement>(null)
+  const importParent = useRef<string | null>(null)
+  const [importing, setImporting] = useState(false)
+  const pickImport = (parent: string | null) => {
+    importParent.current = parent
+    importInput.current?.click()
+  }
+  const importDoc = async (file: File) => {
+    const parent = importParent.current
+    if (parent) toggle(parent, true)
+    setImporting(true)
+    try {
+      await importAndOpen(store, file, parent)
+    } catch (e) {
+      window.alert(importErrorText(e))
+    } finally {
+      setImporting(false)
     }
   }
   const remove = async (id: string) => {
@@ -177,6 +198,26 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
           const f = e.target.files?.[0]
           e.target.value = ''
           if (f) upload(f)
+        }}
+      />
+      {canWrite && (
+        <button className="side-new side-new-import" disabled={importing} onClick={() => pickImport(null)} data-action="import-doc">
+          <span className="side-new-plus" aria-hidden>
+            <ImportIcon />
+          </span>
+          {importing ? t('importing') : t('importDoc')}
+        </button>
+      )}
+      <input
+        ref={importInput}
+        type="file"
+        hidden
+        accept=".md,.markdown,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        data-testid="import-doc-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f) importDoc(f)
         }}
       />
 
@@ -284,6 +325,15 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
             }}
           >
             {t('uploadArtifactInside')}
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              pickImport(menu.id)
+              setMenu(null)
+            }}
+          >
+            {t('importDocInside')}
           </button>
           <button
             role="menuitem"
@@ -477,6 +527,15 @@ function TrashIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
       <path d="M2.8 4.2h10.4M6.2 4V2.7h3.6V4M4 4.2l.7 9.1h6.6l.7-9.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function ImportIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M4 1.75h5.2L12.5 5v8.25c0 .55-.45 1-1 1H4c-.55 0-1-.45-1-1v-10.5c0-.55.45-1 1-1z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M7.75 6.5v5M5.6 9.4l2.15 2.15L9.9 9.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
