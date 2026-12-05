@@ -130,6 +130,12 @@ export const zh = {
   viewAs: '显示成',
   // 协作
   you: '你',
+  // 占位块（agent 预留、之后来写的一节）
+  pendingLabel: '待写',
+  pendingStale: '未完成',
+  pendingRemove: '删除这个占位',
+  pendingNoIntent: '这一节还没写',
+  someone: '有人',
 }
 
 export type EditorStrings = typeof zh
@@ -251,6 +257,11 @@ export const en: EditorStrings = {
   deleteBlock: 'Delete',
   viewAs: 'Show as',
   you: 'You',
+  pendingLabel: 'To be written',
+  pendingStale: 'Unfinished',
+  pendingRemove: 'Remove this placeholder',
+  pendingNoIntent: 'This section isn’t written yet',
+  someone: 'Someone',
 }
 
 export const strings: EditorStrings = { ...zh }

@@ -1,0 +1,91 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "paragraph",
+      "attrs": {
+        "id": "blkF0001"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "前 "
+        },
+        {
+          "type": "text",
+          "text": "加",
+          "marks": [
+            {
+              "type": "suggestInsert",
+              "attrs": {
+                "id": "s7",
+                "author": {
+                  "id": "a1",
+                  "name": "Claude",
+                  "kind": "agent"
+                },
+                "created_at": 1764900000000
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "粗删",
+          "marks": [
+            {
+              "type": "suggestDelete",
+              "attrs": {
+                "id": "s7",
+                "author": {
+                  "id": "a1",
+                  "name": "Claude",
+                  "kind": "agent"
+                },
+                "created_at": 1764900000000
+              }
+            },
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "id": "blkF0002",
+        "suggestion": {
+          "id": "s8",
+          "kind": "delete",
+          "author": {
+            "id": "a1",
+            "name": "Claude",
+            "kind": "agent"
+          },
+          "created_at": 1764900000000
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "整段删"
+        }
+      ]
+    },
+    {
+      "type": "pending",
+      "attrs": {
+        "id": "blkF0003",
+        "intent": "待写的一节",
+        "author": {
+          "id": "a1",
+          "name": "Claude",
+          "kind": "agent"
+        },
+        "created_at": 1764900000000
+      }
+    }
+  ]
+}

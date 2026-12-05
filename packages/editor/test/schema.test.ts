@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { getOadSchema, schemaExtensions, MARK_NAMES, NODE_NAMES } from '../src/schema'
-import { allNodesDoc, allNodesTitle, expectedMarkAttrs, expectedNodeAttrs } from './all-nodes'
+import { allNodesDoc, allNodesTitle, dropNullSuggestion, expectedMarkAttrs, expectedNodeAttrs, M3_BLOCK_ATTRS, M3_MARKS, M3_NODES } from './all-nodes'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const schema = getOadSchema()
@@ -101,11 +101,14 @@ describe('schema', () => {
       n.content?.forEach(walk)
     }
     walk(allNodesDoc)
+    // M3 的建议和占位块在 suggest.test.ts 里
     for (const [n, attrs] of Object.entries(expectedNodeAttrs)) {
+      if (M3_NODES.includes(n)) continue
       expect(seenNodes).toContain(n)
-      for (const a of attrs) expect(seenNodes).toContain(n + '.' + a)
+      for (const a of attrs) if (!M3_BLOCK_ATTRS.includes(a)) expect(seenNodes).toContain(n + '.' + a)
     }
     for (const [m, attrs] of Object.entries(expectedMarkAttrs)) {
+      if (M3_MARKS.includes(m)) continue
       expect(seenMarks).toContain(m)
       for (const a of attrs) expect(seenMarks).toContain(m + '.' + a)
     }
@@ -114,7 +117,7 @@ describe('schema', () => {
   it('ProseMirror 原样来回', () => {
     const node = schema.nodeFromJSON(allNodesDoc)
     node.check()
-    expect(node.toJSON()).toEqual(allNodesDoc)
+    expect(dropNullSuggestion(node.toJSON())).toEqual(allNodesDoc)
   })
 
   it('编辑器写进 Y.Doc，服务器读出来是同一棵树；写出测试文件', () => {
@@ -127,7 +130,7 @@ describe('schema', () => {
     expect(readY(direct.getXmlFragment('default'))).toEqual(readY(frag))
 
     // 从 Y 读回 ProseMirror 也一样
-    expect(yXmlFragmentToProseMirrorRootNode(frag, schema).toJSON()).toEqual(allNodesDoc)
+    expect(dropNullSuggestion(yXmlFragmentToProseMirrorRootNode(frag, schema).toJSON())).toEqual(allNodesDoc)
     expect(ydoc.getText('title').toString()).toBe(allNodesTitle)
 
     const dir = join(here, 'fixtures')
