@@ -162,6 +162,9 @@ func (m AgentNotes) MarshalJSON() ([]byte, error) {
 // AgentNotification Agent 收到的一条通知（webhook 的正文；长轮询 / SSE 取到的也是这样）。
 type AgentNotification struct {
 	Agent NoteAgent `json:"agent"`
+	// Anchor 评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null
+	Anchor   Opt[map[string]any] `json:"anchor"`
+	Artifact Opt[NoteArtifact]   `json:"artifact"`
 	// BlockID 评论挂在哪一块上（对整页的评论是 null）
 	BlockID   Opt[string] `json:"block_id"`
 	Comment   NoteComment `json:"comment"`
@@ -180,8 +183,14 @@ type AgentNotification struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m AgentNotification) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 10)
+	o := make(map[string]any, 12)
 	o["agent"] = m.Agent
+	if m.Anchor.IsSet() {
+		o["anchor"] = m.Anchor
+	}
+	if m.Artifact.IsSet() {
+		o["artifact"] = m.Artifact
+	}
 	if m.BlockID.IsSet() {
 		o["block_id"] = m.BlockID
 	}
@@ -243,18 +252,24 @@ func (m AgentView) MarshalJSON() ([]byte, error) {
 }
 
 // Anchor 评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。
+// 作品上的评论用 `data`（页面自己定的任意 JSON，≤ 4 KB）。
 type Anchor struct {
 	BlockID Opt[string] `json:"block_id"`
-	End     Opt[string] `json:"end"`
-	Quote   Opt[string] `json:"quote"`
-	Start   Opt[string] `json:"start"`
+	// Data 作品上的锚点：任意 JSON（≤ 4 KB），原样存、原样返回
+	Data  Opt[map[string]any] `json:"data"`
+	End   Opt[string]         `json:"end"`
+	Quote Opt[string]         `json:"quote"`
+	Start Opt[string]         `json:"start"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m Anchor) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 4)
+	o := make(map[string]any, 5)
 	if m.BlockID.IsSet() {
 		o["block_id"] = m.BlockID
+	}
+	if m.Data.IsSet() {
+		o["data"] = m.Data
 	}
 	if m.End.IsSet() {
 		o["end"] = m.End
@@ -265,6 +280,239 @@ func (m Anchor) MarshalJSON() ([]byte, error) {
 	if m.Start.IsSet() {
 		o["start"] = m.Start
 	}
+	return json.Marshal(o)
+}
+
+// ArtifactFile 作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。
+type ArtifactFile struct {
+	// Hash 内容的 SHA-256（十六进制）
+	Hash string `json:"hash"`
+	// Mime 按扩展名，文本类型带 `; charset=utf-8`
+	Mime string `json:"mime"`
+	// Path 作品里的路径，如 `index.html`、`js/app.js`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactFile) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 4)
+	o["hash"] = m.Hash
+	o["mime"] = m.Mime
+	o["path"] = m.Path
+	o["size"] = m.Size
+	return json.Marshal(o)
+}
+
+// ArtifactFileList 是接口里的一个模型（docs/openapi.json）。
+type ArtifactFileList struct {
+	Files   []ArtifactFile `json:"files"`
+	Version int64          `json:"version"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactFileList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["files"] = nonNilSlice(m.Files)
+	o["version"] = m.Version
+	return json.Marshal(o)
+}
+
+// ArtifactStateEvent 是接口里的一个模型（docs/openapi.json）。
+type ArtifactStateEvent struct {
+	By      Opt[ArtifactStateEventBy] `json:"by"`
+	Deleted Opt[bool]                 `json:"deleted"`
+	Key     Opt[string]               `json:"key"`
+	PageID  Opt[string]               `json:"page_id"`
+	Rev     Opt[int]                  `json:"rev"`
+	Value   Opt[any]                  `json:"value"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactStateEvent) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	if m.By.IsSet() {
+		o["by"] = m.By
+	}
+	if m.Deleted.IsSet() {
+		o["deleted"] = m.Deleted
+	}
+	if m.Key.IsSet() {
+		o["key"] = m.Key
+	}
+	if m.PageID.IsSet() {
+		o["page_id"] = m.PageID
+	}
+	if m.Rev.IsSet() {
+		o["rev"] = m.Rev
+	}
+	if m.Value.IsSet() {
+		o["value"] = m.Value
+	}
+	return json.Marshal(o)
+}
+
+// ArtifactStateEventBy 是接口里的一个模型（docs/openapi.json）。
+type ArtifactStateEventBy struct {
+	ID   Opt[string] `json:"id"`
+	Kind Opt[string] `json:"kind"`
+	Name Opt[string] `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactStateEventBy) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.ID.IsSet() {
+		o["id"] = m.ID
+	}
+	if m.Kind.IsSet() {
+		o["kind"] = m.Kind
+	}
+	if m.Name.IsSet() {
+		o["name"] = m.Name
+	}
+	return json.Marshal(o)
+}
+
+// ArtifactStateList 是接口里的一个模型（docs/openapi.json）。
+type ArtifactStateList struct {
+	// Entries 按 key 排
+	Entries []StateEntry `json:"entries"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactStateList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["entries"] = nonNilSlice(m.Entries)
+	return json.Marshal(o)
+}
+
+// ArtifactVersionEvent 是接口里的一个模型（docs/openapi.json）。
+type ArtifactVersionEvent struct {
+	Author Opt[ArtifactVersionEventAuthor] `json:"author"`
+	PageID Opt[string]                     `json:"page_id"`
+	Seq    Opt[int]                        `json:"seq"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactVersionEvent) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.Author.IsSet() {
+		o["author"] = m.Author
+	}
+	if m.PageID.IsSet() {
+		o["page_id"] = m.PageID
+	}
+	if m.Seq.IsSet() {
+		o["seq"] = m.Seq
+	}
+	return json.Marshal(o)
+}
+
+// ArtifactVersionEventAuthor 是接口里的一个模型（docs/openapi.json）。
+type ArtifactVersionEventAuthor struct {
+	ID   Opt[string] `json:"id"`
+	Kind Opt[string] `json:"kind"`
+	Name Opt[string] `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactVersionEventAuthor) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.ID.IsSet() {
+		o["id"] = m.ID
+	}
+	if m.Kind.IsSet() {
+		o["kind"] = m.Kind
+	}
+	if m.Name.IsSet() {
+		o["name"] = m.Name
+	}
+	return json.Marshal(o)
+}
+
+// ArtifactVersionList 是接口里的一个模型（docs/openapi.json）。
+type ArtifactVersionList struct {
+	// Versions 新的在前，不带文件清单
+	Versions []VersionView `json:"versions"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactVersionList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["versions"] = nonNilSlice(m.Versions)
+	return json.Marshal(o)
+}
+
+// ArtifactView 作品。
+type ArtifactView struct {
+	// Capabilities 声明的能力，如 `{ "state": {}, "user": {} }`
+	Capabilities map[string]any `json:"capabilities"`
+	CreatedAt    int64          `json:"created_at"`
+	CreatedBy    Opt[string]    `json:"created_by"`
+	Icon         Opt[string]    `json:"icon"`
+	ID           string         `json:"id"`
+	// Kind 总是 `artifact`
+	Kind        string      `json:"kind"`
+	LiveVersion int64       `json:"live_version"`
+	ParentID    Opt[string] `json:"parent_id"`
+	Title       string      `json:"title"`
+	// TypeID 作品类型（M3 起用）；null = 自由 HTML 作品
+	TypeID    Opt[string] `json:"type_id"`
+	UpdatedAt int64       `json:"updated_at"`
+	// URL 网页里的地址
+	URL string `json:"url"`
+	// Version 最新版（带文件清单）
+	Version     VersionView `json:"version"`
+	WorkspaceID string      `json:"workspace_id"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 14)
+	o["capabilities"] = nonNilMap(m.Capabilities)
+	o["created_at"] = m.CreatedAt
+	if m.CreatedBy.IsSet() {
+		o["created_by"] = m.CreatedBy
+	}
+	if m.Icon.IsSet() {
+		o["icon"] = m.Icon
+	}
+	o["id"] = m.ID
+	o["kind"] = m.Kind
+	o["live_version"] = m.LiveVersion
+	if m.ParentID.IsSet() {
+		o["parent_id"] = m.ParentID
+	}
+	o["title"] = m.Title
+	if m.TypeID.IsSet() {
+		o["type_id"] = m.TypeID
+	}
+	o["updated_at"] = m.UpdatedAt
+	o["url"] = m.URL
+	o["version"] = m.Version
+	o["workspace_id"] = m.WorkspaceID
+	return json.Marshal(o)
+}
+
+// AssetView 上传的资源。
+type AssetView struct {
+	ID   string `json:"id"`
+	Mime string `json:"mime"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	// URL 页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址）
+	URL string `json:"url"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m AssetView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 5)
+	o["id"] = m.ID
+	o["mime"] = m.Mime
+	o["name"] = m.Name
+	o["size"] = m.Size
+	o["url"] = m.URL
 	return json.Marshal(o)
 }
 
@@ -413,6 +661,19 @@ type BlockIDs struct {
 func (m BlockIDs) MarshalJSON() ([]byte, error) {
 	o := make(map[string]any, 1)
 	o["ids"] = nonNilSlice(m.IDs)
+	return json.Marshal(o)
+}
+
+// CapabilitiesBody 是接口里的一个模型（docs/openapi.json）。
+type CapabilitiesBody struct {
+	// Capabilities 如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads
+	Capabilities map[string]any `json:"capabilities"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m CapabilitiesBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["capabilities"] = nonNilMap(m.Capabilities)
 	return json.Marshal(o)
 }
 
@@ -573,6 +834,43 @@ func (m CreateAgent) MarshalJSON() ([]byte, error) {
 	o["scope"] = m.Scope
 	if m.Webhook.IsSet() {
 		o["webhook"] = m.Webhook
+	}
+	return json.Marshal(o)
+}
+
+// CreateArtifactBody 新建作品。
+type CreateArtifactBody struct {
+	// Capabilities 声明的能力，如 `{ "state": {}, "user": {} }`
+	Capabilities Opt[map[string]any] `json:"capabilities"`
+	// Files 文件，要有 index.html
+	Files []FileInput `json:"files"`
+	Icon  Opt[string] `json:"icon"`
+	// Label 版本标签
+	Label Opt[string] `json:"label"`
+	// ParentID 放在哪个页面下面（不给在根上）
+	ParentID Opt[string] `json:"parent_id"`
+	// Title 标题；不给用 index.html 的 `<title>`
+	Title Opt[string] `json:"title"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m CreateArtifactBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	if m.Capabilities.IsSet() {
+		o["capabilities"] = m.Capabilities
+	}
+	o["files"] = nonNilSlice(m.Files)
+	if m.Icon.IsSet() {
+		o["icon"] = m.Icon
+	}
+	if m.Label.IsSet() {
+		o["label"] = m.Label
+	}
+	if m.ParentID.IsSet() {
+		o["parent_id"] = m.ParentID
+	}
+	if m.Title.IsSet() {
+		o["title"] = m.Title
 	}
 	return json.Marshal(o)
 }
@@ -1064,6 +1362,30 @@ func (m DocNode) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// EditArtifactBody 改一个文本文件里的几处。
+type EditArtifactBody struct {
+	BaseVersion int64 `json:"base_version"`
+	// Edits 按顺序替换；每段 old_text 在当时的文件里要恰好出现一次
+	Edits []TextEdit  `json:"edits"`
+	Label Opt[string] `json:"label"`
+	// Path 改哪个文件，默认 index.html
+	Path Opt[string] `json:"path"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m EditArtifactBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 4)
+	o["base_version"] = m.BaseVersion
+	o["edits"] = nonNilSlice(m.Edits)
+	if m.Label.IsSet() {
+		o["label"] = m.Label
+	}
+	if m.Path.IsSet() {
+		o["path"] = m.Path
+	}
+	return json.Marshal(o)
+}
+
 // EditComment 是接口里的一个模型（docs/openapi.json）。
 type EditComment struct {
 	// Body 新的正文（Markdown）
@@ -1077,7 +1399,10 @@ func (m EditComment) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
-// ErrorBody 统一的错误：`{ error: { code, message } }`。message 按调用者的语言（中文 / 英文）。
+// ErrorBody 统一的错误：`{ error: { code, message, ... } }`。message 按调用者的语言（中文 / 英文）。
+// 有些错误带更多字段，和 code、message 放在一起：`version_conflict` 带 `live_version`；
+// `edit_not_applied` 带 `index`（第几段，从 0 数）和 `reason`（`not_found` / `ambiguous`）；
+// `rev_conflict` 带 `current`（现在的 StateEntry 或 null）；`capability_not_declared` 带 `capability`。
 type ErrorBody struct {
 	Error ErrorInfo `json:"error"`
 }
@@ -1090,21 +1415,30 @@ func (m ErrorBody) MarshalJSON() ([]byte, error) {
 }
 
 // ErrorCode 错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
-// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500。
+// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
+// 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
+// capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
+// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
 type ErrorCode string
 
 // ErrorCode 的取值。
 const (
-	ErrorCodeNotFound        ErrorCode = "not_found"
-	ErrorCodeBadRequest      ErrorCode = "bad_request"
-	ErrorCodeUnauthorized    ErrorCode = "unauthorized"
-	ErrorCodeForbidden       ErrorCode = "forbidden"
-	ErrorCodeConflict        ErrorCode = "conflict"
-	ErrorCodeGone            ErrorCode = "gone"
-	ErrorCodeTooLarge        ErrorCode = "too_large"
-	ErrorCodeTooManyRequests ErrorCode = "too_many_requests"
-	ErrorCodeBadGateway      ErrorCode = "bad_gateway"
-	ErrorCodeInternal        ErrorCode = "internal"
+	ErrorCodeNotFound              ErrorCode = "not_found"
+	ErrorCodeBadRequest            ErrorCode = "bad_request"
+	ErrorCodeUnauthorized          ErrorCode = "unauthorized"
+	ErrorCodeForbidden             ErrorCode = "forbidden"
+	ErrorCodeConflict              ErrorCode = "conflict"
+	ErrorCodeGone                  ErrorCode = "gone"
+	ErrorCodeTooLarge              ErrorCode = "too_large"
+	ErrorCodeTooManyRequests       ErrorCode = "too_many_requests"
+	ErrorCodeBadGateway            ErrorCode = "bad_gateway"
+	ErrorCodeInternal              ErrorCode = "internal"
+	ErrorCodeVersionConflict       ErrorCode = "version_conflict"
+	ErrorCodeEditNotApplied        ErrorCode = "edit_not_applied"
+	ErrorCodeRevConflict           ErrorCode = "rev_conflict"
+	ErrorCodeCapabilityNotDeclared ErrorCode = "capability_not_declared"
+	ErrorCodeNotADocument          ErrorCode = "not_a_document"
+	ErrorCodeForbiddenOrigin       ErrorCode = "forbidden_origin"
 )
 
 // ErrorInfo 是接口里的一个模型（docs/openapi.json）。
@@ -1119,6 +1453,29 @@ func (m ErrorInfo) MarshalJSON() ([]byte, error) {
 	o := make(map[string]any, 2)
 	o["code"] = m.Code
 	o["message"] = m.Message
+	return json.Marshal(o)
+}
+
+// FileInput 发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。
+type FileInput struct {
+	// Content 文本内容（UTF-8）
+	Content Opt[string] `json:"content"`
+	// ContentBase64 二进制内容，base64
+	ContentBase64 Opt[string] `json:"content_base64"`
+	// Path 作品里的路径，如 `index.html`、`js/app.js`
+	Path string `json:"path"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m FileInput) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.Content.IsSet() {
+		o["content"] = m.Content
+	}
+	if m.ContentBase64.IsSet() {
+		o["content_base64"] = m.ContentBase64
+	}
+	o["path"] = m.Path
 	return json.Marshal(o)
 }
 
@@ -1589,6 +1946,20 @@ func (m NoteAgent) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// NoteArtifact 是接口里的一个模型（docs/openapi.json）。
+type NoteArtifact struct {
+	ID          string `json:"id"`
+	LiveVersion int64  `json:"live_version"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m NoteArtifact) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["id"] = m.ID
+	o["live_version"] = m.LiveVersion
+	return json.Marshal(o)
+}
+
 // NoteComment 是接口里的一个模型（docs/openapi.json）。
 type NoteComment struct {
 	// Author `{ kind, id, name }`
@@ -1634,7 +2005,7 @@ type Page struct {
 	DeletedAt Opt[int64]  `json:"deleted_at"`
 	Icon      Opt[string] `json:"icon"`
 	ID        string      `json:"id"`
-	// Kind page / database / row。
+	// Kind page / database / row / artifact。
 	Kind        Opt[string] `json:"kind"`
 	ParentID    Opt[string] `json:"parent_id"`
 	Position    string      `json:"position"`
@@ -1870,6 +2241,51 @@ const (
 	PropTypeButton      PropType = "button"
 )
 
+// PublishArtifactBody 发新版本。
+type PublishArtifactBody struct {
+	// BaseVersion 基于哪一版改（要是最新版，不然 409 `version_conflict`，带 `live_version`）
+	BaseVersion int64 `json:"base_version"`
+	// Capabilities 同时换掉能力声明
+	Capabilities Opt[map[string]any] `json:"capabilities"`
+	Files        Opt[[]FileInput]    `json:"files"`
+	Label        Opt[string]         `json:"label"`
+	// Mode patch（默认）：没提到的文件保留；replace：只留这次给的
+	Mode Opt[PublishMode] `json:"mode"`
+	// Remove 要删的文件
+	Remove Opt[[]string] `json:"remove"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m PublishArtifactBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	o["base_version"] = m.BaseVersion
+	if m.Capabilities.IsSet() {
+		o["capabilities"] = m.Capabilities
+	}
+	if m.Files.IsSet() {
+		o["files"] = m.Files
+	}
+	if m.Label.IsSet() {
+		o["label"] = m.Label
+	}
+	if m.Mode.IsSet() {
+		o["mode"] = m.Mode
+	}
+	if m.Remove.IsSet() {
+		o["remove"] = m.Remove
+	}
+	return json.Marshal(o)
+}
+
+// PublishMode 发新版本的方式。
+type PublishMode string
+
+// PublishMode 的取值。
+const (
+	PublishModePatch   PublishMode = "patch"
+	PublishModeReplace PublishMode = "replace"
+)
+
 // PutContent 是接口里的一个模型（docs/openapi.json）。
 type PutContent struct {
 	// Base 读的时候拿到的版本：在那个版本上改，这期间别人写的不会被覆盖
@@ -1910,6 +2326,24 @@ func (m PutShare) MarshalJSON() ([]byte, error) {
 	if m.Indexable.IsSet() {
 		o["indexable"] = m.Indexable
 	}
+	return json.Marshal(o)
+}
+
+// PutStateBody 是接口里的一个模型（docs/openapi.json）。
+type PutStateBody struct {
+	// IfRev 要对上的修订号；0 = 必须还不存在
+	IfRev Opt[int64] `json:"if_rev"`
+	// Value 任意 JSON（序列化后 ≤ 256 KB）
+	Value map[string]any `json:"value"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m PutStateBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	if m.IfRev.IsSet() {
+		o["if_rev"] = m.IfRev
+	}
+	o["value"] = nonNilMap(m.Value)
 	return json.Marshal(o)
 }
 
@@ -2134,6 +2568,21 @@ func (m Reply) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// RestoreArtifactBody 是接口里的一个模型（docs/openapi.json）。
+type RestoreArtifactBody struct {
+	// BaseVersion 给了就要是最新版（不然 409）
+	BaseVersion Opt[int64] `json:"base_version"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m RestoreArtifactBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	if m.BaseVersion.IsSet() {
+		o["base_version"] = m.BaseVersion
+	}
+	return json.Marshal(o)
+}
+
 // Restored 是接口里的一个模型（docs/openapi.json）。
 type Restored struct {
 	// Version 恢复后新存的一版（kind = restore）
@@ -2154,7 +2603,7 @@ type RestoredPage struct {
 	DeletedAt Opt[int64]  `json:"deleted_at"`
 	Icon      Opt[string] `json:"icon"`
 	ID        string      `json:"id"`
-	// Kind page / database / row。
+	// Kind page / database / row / artifact。
 	Kind     Opt[string] `json:"kind"`
 	ParentID Opt[string] `json:"parent_id"`
 	Position string      `json:"position"`
@@ -2335,7 +2784,7 @@ type SearchResult struct {
 	// DbID 行所在的库
 	DbID Opt[string] `json:"db_id"`
 	Icon Opt[string] `json:"icon"`
-	// Kind page / database / row
+	// Kind page / database / row / artifact
 	Kind      string  `json:"kind"`
 	PageID    string  `json:"page_id"`
 	Score     float64 `json:"score"`
@@ -2498,6 +2947,44 @@ const (
 	SignupModeOff    SignupMode = "off"
 )
 
+// StateEntry 共享状态里的一条。
+type StateEntry struct {
+	Key string `json:"key"`
+	// Rev 这个键的修订号，从 1 起，每次写 +1
+	Rev       int64          `json:"rev"`
+	UpdatedAt int64          `json:"updated_at"`
+	UpdatedBy Opt[AuthorRef] `json:"updated_by"`
+	// Value 任意 JSON
+	Value map[string]any `json:"value"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m StateEntry) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 5)
+	o["key"] = m.Key
+	o["rev"] = m.Rev
+	o["updated_at"] = m.UpdatedAt
+	if m.UpdatedBy.IsSet() {
+		o["updated_by"] = m.UpdatedBy
+	}
+	o["value"] = nonNilMap(m.Value)
+	return json.Marshal(o)
+}
+
+// TextEdit 一处替换：`old_text` 在当时的文件里要恰好出现一次。
+type TextEdit struct {
+	NewText string `json:"new_text"`
+	OldText string `json:"old_text"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m TextEdit) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["new_text"] = m.NewText
+	o["old_text"] = m.OldText
+	return json.Marshal(o)
+}
+
 // ThreadList 是接口里的一个模型（docs/openapi.json）。
 type ThreadList struct {
 	Threads []ThreadView `json:"threads"`
@@ -2539,6 +3026,27 @@ func (m ThreadView) MarshalJSON() ([]byte, error) {
 	if m.ResolvedBy.IsSet() {
 		o["resolved_by"] = m.ResolvedBy
 	}
+	return json.Marshal(o)
+}
+
+// Ticket 内容票据。
+type Ticket struct {
+	// Channel 宿主桥认运行时用的通道号
+	Channel string `json:"channel"`
+	// ExpiresAt 过期时间（unix 秒）
+	ExpiresAt int64 `json:"expires_at"`
+	// URL `index.html` 的完整地址（`{内容域名}/c/{票据}/index.html`）
+	URL     string `json:"url"`
+	Version int64  `json:"version"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m Ticket) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 4)
+	o["channel"] = m.Channel
+	o["expires_at"] = m.ExpiresAt
+	o["url"] = m.URL
+	o["version"] = m.Version
 	return json.Marshal(o)
 }
 
@@ -2792,6 +3300,38 @@ func (m VersionMeta) MarshalJSON() ([]byte, error) {
 		o["label"] = m.Label
 	}
 	o["page_id"] = m.PageID
+	return json.Marshal(o)
+}
+
+// VersionView 作品的一个版本。
+type VersionView struct {
+	Author    Opt[AuthorRef] `json:"author"`
+	CreatedAt int64          `json:"created_at"`
+	FileCount int            `json:"file_count"`
+	// Files 文件清单（按路径排；版本列表里不带）
+	Files Opt[[]ArtifactFile] `json:"files"`
+	Label Opt[string]         `json:"label"`
+	Seq   int64               `json:"seq"`
+	// Size 所有文件合计（字节）
+	Size int64 `json:"size"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m VersionView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 7)
+	if m.Author.IsSet() {
+		o["author"] = m.Author
+	}
+	o["created_at"] = m.CreatedAt
+	o["file_count"] = m.FileCount
+	if m.Files.IsSet() {
+		o["files"] = m.Files
+	}
+	if m.Label.IsSet() {
+		o["label"] = m.Label
+	}
+	o["seq"] = m.Seq
+	o["size"] = m.Size
 	return json.Marshal(o)
 }
 

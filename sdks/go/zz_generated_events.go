@@ -10,6 +10,8 @@ import (
 // 事件名（工作区事件流和 Agent 的 webhook）。Event.Data 的类型：
 //
 //   - agent.notification：*AgentNotification
+//   - artifact.state：*ArtifactStateEvent
+//   - artifact.version：*ArtifactVersionEvent
 //   - comment.created：*CommentCreatedEvent
 //   - comment.deleted：map[string]any
 //   - comment.updated：map[string]any
@@ -28,6 +30,8 @@ import (
 // 别的（以后加的）事件名：json.RawMessage。
 const (
 	EventAgentNotification = "agent.notification"
+	EventArtifactState     = "artifact.state"
+	EventArtifactVersion   = "artifact.version"
 	EventCommentCreated    = "comment.created"
 	EventCommentDeleted    = "comment.deleted"
 	EventCommentUpdated    = "comment.updated"
@@ -49,6 +53,14 @@ func decodeEventData(name string, data []byte) (any, error) {
 	switch name {
 	case EventAgentNotification:
 		v := new(AgentNotification)
+		err := json.Unmarshal(data, v)
+		return v, err
+	case EventArtifactState:
+		v := new(ArtifactStateEvent)
+		err := json.Unmarshal(data, v)
+		return v, err
+	case EventArtifactVersion:
+		v := new(ArtifactVersionEvent)
 		err := json.Unmarshal(data, v)
 		return v, err
 	case EventCommentCreated:

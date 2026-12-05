@@ -21,6 +21,14 @@ __all__ = [
     "AgentNotification",
     "AgentView",
     "Anchor",
+    "ArtifactFile",
+    "ArtifactFileList",
+    "ArtifactStateEvent",
+    "ArtifactStateList",
+    "ArtifactVersionEvent",
+    "ArtifactVersionList",
+    "ArtifactView",
+    "AssetView",
     "AuthConfigBody",
     "AuthMode",
     "AuthorRef",
@@ -29,12 +37,14 @@ __all__ = [
     "BlockContent",
     "BlockDiff",
     "BlockIds",
+    "CapabilitiesBody",
     "CellChange",
     "CellOp",
     "CommentCreatedEvent",
     "CommentView",
     "Content",
     "CreateAgent",
+    "CreateArtifactBody",
     "CreatePage",
     "CreatedAgent",
     "DbChangedEvent",
@@ -52,10 +62,12 @@ __all__ = [
     "DiffTo",
     "DocMark",
     "DocNode",
+    "EditArtifactBody",
     "EditComment",
     "ErrorBody",
     "ErrorCode",
     "ErrorInfo",
+    "FileInput",
     "Ids",
     "ImportForm",
     "Inbox",
@@ -80,6 +92,7 @@ __all__ = [
     "NewThread",
     "NewToken",
     "NoteAgent",
+    "NoteArtifact",
     "NoteComment",
     "NotePage",
     "Notify",
@@ -95,8 +108,11 @@ __all__ = [
     "Pressed",
     "PrincipalKind",
     "PropType",
+    "PublishArtifactBody",
+    "PublishMode",
     "PutContent",
     "PutShare",
+    "PutStateBody",
     "PutViews",
     "QueryGroup",
     "QueryReq",
@@ -106,6 +122,7 @@ __all__ = [
     "ReadNotes",
     "RelationConf",
     "Reply",
+    "RestoreArtifactBody",
     "Restored",
     "RestoredPage",
     "Role",
@@ -126,8 +143,11 @@ __all__ = [
     "SignedFileUrls",
     "SignupBody",
     "SignupMode",
+    "StateEntry",
+    "TextEdit",
     "ThreadList",
     "ThreadView",
+    "Ticket",
     "TrashItem",
     "TrashList",
     "Undo",
@@ -140,6 +160,7 @@ __all__ = [
     "VersionDiff",
     "VersionList",
     "VersionMeta",
+    "VersionView",
     "ViewObj",
     "ViewType",
     "Views",
@@ -209,6 +230,9 @@ class AgentNotes(BaseModel):
 class AgentNotification(BaseModel):
     """Agent 收到的一条通知（webhook 的正文；长轮询 / SSE 取到的也是这样）。"""
     agent: NoteAgent
+    anchor: Optional[Dict[str, Any]] = None
+    """评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null"""
+    artifact: Optional[NoteArtifact] = None
     block_id: Optional[str] = None
     """评论挂在哪一块上（对整页的评论是 null）"""
     comment: NoteComment
@@ -232,11 +256,91 @@ class AgentView(Agent):
 
 
 class Anchor(BaseModel):
-    """评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。"""
+    """评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。
+    作品上的评论用 `data`（页面自己定的任意 JSON，≤ 4 KB）。
+    """
     block_id: Optional[str] = None
+    data: Optional[Dict[str, Any]] = None
+    """作品上的锚点：任意 JSON（≤ 4 KB），原样存、原样返回"""
     end: Optional[str] = None
     quote: Optional[str] = None
     start: Optional[str] = None
+
+
+class ArtifactFile(BaseModel):
+    """作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。"""
+    hash: str
+    """内容的 SHA-256（十六进制）"""
+    mime: str
+    """按扩展名，文本类型带 `; charset=utf-8`"""
+    path: str
+    """作品里的路径，如 `index.html`、`js/app.js`"""
+    size: int
+
+
+class ArtifactFileList(BaseModel):
+    files: List[ArtifactFile]
+    version: int
+
+
+class ArtifactStateEvent(BaseModel):
+    """SSE 事件 `artifact.state` 的 data。"""
+    by: Optional[Dict[str, Any]] = None
+    deleted: Optional[bool] = None
+    key: Optional[str] = None
+    page_id: Optional[str] = None
+    rev: Optional[int] = None
+    value: Any = None
+
+
+class ArtifactStateList(BaseModel):
+    entries: List[StateEntry]
+    """按 key 排"""
+
+
+class ArtifactVersionEvent(BaseModel):
+    """SSE 事件 `artifact.version` 的 data。"""
+    author: Optional[Dict[str, Any]] = None
+    page_id: Optional[str] = None
+    seq: Optional[int] = None
+
+
+class ArtifactVersionList(BaseModel):
+    versions: List[VersionView]
+    """新的在前，不带文件清单"""
+
+
+class ArtifactView(BaseModel):
+    """作品。"""
+    capabilities: Dict[str, Any]
+    """声明的能力，如 `{ "state": {}, "user": {} }`"""
+    created_at: int
+    created_by: Optional[str] = None
+    icon: Optional[str] = None
+    id: str
+    kind: str
+    """总是 `artifact`"""
+    live_version: int
+    parent_id: Optional[str] = None
+    title: str
+    type_id: Optional[str] = None
+    """作品类型（M3 起用）；null = 自由 HTML 作品"""
+    updated_at: int
+    url: str
+    """网页里的地址"""
+    version: VersionView
+    """最新版（带文件清单）"""
+    workspace_id: str
+
+
+class AssetView(BaseModel):
+    """上传的资源。"""
+    id: str
+    mime: str
+    name: str
+    size: int
+    url: str
+    """页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址）"""
 
 
 class AuthConfigBody(BaseModel):
@@ -294,6 +398,11 @@ class BlockDiff(BaseModel):
 
 class BlockIds(BaseModel):
     ids: List[str]
+
+
+class CapabilitiesBody(BaseModel):
+    capabilities: Dict[str, Any]
+    """如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads"""
 
 
 class CellChange(BaseModel):
@@ -357,6 +466,21 @@ class CreateAgent(BaseModel):
     """read / write / admin"""
     webhook: Optional[str] = None
     """收通知的 webhook 地址"""
+
+
+class CreateArtifactBody(BaseModel):
+    """新建作品。"""
+    capabilities: Optional[Dict[str, Any]] = None
+    """声明的能力，如 `{ "state": {}, "user": {} }`"""
+    files: List[FileInput]
+    """文件，要有 index.html"""
+    icon: Optional[str] = None
+    label: Optional[str] = None
+    """版本标签"""
+    parent_id: Optional[str] = None
+    """放在哪个页面下面（不给在根上）"""
+    title: Optional[str] = None
+    """标题；不给用 index.html 的 `<title>`"""
 
 
 class CreatePage(BaseModel):
@@ -545,13 +669,27 @@ class DocNode(BaseModel):
     type: str
 
 
+class EditArtifactBody(BaseModel):
+    """改一个文本文件里的几处。"""
+    base_version: int
+    edits: List[TextEdit]
+    """按顺序替换；每段 old_text 在当时的文件里要恰好出现一次"""
+    label: Optional[str] = None
+    path: Optional[str] = None
+    """改哪个文件，默认 index.html"""
+
+
 class EditComment(BaseModel):
     body: str
     """新的正文（Markdown）"""
 
 
 class ErrorBody(BaseModel):
-    """统一的错误：`{ error: { code, message } }`。message 按调用者的语言（中文 / 英文）。"""
+    """统一的错误：`{ error: { code, message, ... } }`。message 按调用者的语言（中文 / 英文）。
+    有些错误带更多字段，和 code、message 放在一起：`version_conflict` 带 `live_version`；
+    `edit_not_applied` 带 `index`（第几段，从 0 数）和 `reason`（`not_found` / `ambiguous`）；
+    `rev_conflict` 带 `current`（现在的 StateEntry 或 null）；`capability_not_declared` 带 `capability`。
+    """
     error: ErrorInfo
 
 
@@ -559,6 +697,16 @@ class ErrorInfo(BaseModel):
     code: ErrorCode
     message: str
     """给人看的原因"""
+
+
+class FileInput(BaseModel):
+    """发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。"""
+    content: Optional[str] = None
+    """文本内容（UTF-8）"""
+    content_base64: Optional[str] = None
+    """二进制内容，base64"""
+    path: str
+    """作品里的路径，如 `index.html`、`js/app.js`"""
 
 
 class Ids(BaseModel):
@@ -744,6 +892,11 @@ class NoteAgent(BaseModel):
     name: str
 
 
+class NoteArtifact(BaseModel):
+    id: str
+    live_version: int
+
+
 class NoteComment(BaseModel):
     author: Dict[str, Any]
     """`{ kind, id, name }`"""
@@ -764,7 +917,7 @@ class Page(BaseModel):
     icon: Optional[str] = None
     id: str
     kind: Optional[str] = None
-    """page / database / row。"""
+    """page / database / row / artifact。"""
     parent_id: Optional[str] = None
     position: str
     title: str
@@ -832,6 +985,20 @@ class Pressed(BaseModel):
     """按钮带评论时，发在这一行上的评论串"""
 
 
+class PublishArtifactBody(BaseModel):
+    """发新版本。"""
+    base_version: int
+    """基于哪一版改（要是最新版，不然 409 `version_conflict`，带 `live_version`）"""
+    capabilities: Optional[Dict[str, Any]] = None
+    """同时换掉能力声明"""
+    files: Optional[List[FileInput]] = None
+    label: Optional[str] = None
+    mode: Optional[PublishMode] = None
+    """patch（默认）：没提到的文件保留；replace：只留这次给的"""
+    remove: Optional[List[str]] = None
+    """要删的文件"""
+
+
 class PutContent(BaseModel):
     base: Optional[str] = None
     """读的时候拿到的版本：在那个版本上改，这期间别人写的不会被覆盖"""
@@ -845,6 +1012,13 @@ class PutShare(BaseModel):
     """子页面也公开"""
     indexable: Optional[bool] = None
     """允许搜索引擎收录"""
+
+
+class PutStateBody(BaseModel):
+    if_rev: Optional[int] = None
+    """要对上的修订号；0 = 必须还不存在"""
+    value: Dict[str, Any]
+    """任意 JSON（序列化后 ≤ 256 KB）"""
 
 
 class QueryGroup(BaseModel):
@@ -933,6 +1107,11 @@ class Reply(BaseModel):
     notify: Optional[Notify] = None
 
 
+class RestoreArtifactBody(BaseModel):
+    base_version: Optional[int] = None
+    """给了就要是最新版（不然 409）"""
+
+
 class Restored(BaseModel):
     version: VersionMeta
     """恢复后新存的一版（kind = restore）"""
@@ -1001,7 +1180,7 @@ class SearchResult(BaseModel):
     """行所在的库"""
     icon: Optional[str] = None
     kind: str
-    """page / database / row"""
+    """page / database / row / artifact"""
     page_id: str
     score: float
     snippet: str
@@ -1065,6 +1244,23 @@ class SignupBody(BaseModel):
     password: str
 
 
+class StateEntry(BaseModel):
+    """共享状态里的一条。"""
+    key: str
+    rev: int
+    """这个键的修订号，从 1 起，每次写 +1"""
+    updated_at: int
+    updated_by: Optional[AuthorRef] = None
+    value: Dict[str, Any]
+    """任意 JSON"""
+
+
+class TextEdit(BaseModel):
+    """一处替换：`old_text` 在当时的文件里要恰好出现一次。"""
+    new_text: str
+    old_text: str
+
+
 class ThreadList(BaseModel):
     threads: List[ThreadView]
 
@@ -1078,6 +1274,17 @@ class ThreadView(BaseModel):
     page_id: str
     resolved_at: Optional[int] = None
     resolved_by: Optional[AuthorRef] = None
+
+
+class Ticket(BaseModel):
+    """内容票据。"""
+    channel: str
+    """宿主桥认运行时用的通道号"""
+    expires_at: int
+    """过期时间（unix 秒）"""
+    url: str
+    """`index.html` 的完整地址（`{内容域名}/c/{票据}/index.html`）"""
+    version: int
 
 
 class TrashItem(BaseModel):
@@ -1184,6 +1391,19 @@ class VersionMeta(BaseModel):
     page_id: str
 
 
+class VersionView(BaseModel):
+    """作品的一个版本。"""
+    author: Optional[AuthorRef] = None
+    created_at: int
+    file_count: int
+    files: Optional[List[ArtifactFile]] = None
+    """文件清单（按路径排；版本列表里不带）"""
+    label: Optional[str] = None
+    seq: int
+    size: int
+    """所有文件合计（字节）"""
+
+
 class Views(BaseModel):
     """库的全部视图。"""
     views: List[DbView]
@@ -1208,9 +1428,12 @@ AuthMode = Union[Literal["local", "header", "none", "jwt"], str]
 DiffTo = Union[int, str]
 """对比的另一头：版本号，或 `"current"`。"""
 
-ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal"], str]
+ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal", "version_conflict", "edit_not_applied", "rev_conflict", "capability_not_declared", "not_a_document", "forbidden_origin"], str]
 """错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
-too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500。
+too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
+作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
+capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
+forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
 """
 
 Notify = Union[bool, List[str]]
@@ -1220,6 +1443,9 @@ PrincipalKind = Union[Literal["user", "agent"], str]
 
 PropType = Union[Literal["title", "text", "number", "select", "multi_select", "status", "date", "person", "checkbox", "url", "email", "phone", "files", "created_time", "updated_time", "created_by", "updated_by", "relation", "rollup", "formula", "unique_id", "button"], str]
 """属性类型。"""
+
+PublishMode = Union[Literal["patch", "replace"], str]
+"""发新版本的方式。"""
 
 ViewObj = Dict[str, Any]
 """一个视图（DbView 的样子；id 不给或重复时分配新的，type 不给是 table，name 不给是“视图”）。"""
@@ -1241,6 +1467,8 @@ ViewType = Union[Literal["table", "board", "calendar", "gallery", "list"], str]
 # 工作区事件流里，事件名 → data 的模型（没列的给原始 JSON）
 EVENT_MODELS: Dict[str, Type[BaseModel]] = {
     "agent.notification": AgentNotification,
+    "artifact.state": ArtifactStateEvent,
+    "artifact.version": ArtifactVersionEvent,
     "comment.created": CommentCreatedEvent,
     "db.changed": DbChangedEvent,
     "db.schema": DbSchemaEvent,
@@ -1265,6 +1493,14 @@ for _m in (
     AgentNotification,
     AgentView,
     Anchor,
+    ArtifactFile,
+    ArtifactFileList,
+    ArtifactStateEvent,
+    ArtifactStateList,
+    ArtifactVersionEvent,
+    ArtifactVersionList,
+    ArtifactView,
+    AssetView,
     AuthConfigBody,
     AuthorRef,
     Authors,
@@ -1272,12 +1508,14 @@ for _m in (
     BlockContent,
     BlockDiff,
     BlockIds,
+    CapabilitiesBody,
     CellChange,
     CellOp,
     CommentCreatedEvent,
     CommentView,
     Content,
     CreateAgent,
+    CreateArtifactBody,
     CreatePage,
     CreatedAgent,
     DbChangedEvent,
@@ -1294,9 +1532,11 @@ for _m in (
     Deleted,
     DocMark,
     DocNode,
+    EditArtifactBody,
     EditComment,
     ErrorBody,
     ErrorInfo,
+    FileInput,
     Ids,
     ImportForm,
     Inbox,
@@ -1321,6 +1561,7 @@ for _m in (
     NewThread,
     NewToken,
     NoteAgent,
+    NoteArtifact,
     NoteComment,
     NotePage,
     Page,
@@ -1333,8 +1574,10 @@ for _m in (
     PatchThread,
     Patched,
     Pressed,
+    PublishArtifactBody,
     PutContent,
     PutShare,
+    PutStateBody,
     QueryGroup,
     QueryReq,
     QueryResult,
@@ -1343,6 +1586,7 @@ for _m in (
     ReadNotes,
     RelationConf,
     Reply,
+    RestoreArtifactBody,
     Restored,
     RestoredPage,
     RoleBody,
@@ -1360,8 +1604,11 @@ for _m in (
     SignFileUrls,
     SignedFileUrls,
     SignupBody,
+    StateEntry,
+    TextEdit,
     ThreadList,
     ThreadView,
+    Ticket,
     TrashItem,
     TrashList,
     Undo,
@@ -1374,6 +1621,7 @@ for _m in (
     VersionDiff,
     VersionList,
     VersionMeta,
+    VersionView,
     Views,
     Workspace,
     WsPatch,

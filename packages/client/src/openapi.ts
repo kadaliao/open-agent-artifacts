@@ -112,6 +112,251 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/artifacts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 作品（最新版带文件清单）。 */
+        get: operations["get_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/archive.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 某一版打成 zip（附件）。 */
+        get: operations["artifact_archive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 页面上传资源（`assets` 能力）。
+         * @description 上传资源：请求体是文件。返回的 url 是页面里可用的相对地址 `__oaa/files/{id}/{name}`。作品没声明 assets 时网页会话得到 403 `capability_not_declared`。
+         */
+        post: operations["upload_artifact_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 换掉能力声明。 */
+        put: operations["put_artifact_capabilities"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 改一处（几处），生成新版本。
+         * @description 按顺序替换，每段 old_text 必须在当时的文件里恰好出现一次，有一处不满足就整次不生效：422，`error.code = edit_not_applied`，`error.index`（第几段，从 0 数）、`error.reason`（not_found / ambiguous）。base_version 不是最新版：409 `version_conflict`。
+         */
+        post: operations["edit_artifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 文件清单。 */
+        get: operations["list_artifact_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读一个文件的原始字节：一律是附件、`nosniff`、`CSP: sandbox`，HTML 按纯文本给（用户的 HTML 永远不在应用的源上渲染）。
+         * @description 文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 Range、ETag。
+         */
+        get: operations["get_artifact_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 共享状态（以 prefix 开头的键）。
+         * @description 共享状态。作品没声明 state 时，网页会话得到 403 `capability_not_declared`（agent 不受限）。
+         */
+        get: operations["list_artifact_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/state/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 一个键。 */
+        get: operations["get_artifact_state"];
+        /**
+         * 写一个键。
+         * @description 写一个键（rev 加一）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。值太大、键太多、合计太大：413 too_large。
+         */
+        put: operations["put_artifact_state"];
+        post?: never;
+        /** 删一个键。 */
+        delete: operations["delete_artifact_state"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 内容票据：`url` 是 index.html 的完整地址，iframe 直接用；`channel` 给宿主桥。
+         * @description 内容票据。`url` 是 `{内容域名}/c/{票据}/index.html`（iframe 的 src，sandbox 见 docs/m1-contract.md §4），`channel` 给宿主桥认运行时。票据只对这个作品的这一版有效。
+         */
+        get: operations["artifact_ticket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 版本列表。 */
+        get: operations["list_artifact_versions"];
+        put?: never;
+        /**
+         * 发新版本（成为最新版）。
+         * @description 发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。
+         */
+        post: operations["publish_artifact_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/versions/{seq}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 某一版（带文件清单）。 */
+        get: operations["get_artifact_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{id}/versions/{seq}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复某一版：生成新版本，文件和那一版一样。 */
+        post: operations["restore_artifact_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/config": {
         parameters: {
             query?: never;
@@ -953,6 +1198,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{ws}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 建作品（第 1 版）。
+         * @description 建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。
+         */
+        post: operations["create_artifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/artifacts/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 导入：请求体是 zip 或单个 HTML。
+         * @description 导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。
+         */
+        post: operations["import_artifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{ws}/databases": {
         parameters: {
             query?: never;
@@ -1162,6 +1447,40 @@ export interface webhooks {
         put?: never;
         /** Agent 的 webhook：POST 到 Agent 设的地址；头 X-OAD-Timestamp（毫秒）、X-OAD-Signature: sha256=<hex(HMAC-SHA256(webhook_secret, "<timestamp>.<body>"))>、X-OAD-Delivery（通知编号）。回 2xx 算送到，否则退避重试 */
         post: operations["agent_notification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "artifact.state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true */
+        post: operations["artifact_state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "artifact.version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** SSE：作品发了新版本（发布、改、恢复） */
+        post: operations["artifact_version"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1469,6 +1788,9 @@ export interface components {
         /** @description Agent 收到的一条通知（webhook 的正文；长轮询 / SSE 取到的也是这样）。 */
         AgentNotification: {
             agent: components["schemas"]["NoteAgent"];
+            /** @description 评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null */
+            anchor?: Record<string, unknown> | null;
+            artifact?: components["schemas"]["NoteArtifact"] | null;
             /** @description 评论挂在哪一块上（对整页的评论是 null） */
             block_id?: string | null;
             comment: components["schemas"]["NoteComment"];
@@ -1494,12 +1816,76 @@ export interface components {
             pending: number;
             webhook_error?: string | null;
         };
-        /** @description 评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。 */
+        /**
+         * @description 评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。
+         *     作品上的评论用 `data`（页面自己定的任意 JSON，≤ 4 KB）。
+         */
         Anchor: {
             block_id?: string | null;
+            /** @description 作品上的锚点：任意 JSON（≤ 4 KB），原样存、原样返回 */
+            data?: Record<string, unknown> | null;
             end?: string | null;
             quote?: string | null;
             start?: string | null;
+        };
+        /** @description 作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。 */
+        ArtifactFile: {
+            /** @description 内容的 SHA-256（十六进制） */
+            hash: string;
+            /** @description 按扩展名，文本类型带 `; charset=utf-8` */
+            mime: string;
+            /** @description 作品里的路径，如 `index.html`、`js/app.js` */
+            path: string;
+            /** Format: int64 */
+            size: number;
+        };
+        ArtifactFileList: {
+            files: components["schemas"]["ArtifactFile"][];
+            /** Format: int64 */
+            version: number;
+        };
+        ArtifactStateList: {
+            /** @description 按 key 排 */
+            entries: components["schemas"]["StateEntry"][];
+        };
+        ArtifactVersionList: {
+            /** @description 新的在前，不带文件清单 */
+            versions: components["schemas"]["VersionView"][];
+        };
+        /** @description 作品。 */
+        ArtifactView: {
+            /** @description 声明的能力，如 `{ "state": {}, "user": {} }` */
+            capabilities: Record<string, unknown>;
+            /** Format: int64 */
+            created_at: number;
+            created_by?: string | null;
+            icon?: string | null;
+            id: string;
+            /** @description 总是 `artifact` */
+            kind: string;
+            /** Format: int64 */
+            live_version: number;
+            parent_id?: string | null;
+            title: string;
+            /** @description 作品类型（M3 起用）；null = 自由 HTML 作品 */
+            type_id?: string | null;
+            /** Format: int64 */
+            updated_at: number;
+            /** @description 网页里的地址 */
+            url: string;
+            /** @description 最新版（带文件清单） */
+            version: components["schemas"]["VersionView"];
+            workspace_id: string;
+        };
+        /** @description 上传的资源。 */
+        AssetView: {
+            id: string;
+            mime: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** @description 页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址） */
+            url: string;
         };
         /** @description 登录方式和站点设置。 */
         AuthConfigBody: {
@@ -1556,6 +1942,10 @@ export interface components {
         };
         BlockIds: {
             ids: string[];
+        };
+        CapabilitiesBody: {
+            /** @description 如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads */
+            capabilities: Record<string, unknown>;
         };
         /** @description 一格的改动。 */
         CellChange: {
@@ -1614,6 +2004,20 @@ export interface components {
             scope: string;
             /** @description 收通知的 webhook 地址 */
             webhook?: string | null;
+        };
+        /** @description 新建作品。 */
+        CreateArtifactBody: {
+            /** @description 声明的能力，如 `{ "state": {}, "user": {} }` */
+            capabilities?: Record<string, unknown> | null;
+            /** @description 文件，要有 index.html */
+            files: components["schemas"]["FileInput"][];
+            icon?: string | null;
+            /** @description 版本标签 */
+            label?: string | null;
+            /** @description 放在哪个页面下面（不给在根上） */
+            parent_id?: string | null;
+            /** @description 标题；不给用 index.html 的 `<title>` */
+            title?: string | null;
         };
         CreatePage: {
             after?: string | null;
@@ -1800,24 +2204,51 @@ export interface components {
             text?: string | null;
             type: string;
         };
+        /** @description 改一个文本文件里的几处。 */
+        EditArtifactBody: {
+            /** Format: int64 */
+            base_version: number;
+            /** @description 按顺序替换；每段 old_text 在当时的文件里要恰好出现一次 */
+            edits: components["schemas"]["TextEdit"][];
+            label?: string | null;
+            /** @description 改哪个文件，默认 index.html */
+            path?: string | null;
+        };
         EditComment: {
             /** @description 新的正文（Markdown） */
             body: string;
         };
-        /** @description 统一的错误：`{ error: { code, message } }`。message 按调用者的语言（中文 / 英文）。 */
+        /**
+         * @description 统一的错误：`{ error: { code, message, ... } }`。message 按调用者的语言（中文 / 英文）。
+         *     有些错误带更多字段，和 code、message 放在一起：`version_conflict` 带 `live_version`；
+         *     `edit_not_applied` 带 `index`（第几段，从 0 数）和 `reason`（`not_found` / `ambiguous`）；
+         *     `rev_conflict` 带 `current`（现在的 StateEntry 或 null）；`capability_not_declared` 带 `capability`。
+         */
         ErrorBody: {
             error: components["schemas"]["ErrorInfo"];
         };
         /**
          * @description 错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
-         *     too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500。
+         *     too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
+         *     作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
+         *     capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
+         *     forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
          * @enum {string}
          */
-        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal";
+        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin";
         ErrorInfo: {
             code: components["schemas"]["ErrorCode"];
             /** @description 给人看的原因 */
             message: string;
+        };
+        /** @description 发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。 */
+        FileInput: {
+            /** @description 文本内容（UTF-8） */
+            content?: string | null;
+            /** @description 二进制内容，base64 */
+            content_base64?: string | null;
+            /** @description 作品里的路径，如 `index.html`、`js/app.js` */
+            path: string;
         };
         Ids: {
             /** @description 要删的行（进回收站） */
@@ -1998,6 +2429,11 @@ export interface components {
             id: string;
             name: string;
         };
+        NoteArtifact: {
+            id: string;
+            /** Format: int64 */
+            live_version: number;
+        };
         NoteComment: {
             /** @description `{ kind, id, name }` */
             author: Record<string, unknown>;
@@ -2019,7 +2455,7 @@ export interface components {
             deleted_at?: number | null;
             icon?: string | null;
             id: string;
-            /** @description page / database / row。 */
+            /** @description page / database / row / artifact。 */
             kind?: string;
             parent_id?: string | null;
             position: string;
@@ -2084,6 +2520,27 @@ export interface components {
          * @enum {string}
          */
         PropType: "title" | "text" | "number" | "select" | "multi_select" | "status" | "date" | "person" | "checkbox" | "url" | "email" | "phone" | "files" | "created_time" | "updated_time" | "created_by" | "updated_by" | "relation" | "rollup" | "formula" | "unique_id" | "button";
+        /** @description 发新版本。 */
+        PublishArtifactBody: {
+            /**
+             * Format: int64
+             * @description 基于哪一版改（要是最新版，不然 409 `version_conflict`，带 `live_version`）
+             */
+            base_version: number;
+            /** @description 同时换掉能力声明 */
+            capabilities?: Record<string, unknown> | null;
+            files?: components["schemas"]["FileInput"][];
+            label?: string | null;
+            /** @description patch（默认）：没提到的文件保留；replace：只留这次给的 */
+            mode?: components["schemas"]["PublishMode"];
+            /** @description 要删的文件 */
+            remove?: string[];
+        };
+        /**
+         * @description 发新版本的方式。
+         * @enum {string}
+         */
+        PublishMode: "patch" | "replace";
         PutContent: {
             /** @description 读的时候拿到的版本：在那个版本上改，这期间别人写的不会被覆盖 */
             base?: string | null;
@@ -2096,6 +2553,15 @@ export interface components {
             include_children?: boolean;
             /** @description 允许搜索引擎收录 */
             indexable?: boolean;
+        };
+        PutStateBody: {
+            /**
+             * Format: int64
+             * @description 要对上的修订号；0 = 必须还不存在
+             */
+            if_rev?: number | null;
+            /** @description 任意 JSON（序列化后 ≤ 256 KB） */
+            value: Record<string, unknown>;
         };
         /** @description 换掉全部视图的正文：视图的数组，或 `{ views: [...] }`。 */
         PutViews: components["schemas"]["ViewObj"][] | {
@@ -2196,6 +2662,13 @@ export interface components {
             body: string;
             notify?: components["schemas"]["Notify"] | null;
         };
+        RestoreArtifactBody: {
+            /**
+             * Format: int64
+             * @description 给了就要是最新版（不然 409）
+             */
+            base_version?: number | null;
+        };
         Restored: {
             /** @description 恢复后新存的一版（kind = restore） */
             version: components["schemas"]["VersionMeta"];
@@ -2263,7 +2736,7 @@ export interface components {
             /** @description 行所在的库 */
             db_id?: string | null;
             icon?: string | null;
-            /** @description page / database / row */
+            /** @description page / database / row / artifact */
             kind: string;
             page_id: string;
             /** Format: float */
@@ -2334,6 +2807,25 @@ export interface components {
          * @enum {string}
          */
         SignupMode: "invite" | "open" | "off";
+        /** @description 共享状态里的一条。 */
+        StateEntry: {
+            key: string;
+            /**
+             * Format: int64
+             * @description 这个键的修订号，从 1 起，每次写 +1
+             */
+            rev: number;
+            /** Format: int64 */
+            updated_at: number;
+            updated_by?: components["schemas"]["AuthorRef"] | null;
+            /** @description 任意 JSON */
+            value: Record<string, unknown>;
+        };
+        /** @description 一处替换：`old_text` 在当时的文件里要恰好出现一次。 */
+        TextEdit: {
+            new_text: string;
+            old_text: string;
+        };
         ThreadList: {
             threads: components["schemas"]["ThreadView"][];
         };
@@ -2348,6 +2840,20 @@ export interface components {
             /** Format: int64 */
             resolved_at?: number | null;
             resolved_by?: components["schemas"]["AuthorRef"] | null;
+        };
+        /** @description 内容票据。 */
+        Ticket: {
+            /** @description 宿主桥认运行时用的通道号 */
+            channel: string;
+            /**
+             * Format: int64
+             * @description 过期时间（unix 秒）
+             */
+            expires_at: number;
+            /** @description `index.html` 的完整地址（`{内容域名}/c/{票据}/index.html`） */
+            url: string;
+            /** Format: int64 */
+            version: number;
         };
         TrashItem: {
             /** Format: int64 */
@@ -2455,6 +2961,23 @@ export interface components {
             kind: string;
             label?: string | null;
             page_id: string;
+        };
+        /** @description 作品的一个版本。 */
+        VersionView: {
+            author?: components["schemas"]["AuthorRef"] | null;
+            /** Format: int64 */
+            created_at: number;
+            file_count: number;
+            /** @description 文件清单（按路径排；版本列表里不带） */
+            files?: components["schemas"]["ArtifactFile"][] | null;
+            label?: string | null;
+            /** Format: int64 */
+            seq: number;
+            /**
+             * Format: int64
+             * @description 所有文件合计（字节）
+             */
+            size: number;
         };
         /** @description 一个视图（DbView 的样子；id 不给或重复时分配新的，type 不给是 table，name 不给是“视图”）。 */
         ViewObj: Record<string, unknown>;
@@ -2864,6 +3387,1001 @@ export interface operations {
             };
             /** @description 找不到 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactView"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    artifact_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 版本号，不给是最新版 */
+                version: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description zip */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    upload_artifact_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 文件名（默认 file） */
+                name: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/octet-stream": unknown;
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_artifact_capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapabilitiesBody"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    edit_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditArtifactBody"];
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没改成 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_artifact_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 版本号，不给是最新版 */
+                version: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactFileList"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_artifact_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 作品里的路径 */
+                path: string;
+                /** @description 版本号，不给是最新版 */
+                version: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description 一段 */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 没变 */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Range 不对 */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_artifact_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 键的前缀，不给是全部 */
+                prefix: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStateList"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_artifact_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 键（网址编码） */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateEntry"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_artifact_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 键（网址编码） */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutStateBody"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateEntry"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_artifact_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 键（网址编码） */
+                key: string;
+                /** @description 要对上的修订号（0 = 必须不存在） */
+                if_rev: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功，没有内容 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    artifact_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 版本号，不给是最新版 */
+                version: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ticket"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_artifact_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersionList"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    publish_artifact_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishArtifactBody"];
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_artifact_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 版本号 */
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    restore_artifact_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 作品 */
+                id: string;
+                /** @description 要恢复的版本 */
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RestoreArtifactBody"] | null;
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6490,6 +8008,146 @@ export interface operations {
             };
         };
     };
+    create_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateArtifactBody"];
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+                /** @description 标题；不给用 index.html 的 `<title>` */
+                title: string | null;
+                /** @description 放在哪个页面下面 */
+                parent_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/zip": unknown;
+                "text/html": unknown;
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactView"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     create: {
         parameters: {
             query?: never;
@@ -7365,6 +9023,69 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": components["schemas"]["AgentNotification"];
+            };
+        };
+        responses: {
+            /** @description 收到 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    artifact_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    by?: {
+                        id?: string;
+                        kind?: string;
+                        name?: string;
+                    };
+                    deleted?: boolean;
+                    key?: string;
+                    page_id?: string;
+                    rev?: number;
+                    value?: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description 收到 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    artifact_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    author?: {
+                        id?: string;
+                        kind?: string;
+                        name?: string;
+                    };
+                    page_id?: string;
+                    seq?: number;
+                };
             };
         };
         responses: {

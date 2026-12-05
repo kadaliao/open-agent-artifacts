@@ -100,6 +100,12 @@ pub struct AgentNotes {
 #[serde(default)]
 pub struct AgentNotification {
     pub agent: NoteAgent,
+    /// 评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<serde_json::Value>,
+    /// 评论在作品上时才有：作品编号和最新版本号
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<NoteArtifact>,
     /// 评论挂在哪一块上（对整页的评论是 null）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
@@ -142,17 +148,96 @@ pub struct AgentView {
 }
 
 /// 评论挂在哪：一段文字（start / end 是网页给的 Yjs RelativePosition，服务器原样存）、整段（只有 block_id）或整页（None）。
+/// 作品上的评论用 `data`（页面自己定的任意 JSON，≤ 4 KB）。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Anchor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
+    /// 作品上的锚点：任意 JSON（≤ 4 KB），原样存、原样返回
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+}
+
+/// 作品的一个文件：内容在 blob 存储里（按 SHA-256），版本里只记哈希。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactFile {
+    /// 内容的 SHA-256（十六进制）
+    pub hash: String,
+    /// 按扩展名，文本类型带 `; charset=utf-8`
+    pub mime: String,
+    /// 作品里的路径，如 `index.html`、`js/app.js`
+    pub path: String,
+    pub size: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactFileList {
+    pub files: Vec<ArtifactFile>,
+    pub version: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactStateList {
+    /// 按 key 排
+    pub entries: Vec<StateEntry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactVersionList {
+    /// 新的在前，不带文件清单
+    pub versions: Vec<VersionView>,
+}
+
+/// 作品。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactView {
+    /// 声明的能力，如 `{ "state": {}, "user": {} }`
+    pub capabilities: serde_json::Value,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub id: String,
+    /// 总是 `artifact`
+    pub kind: String,
+    pub live_version: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub title: String,
+    /// 作品类型（M3 起用）；null = 自由 HTML 作品
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_id: Option<String>,
+    pub updated_at: i64,
+    /// 网页里的地址
+    pub url: String,
+    /// 最新版（带文件清单）
+    pub version: VersionView,
+    pub workspace_id: String,
+}
+
+/// 上传的资源。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AssetView {
+    pub id: String,
+    pub mime: String,
+    pub name: String,
+    pub size: i64,
+    /// 页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址）
+    pub url: String,
 }
 
 /// 登录方式和站点设置。
@@ -293,6 +378,13 @@ pub struct BlockIds {
     pub ids: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CapabilitiesBody {
+    /// 如 `{ "state": {}, "user": {} }`；M1 的能力：user、state、comments、assets、downloads
+    pub capabilities: serde_json::Value,
+}
+
 /// 一格的改动。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -367,6 +459,28 @@ pub struct CreateAgent {
     /// 收通知的 webhook 地址
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub webhook: crate::Nullable<String>,
+}
+
+/// 新建作品。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateArtifactBody {
+    /// 声明的能力，如 `{ "state": {}, "user": {} }`
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub capabilities: crate::Nullable<serde_json::Value>,
+    /// 文件，要有 index.html
+    pub files: Vec<FileInput>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub icon: crate::Nullable<String>,
+    /// 版本标签
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub label: crate::Nullable<String>,
+    /// 放在哪个页面下面（不给在根上）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub parent_id: crate::Nullable<String>,
+    /// 标题；不给用 index.html 的 `<title>`
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub title: crate::Nullable<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -675,6 +789,20 @@ pub struct DocNode {
     pub r#type: String,
 }
 
+/// 改一个文本文件里的几处。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditArtifactBody {
+    pub base_version: i64,
+    /// 按顺序替换；每段 old_text 在当时的文件里要恰好出现一次
+    pub edits: Vec<TextEdit>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub label: crate::Nullable<String>,
+    /// 改哪个文件，默认 index.html
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub path: crate::Nullable<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditComment {
@@ -682,7 +810,10 @@ pub struct EditComment {
     pub body: String,
 }
 
-/// 统一的错误：`{ error: { code, message } }`。message 按调用者的语言（中文 / 英文）。
+/// 统一的错误：`{ error: { code, message, ... } }`。message 按调用者的语言（中文 / 英文）。
+/// 有些错误带更多字段，和 code、message 放在一起：`version_conflict` 带 `live_version`；
+/// `edit_not_applied` 带 `index`（第几段，从 0 数）和 `reason`（`not_found` / `ambiguous`）；
+/// `rev_conflict` 带 `current`（现在的 StateEntry 或 null）；`capability_not_declared` 带 `capability`。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ErrorBody {
@@ -690,7 +821,10 @@ pub struct ErrorBody {
 }
 
 /// 错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
-/// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500。
+/// too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
+/// 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
+/// capability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、
+/// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）。
 ///
 /// 服务器以后加了新的值时是 `Other`。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -717,6 +851,18 @@ pub enum ErrorCode {
     BadGateway,
     /// `internal`
     Internal,
+    /// `version_conflict`
+    VersionConflict,
+    /// `edit_not_applied`
+    EditNotApplied,
+    /// `rev_conflict`
+    RevConflict,
+    /// `capability_not_declared`
+    CapabilityNotDeclared,
+    /// `not_a_document`
+    NotADocument,
+    /// `forbidden_origin`
+    ForbiddenOrigin,
     /// 这个版本的 SDK 还不认识的值
     Other(String),
 }
@@ -735,6 +881,12 @@ impl ErrorCode {
             ErrorCode::TooManyRequests => "too_many_requests",
             ErrorCode::BadGateway => "bad_gateway",
             ErrorCode::Internal => "internal",
+            ErrorCode::VersionConflict => "version_conflict",
+            ErrorCode::EditNotApplied => "edit_not_applied",
+            ErrorCode::RevConflict => "rev_conflict",
+            ErrorCode::CapabilityNotDeclared => "capability_not_declared",
+            ErrorCode::NotADocument => "not_a_document",
+            ErrorCode::ForbiddenOrigin => "forbidden_origin",
             ErrorCode::Other(s) => s,
         }
     }
@@ -753,6 +905,12 @@ impl From<&str> for ErrorCode {
             "too_many_requests" => ErrorCode::TooManyRequests,
             "bad_gateway" => ErrorCode::BadGateway,
             "internal" => ErrorCode::Internal,
+            "version_conflict" => ErrorCode::VersionConflict,
+            "edit_not_applied" => ErrorCode::EditNotApplied,
+            "rev_conflict" => ErrorCode::RevConflict,
+            "capability_not_declared" => ErrorCode::CapabilityNotDeclared,
+            "not_a_document" => ErrorCode::NotADocument,
+            "forbidden_origin" => ErrorCode::ForbiddenOrigin,
             other => ErrorCode::Other(other.to_string()),
         }
     }
@@ -783,6 +941,20 @@ pub struct ErrorInfo {
     pub code: ErrorCode,
     /// 给人看的原因
     pub message: String,
+}
+
+/// 发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileInput {
+    /// 文本内容（UTF-8）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub content: crate::Nullable<String>,
+    /// 二进制内容，base64
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub content_base64: crate::Nullable<String>,
+    /// 作品里的路径，如 `index.html`、`js/app.js`
+    pub path: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1047,6 +1219,13 @@ pub struct NoteAgent {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct NoteArtifact {
+    pub id: String,
+    pub live_version: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NoteComment {
     /// `{ kind, id, name }`
     pub author: serde_json::Value,
@@ -1099,7 +1278,7 @@ pub struct Page {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub id: String,
-    /// page / database / row。
+    /// page / database / row / artifact。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1380,6 +1559,82 @@ impl<'de> Deserialize<'de> for PropType {
     }
 }
 
+/// 发新版本。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PublishArtifactBody {
+    /// 基于哪一版改（要是最新版，不然 409 `version_conflict`，带 `live_version`）
+    pub base_version: i64,
+    /// 同时换掉能力声明
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub capabilities: crate::Nullable<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<FileInput>>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub label: crate::Nullable<String>,
+    /// patch（默认）：没提到的文件保留；replace：只留这次给的
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<PublishMode>,
+    /// 要删的文件
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove: Option<Vec<String>>,
+}
+
+/// 发新版本的方式。
+///
+/// 服务器以后加了新的值时是 `Other`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PublishMode {
+    /// `patch`
+    #[default]
+    Patch,
+    /// `replace`
+    Replace,
+    /// 这个版本的 SDK 还不认识的值
+    Other(String),
+}
+
+impl PublishMode {
+    /// 线上的写法
+    pub fn as_str(&self) -> &str {
+        match self {
+            PublishMode::Patch => "patch",
+            PublishMode::Replace => "replace",
+            PublishMode::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for PublishMode {
+    fn from(s: &str) -> Self {
+        match s {
+            "patch" => PublishMode::Patch,
+            "replace" => PublishMode::Replace,
+            other => PublishMode::Other(other.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for PublishMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for PublishMode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for PublishMode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(PublishMode::from(s.as_str()))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PutContent {
@@ -1402,6 +1657,16 @@ pub struct PutShare {
     /// 允许搜索引擎收录
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indexable: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PutStateBody {
+    /// 要对上的修订号；0 = 必须还不存在
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub if_rev: crate::Nullable<i64>,
+    /// 任意 JSON（序列化后 ≤ 256 KB）
+    pub value: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1562,6 +1827,14 @@ pub struct Reply {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct RestoreArtifactBody {
+    /// 给了就要是最新版（不然 409）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub base_version: crate::Nullable<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Restored {
     /// 恢复后新存的一版（kind = restore）
     pub version: VersionMeta,
@@ -1579,7 +1852,7 @@ pub struct RestoredPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub id: String,
-    /// page / database / row。
+    /// page / database / row / artifact。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1789,7 +2062,7 @@ pub struct SearchResult {
     pub db_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// page / database / row
+    /// page / database / row / artifact
     pub kind: String,
     pub page_id: String,
     pub score: f64,
@@ -1928,6 +2201,28 @@ impl<'de> Deserialize<'de> for SignupMode {
     }
 }
 
+/// 共享状态里的一条。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StateEntry {
+    pub key: String,
+    /// 这个键的修订号，从 1 起，每次写 +1
+    pub rev: i64,
+    pub updated_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<AuthorRef>,
+    /// 任意 JSON
+    pub value: serde_json::Value,
+}
+
+/// 一处替换：`old_text` 在当时的文件里要恰好出现一次。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextEdit {
+    pub new_text: String,
+    pub old_text: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadList {
@@ -1948,6 +2243,19 @@ pub struct ThreadView {
     pub resolved_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_by: Option<AuthorRef>,
+}
+
+/// 内容票据。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ticket {
+    /// 宿主桥认运行时用的通道号
+    pub channel: String,
+    /// 过期时间（unix 秒）
+    pub expires_at: i64,
+    /// `index.html` 的完整地址（`{内容域名}/c/{票据}/index.html`）
+    pub url: String,
+    pub version: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2092,6 +2400,25 @@ pub struct VersionMeta {
     pub page_id: String,
 }
 
+/// 作品的一个版本。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VersionView {
+    /// 发布的人或 agent
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<AuthorRef>,
+    pub created_at: i64,
+    pub file_count: u64,
+    /// 文件清单（按路径排；版本列表里不带）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<ArtifactFile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub seq: i64,
+    /// 所有文件合计（字节）
+    pub size: i64,
+}
+
 /// 一个视图（DbView 的样子；id 不给或重复时分配新的，type 不给是 table，name 不给是“视图”）。
 pub type ViewObj = serde_json::Value;
 
@@ -2192,6 +2519,56 @@ pub struct WsPatch {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ArtifactStateEventBy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactStateEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<ArtifactStateEventBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rev: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactVersionEventAuthor {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactVersionEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<ArtifactVersionEventAuthor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CommentCreatedEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_id: Option<String>,
@@ -2232,6 +2609,10 @@ pub struct PagePurgedEvent {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum WorkspaceEvent {
+    /// `artifact.state`：SSE：作品的共享状态改了；value 序列化后不超过 8 KB 才带，删掉时 deleted 为 true
+    ArtifactState(ArtifactStateEvent),
+    /// `artifact.version`：SSE：作品发了新版本（发布、改、恢复）
+    ArtifactVersion(ArtifactVersionEvent),
     /// `comment.created`：SSE：新评论
     CommentCreated(CommentCreatedEvent),
     /// `comment.deleted`：SSE：评论删了
@@ -2271,6 +2652,8 @@ impl WorkspaceEvent {
             T::deserialize(v).ok()
         }
         let parsed = match name {
+            "artifact.state" => conv(&data).map(WorkspaceEvent::ArtifactState),
+            "artifact.version" => conv(&data).map(WorkspaceEvent::ArtifactVersion),
             "comment.created" => conv(&data).map(WorkspaceEvent::CommentCreated),
             "comment.deleted" => conv(&data).map(WorkspaceEvent::CommentDeleted),
             "comment.updated" => conv(&data).map(WorkspaceEvent::CommentUpdated),
