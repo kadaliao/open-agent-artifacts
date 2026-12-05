@@ -1,4 +1,4 @@
-// 宿主和运行时共用的数据形状（docs/m1-contract.md §5）。页面看到的 API 以手写的 oaa.d.ts 为准；
+// 宿主和运行时共用的数据形状（docs/m1-contract.md §5，M2 的 db、room、databases、agent、sample 见 docs/m2-contract.md）。页面看到的 API 以手写的 oaa.d.ts 为准；
 // 这里的类型和它一一对应（test/dts-compat.ts 在 typecheck 时检查两边一致），单独放一份是为了宿主的类型声明
 // 不带上 oaa.d.ts 里的全局 `oaa`。
 
@@ -79,6 +79,132 @@ export const ERROR_CODES: readonly OaaErrorCode[] = [
   'failed',
 ]
 
+// ---- db：作品自带的数据（一行一行的记录） ----
+
+export interface Row {
+  id: string
+  collection: string
+  data: Record<string, unknown>
+  rev: number
+  created_at: number
+  created_by: Person | null
+  updated_at: number
+  updated_by: Person | null
+}
+
+export interface RowChange {
+  id: string
+  row: Row | null
+  by: Person | null
+}
+
+export interface RowQuery {
+  where?: Record<string, unknown>
+  order?: string
+  limit?: number
+  cursor?: string
+}
+
+export interface RowPage {
+  rows: Row[]
+  cursor: string | null
+}
+
+/** 集合的读写规则（声明里的 `read` / `write`） */
+export type RowRule = 'all' | 'own' | 'editors' | 'none'
+
+// ---- room：正在看的人 ----
+
+export interface RoomSelf {
+  conn: string
+  person: Person
+}
+
+export interface Peer {
+  conn: string
+  person: Person
+  data: unknown
+}
+
+export interface RoomMessage {
+  from: RoomSelf
+  data: unknown
+}
+
+// ---- databases：工作区的数据库 ----
+
+export interface DatabaseProp {
+  key: string
+  name: string
+  type: string
+  options?: unknown
+}
+
+export interface DatabaseView {
+  id: string
+  name: string
+  type: string
+}
+
+export interface DatabaseSchema {
+  props: DatabaseProp[]
+  views: DatabaseView[]
+}
+
+export interface DatabaseQuery {
+  view?: string
+  filter?: unknown
+  sort?: unknown
+  limit?: number
+  cursor?: string
+}
+
+export interface DbRow {
+  id: string
+  title: string
+  props: Record<string, unknown>
+  url: string
+  updated_at: number
+}
+
+export interface DbRowPage {
+  rows: DbRow[]
+  cursor: string | null
+}
+
+export interface DatabaseChange {
+  seq: number
+}
+
+// ---- agent：页面把请求交给 agent ----
+
+export interface AgentReply {
+  author: Person
+  body: string
+  created_at: number
+}
+
+export interface AgentRequest {
+  id: string
+  message: string
+  status: 'open' | 'done'
+  replies: AgentReply[]
+}
+
+// ---- sample：让模型写一段 ----
+
+export interface SampleMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface SampleInput {
+  messages: SampleMessage[]
+  system?: string
+  /** data URL（`data:image/png;base64,…`），合计 ≤ 4 MB */
+  images?: string[]
+}
+
 /** 运行时认识、宿主能提供的能力。 */
-export const CAPABILITIES = ['user', 'state', 'comments', 'assets', 'downloads'] as const
+export const CAPABILITIES = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample'] as const
 export type Capability = (typeof CAPABILITIES)[number]

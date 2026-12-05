@@ -1,12 +1,67 @@
-// 宿主桥（docs/m1-contract.md §5「宿主桥」）：网页（和公开链接页面）用它把能力交给沙箱 iframe 里的作品页面。
+// 宿主桥（docs/m1-contract.md §5「宿主桥」，M2 的能力见 docs/m2-contract.md §6）：网页（和公开链接页面）用它把能力
+// 交给沙箱 iframe 里的作品页面。
 //
 // 握手：只认 `event.source === iframe.contentWindow`、频道对得上的 hello；每个 hello 建一个 MessageChannel。
 // 页面每次加载带一个新的 nonce：nonce 一样的是重发（不再建连接），不一样就是页面重新加载了（旧连接作废）。
 // iframe 的 load：从上次 load 到这次都没收到 hello，说明新页面没有运行时（或还没握手），旧连接作废；
 // 收到过就留着（新页面的 hello 常常比 load 先到，不能在 load 里一律关掉）。
-import { METHODS, WRITE_METHODS, type ConnectInfo, type RequestMessage } from '../protocol.ts'
-import type { ArtifactInfo, Person, StateChange, StateEntry, Theme, Thread, UploadedAsset } from '../types.ts'
+//
+// 房间（room）是宿主级的：一个宿主最多一条房间连接，应用的顶栏（onPeers）和页面共用；页面重新加载不断开，
+// 页面走了就把它设过的 presence 清掉。宿主 dispose 时关掉。
+import { METHODS, WRITE_METHODS, type ConnectInfo, type RequestMessage, type RoomPush } from '../protocol.ts'
+import type {
+  AgentRequest,
+  ArtifactInfo,
+  DatabaseQuery,
+  DatabaseSchema,
+  DbRow,
+  DbRowPage,
+  Peer,
+  Person,
+  RoomSelf,
+  Row,
+  RowChange,
+  RowPage,
+  RowQuery,
+  RowRule,
+  SampleMessage,
+  StateChange,
+  StateEntry,
+  Theme,
+  Thread,
+  UploadedAsset,
+} from '../types.ts'
 import { AdapterError, toWire } from './errors.ts'
+
+/** 房间连接给宿主的消息：适配器把服务器的消息整理成这几种。 */
+export type RoomEvent =
+  /** 自己这条连接（连上、重连后；服务器没说时宿主用 `{ conn: '', person: viewer }`） */
+  | { t: 'welcome'; conn: string; person?: Person | null }
+  /** 房间里的全部连接（含自己）：进出、presence 变化、重连后 */
+  | { t: 'peers'; peers: Peer[] }
+  | { t: 'broadcast'; from: RoomSelf; data: unknown }
+  /** 服务器回的错（`rate_limited`、`too_large`、`room_full`…） */
+  | { t: 'error'; code: string; message?: string }
+
+/** `HostAdapter.room()` 给的房间连接。断线重连由它自己管（重连后重发最后一次 presence）。 */
+export interface RoomConnection {
+  /** 收消息；返回取消函数 */
+  on(cb: (e: RoomEvent) => void): () => void
+  /** 覆盖自己的 presence（断线时记着，连上后发） */
+  presence(data: unknown): void
+  /** 发给房间里的其他连接（断线时丢掉） */
+  broadcast(data: unknown): void
+  close(): void
+}
+
+/** `HostAdapter.sample` 的请求：`prompt` 和 `messages` 给一个。 */
+export interface SampleRequest {
+  prompt?: string
+  messages?: SampleMessage[]
+  system?: string
+  images?: string[]
+  maxTokens?: number
+}
 
 /** 宿主怎么读写数据：网页用 createHttpAdapter，公开链接用 createShareAdapter，测试用内存里的。 */
 export interface HostAdapter {
@@ -23,16 +78,56 @@ export interface HostAdapter {
   commentResolve?(threadId: string, resolved: boolean): Promise<Thread>
   /** 没有 → 页面拿不到 assets 能力 */
   upload?(file: Blob, name?: string): Promise<UploadedAsset>
-  /** 只读（公开链接的访客）：写的方法一律 read_only */
+
+  // ---- M2 的能力：方法都是可选的，没有就拿不到对应的能力 ----
+
+  /** db：没有 dbList、dbGet → 拿不到 db。写的四个方法缺了的，对应的调用回 not_granted */
+  dbList?(collection: string, q: RowQuery): Promise<RowPage>
+  /** 没有这一行 → null */
+  dbGet?(collection: string, id: string): Promise<Row | null>
+  dbInsert?(collection: string, data: Record<string, unknown>, id?: string): Promise<Row>
+  /** 浅合并，值为 null 的字段删掉 */
+  dbUpdate?(collection: string, id: string, patch: Record<string, unknown>, ifRev?: number): Promise<Row>
+  dbReplace?(collection: string, id: string, data: Record<string, unknown>, ifRev?: number): Promise<Row>
+  dbDelete?(collection: string, id: string, ifRev?: number): Promise<void>
+  /** room：宿主只在作品声明了 room 时调，一个宿主最多调一次 */
+  room?(): RoomConnection
+  /** databases（工作区的数据库）：没有 dbOpen、dbSchema、dbQuery → 拿不到。看的人没权限 → null */
+  dbOpen?(id: string): Promise<{ id: string; title: string } | null>
+  dbSchema?(id: string): Promise<DatabaseSchema>
+  dbQuery?(id: string, q: DatabaseQuery): Promise<DbRowPage>
+  dbAdd?(id: string, props: Record<string, unknown>): Promise<DbRow>
+  dbRowUpdate?(id: string, rowId: string, props: Record<string, unknown>): Promise<DbRow>
+  /** agent：两个都要有 */
+  agentSend?(message: string, data?: unknown): Promise<{ id: string }>
+  agentRequests?(): Promise<AgentRequest[]>
+  /** sample：给了 onToken 就流式，每来一段调一次；resolve 全文 */
+  sample?(req: SampleRequest, onToken?: (text: string) => void): Promise<string>
+
+  /** 只读（公开链接的访客）：写的方法一律 read_only；room、databases、agent、sample 不提供 */
   readonly?: boolean
+}
+
+/** 集合的规则（声明里的 `db.collections.<名字>`）。 */
+export interface CollectionRules {
+  read?: RowRule
+  write?: RowRule
 }
 
 export interface HostInfo {
   artifact: ArtifactInfo
   theme: Theme
-  /** 作品声明的能力（`Object.keys(artifact.capabilities)`） */
+  /** 作品声明的能力（`Object.keys(artifact.capabilities)`；`capabilityInfo()` 能一起算出 db、databases） */
   capabilities: string[]
   viewer: Person
+  /** agent 能力的目标 agent（`ArtifactView.agent`）；没有 → 页面拿不到 agent */
+  agent?: Person | null
+  /** 服务器的功能（`ArtifactView.features`）；`sample: false` 或没给 → 页面拿不到 sample */
+  features?: { sample: boolean }
+  /** 声明里的 `databases`；没有 → 页面拿不到 databases（只能访问这里列出的库） */
+  databases?: { ids: string[]; write: boolean } | null
+  /** 声明里的 `db.collections`：宿主先挡掉没列出的集合（服务器也会挡）；没给就不预先检查 */
+  db?: Record<string, CollectionRules> | null
 }
 
 export interface ArtifactHostOptions {
@@ -52,13 +147,32 @@ export interface PushedStateChange {
   by?: Person | null
 }
 
+/** pushDb 的参数：删了给 `row: null`（或 `deleted: true`）；`row` 不给时宿主自己 dbGet（`rev` 不比推过的新就不取）。 */
+export interface PushedDbChange {
+  collection: string
+  id: string
+  rev?: number
+  deleted?: boolean
+  row?: Row | null
+  by?: Person | null
+}
+
 export interface ArtifactHost {
   setTheme(theme: Theme): void
   /** 收到 SSE `artifact.state` 时调用 */
   pushState(change: PushedStateChange): void
-  /** 收到评论相关的 SSE 时调用：订阅了评论的页面会拿到新的列表 */
+  /** 收到评论相关的 SSE 时调用：订阅了评论的页面会拿到新的列表，订阅了 agent 请求的页面会收到通知 */
   pushComments(): void
-  /** 拆掉：移除监听、关掉端口（页面会收到 disconnect，之后新建的宿主还能接上） */
+  /** 收到 SSE `artifact.db` 时调用（`dbChangeFromEvent(e)`） */
+  pushDb(change: PushedDbChange): void
+  /** 收到 SSE `db.changed { db_id, seq }` 时调用：页面订阅了这个库的会收到 `{ seq }` */
+  pushDatabase(dbId: string, seq: number): void
+  /**
+   * 正在看这个作品的人（作品声明了 room、适配器支持时）：和页面共用一条房间连接。已经知道的马上给一次，
+   * 之后每次变化再给。返回取消函数；没有 room 时什么都不做。
+   */
+  onPeers(cb: (peers: Peer[]) => void): () => void
+  /** 拆掉：移除监听、关掉端口和房间连接（页面会收到 disconnect，之后新建的宿主还能接上） */
   dispose(): void
 }
 
@@ -72,6 +186,17 @@ interface Conn {
   again: boolean
   /** 已经推给页面的每个键的 rev（0 = 删了），去掉重复、过时的推送 */
   seen: Map<string, number>
+  /** db：订阅号 → 集合；推过的行（`集合\n行`）的 rev */
+  rowSubs: Map<number, string>
+  rowSeen: Map<string, number>
+  /** databases：订阅号 → 库；推过的 seq */
+  dbSubs: Map<number, string>
+  dbSeen: Map<string, number>
+  agent: boolean
+  /** 进了房间（room.join） */
+  room: boolean
+  /** 设过 presence：页面走了要清掉 */
+  presence: boolean
 }
 
 type Params = Record<string, unknown>
@@ -81,6 +206,16 @@ const isBlob = (x: unknown): x is Blob =>
 
 // 不在应用的源里造能渲染的 object URL（下载属性之外的兜底）
 const ACTIVE = /^\s*(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/xsl)\b/i
+
+/** 集合名、行 id：1–64 个 `[A-Za-z0-9_-]`（docs/m2-contract.md §1） */
+const NAME = /^[A-Za-z0-9_-]{1,64}$/
+/** room 的消息上限（服务器也查）：presence 4 KB、broadcast 16 KB */
+const PRESENCE_MAX = 4 * 1024
+const BROADCAST_MAX = 16 * 1024
+/** 页面 room.join 时最多等多久第一份 peers */
+const JOIN_WAIT = 3000
+/** list / query 一次最多几行 */
+const MAX_LIMIT = 500
 
 /** 下载的文件名：只留最后一段，去掉控制字符、方向控制符、Windows 不认的字符和首尾的点、空白，最多 200 字。 */
 export function sanitizeFilename(name: unknown, fallback = 'download'): string {
@@ -97,7 +232,29 @@ export function sanitizeFilename(name: unknown, fallback = 'download'): string {
   return s || fallback
 }
 
+/**
+ * 作品的能力声明（`ArtifactView.capabilities`：对象，或名字数组）→ HostInfo 的 `capabilities`、`db`、`databases`。
+ * 网页和公开链接页面建宿主时可以直接用：`info: { …, ...capabilityInfo(artifact.capabilities) }`。
+ */
+export function capabilityInfo(declared: unknown): Pick<HostInfo, 'capabilities' | 'db' | 'databases'> {
+  const o: Record<string, any> = Array.isArray(declared)
+    ? Object.fromEntries(declared.map((n) => [String(n), {}]))
+    : declared && typeof declared === 'object'
+      ? (declared as Record<string, unknown>)
+      : {}
+  const cols = o.db?.collections
+  let db: Record<string, CollectionRules> | null = null
+  if (cols && typeof cols === 'object' && !Array.isArray(cols)) {
+    db = {}
+    for (const [name, r] of Object.entries(cols as Record<string, any>)) db[name] = { read: r?.read, write: r?.write }
+  }
+  const d = o.databases
+  const databases = d && Array.isArray(d.ids) ? { ids: d.ids.map(String), write: d.write === true } : null
+  return { capabilities: Object.keys(o), db, databases }
+}
+
 const bad = (message: string) => new AdapterError('invalid', message)
+const denied = (message: string) => new AdapterError('not_granted', message)
 
 function key(p: Params): string {
   const k = p.key
@@ -118,23 +275,78 @@ function str(v: unknown, name: string): string {
   return v
 }
 
+function opt<T>(v: unknown, check: (x: unknown) => boolean, message: string): T | undefined {
+  if (v === undefined || v === null) return undefined
+  if (!check(v)) throw bad(message)
+  return v as T
+}
+
+const isStr = (x: unknown) => typeof x === 'string'
+const isLimit = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && x > 0 && x <= MAX_LIMIT
+
+// 结构化克隆过来的可能是 Map、Date、BigInt……：统一按 JSON 走一遍，存的和读回来的一样
+function json(v: unknown, name: string): unknown {
+  let s: string | undefined
+  try {
+    s = JSON.stringify(v)
+  } catch {
+    s = undefined
+  }
+  if (s === undefined) throw bad(`${name} must be JSON`)
+  return JSON.parse(s)
+}
+
+function object(v: unknown, name: string): Record<string, unknown> {
+  const x = json(v, name)
+  if (!x || typeof x !== 'object' || Array.isArray(x)) throw bad(`${name} must be an object`)
+  return x as Record<string, unknown>
+}
+
+/** JSON 序列化后的字节数 */
+const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v) ?? '').length
+
 export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
   const { iframe, channel, adapter } = opts
   const info: HostInfo = { ...opts.info }
   const doc = iframe.ownerDocument
   const win = (doc?.defaultView ?? window) as Window
-  const caps = [...new Set(info.capabilities ?? [])].filter((c) =>
-    c === 'user' || c === 'state' || c === 'downloads'
-      ? true
-      : c === 'comments'
-        ? !!(adapter.commentsList && adapter.commentCreate && adapter.commentReply && adapter.commentResolve)
-        : c === 'assets'
-          ? !!adapter.upload
-          : false,
-  )
+  const ro = !!adapter.readonly
+  const a = adapter
+  const offered = (c: string): boolean => {
+    switch (c) {
+      case 'user':
+      case 'state':
+      case 'downloads':
+        return true
+      case 'comments':
+        return !!(a.commentsList && a.commentCreate && a.commentReply && a.commentResolve)
+      case 'assets':
+        return !!a.upload
+      case 'db':
+        return !!(a.dbList && a.dbGet)
+      case 'room':
+        return !ro && !!a.room
+      case 'databases':
+        return !ro && !!(info.databases && Array.isArray(info.databases.ids) && a.dbOpen && a.dbSchema && a.dbQuery)
+      case 'agent':
+        return !ro && !!(info.agent && a.agentSend && a.agentRequests)
+      case 'sample':
+        return !ro && !!(info.features?.sample && a.sample)
+    }
+    return false
+  }
+  const caps = [...new Set(info.capabilities ?? [])].filter(offered)
   let conn: Conn | null = null
   let helloSinceLoad = false
   let disposed = false
+
+  // ---- 房间（宿主级，见文件开头） ----
+  let room: RoomConnection | null = null
+  let roomOff: (() => void) | undefined
+  let roomSelf: RoomSelf | null = null
+  let roomPeers: Peer[] | null = null
+  const peerCbs = new Set<(peers: Peer[]) => void>()
+  let joinWaiters: (() => void)[] = []
 
   const post = (c: Conn, msg: unknown) => {
     try {
@@ -151,6 +363,7 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     if (!conn) return
     const c = conn
     conn = null
+    if (c.presence && room) room.presence(null)
     if (notify) post(c, { event: 'disconnect' })
     c.port.close()
   }
@@ -165,7 +378,22 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     close()
     helloSinceLoad = true
     const ch = new MessageChannel()
-    const c: Conn = { port: ch.port1, nonce, subs: new Map(), comments: false, refreshing: false, again: false, seen: new Map() }
+    const c: Conn = {
+      port: ch.port1,
+      nonce,
+      subs: new Map(),
+      comments: false,
+      refreshing: false,
+      again: false,
+      seen: new Map(),
+      rowSubs: new Map(),
+      rowSeen: new Map(),
+      dbSubs: new Map(),
+      dbSeen: new Map(),
+      agent: false,
+      room: false,
+      presence: false,
+    }
     conn = c
     ch.port1.onmessage = (ev: MessageEvent) => handle(c, ev.data as RequestMessage)
     const connectInfo: ConnectInfo = {
@@ -173,7 +401,8 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       theme: info.theme,
       capabilities: caps,
       viewer: info.viewer,
-      readonly: !!adapter.readonly,
+      readonly: ro,
+      agent: caps.includes('agent') ? info.agent! : null,
     }
     child.postMessage({ oaa: 'connect', v: 1, channel, nonce, info: connectInfo }, '*', [ch.port2])
   }
@@ -198,11 +427,23 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
   // 推一个状态变化：订阅的前缀对得上、比推过的新才推
   function deliver(c: Conn, ch: StateChange) {
     if (c !== conn || ![...c.subs.values()].some((p) => ch.key.startsWith(p))) return
-    const r = ch.entry ? ch.entry.rev : 0
-    const last = c.seen.get(ch.key)
-    if (last !== undefined && (r === 0 ? last === 0 : last > 0 && r <= last)) return
-    c.seen.set(ch.key, r)
+    if (stale(c.seen, ch.key, ch.entry ? ch.entry.rev : 0)) return
     post(c, { event: 'state', data: ch })
+  }
+
+  /** 和推过的比：同一个或更旧的 rev（0 = 删了）不再推；不是就记下来。 */
+  function stale(seen: Map<string, number>, k: string, r: number): boolean {
+    const last = seen.get(k)
+    if (last !== undefined && (r === 0 ? last === 0 : last > 0 && r <= last)) return true
+    seen.set(k, r)
+    return false
+  }
+
+  // 推一行的变化：有人订阅这个集合、比推过的新才推
+  function deliverRow(c: Conn, collection: string, ch: RowChange) {
+    if (c !== conn || ![...c.rowSubs.values()].includes(collection)) return
+    if (stale(c.rowSeen, `${collection}\n${ch.id}`, ch.row ? ch.row.rev : 0)) return
+    post(c, { event: 'db', data: { collection, ...ch } })
   }
 
   function refreshComments(c: Conn) {
@@ -225,6 +466,136 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
           refreshComments(c)
         }
       })
+  }
+
+  // ---- 房间 ----
+
+  function ensureRoom(): boolean {
+    if (room) return true
+    if (disposed || !caps.includes('room')) return false
+    room = adapter.room!()
+    roomOff = room.on(onRoom)
+    return true
+  }
+
+  const toPage = (data: RoomPush) => conn?.room && post(conn, { event: 'room', data })
+
+  function onRoom(e: RoomEvent) {
+    if (disposed || !e) return
+    if (e.t === 'welcome') {
+      roomSelf = { conn: String(e.conn ?? ''), person: e.person ?? info.viewer }
+      toPage({ t: 'self', self: roomSelf })
+    } else if (e.t === 'peers') {
+      const peers = Array.isArray(e.peers) ? e.peers : []
+      roomPeers = peers
+      for (const cb of peerCbs) {
+        try {
+          cb(peers)
+        } catch (err) {
+          console.error(err)
+        }
+      }
+      toPage({ t: 'peers', peers })
+      flushJoins()
+    } else if (e.t === 'broadcast' || e.t === 'error') {
+      toPage(e)
+    }
+  }
+
+  function flushJoins() {
+    const w = joinWaiters
+    joinWaiters = []
+    for (const f of w) f()
+  }
+
+  async function join(c: Conn) {
+    if (!ensureRoom()) throw denied('room is not available here')
+    c.room = true
+    if (!roomPeers)
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(done, JOIN_WAIT)
+        function done() {
+          clearTimeout(t)
+          resolve()
+        }
+        joinWaiters.push(done)
+      })
+    return { self: roomSelf ?? { conn: '', person: info.viewer }, peers: roomPeers ?? [] }
+  }
+
+  function roomData(p: Params, max: number, what: string) {
+    const v = json(p.data === undefined ? null : p.data, what)
+    if (bytes(v) > max) throw new AdapterError('too_large', `${what} must be at most ${max / 1024} KB as JSON`)
+    return v
+  }
+
+  // ---- db ----
+
+  /** 集合名；声明里有规则时先挡一道（服务器也挡）：没列出的、`none`、公开访客读不是 `all` 的 → not_granted */
+  function collection(p: Params, write: boolean): string {
+    const name = p.collection
+    if (typeof name !== 'string' || !NAME.test(name)) throw bad('collection must be 1–64 characters of A–Z a–z 0–9 _ -')
+    const rules = info.db
+    if (rules) {
+      if (!Object.hasOwn(rules, name)) throw denied(`collection "${name}" is not declared by this artifact`)
+      const r = rules[name] ?? {}
+      if (write ? r.write === 'none' : r.read === 'none' || (ro && r.read !== undefined && r.read !== 'all'))
+        throw denied(`collection "${name}" does not allow ${write ? 'writing' : 'reading'} here`)
+    }
+    return name
+  }
+
+  function rowId(v: unknown): string {
+    if (typeof v !== 'string' || !NAME.test(v)) throw bad('row id must be 1–64 characters of A–Z a–z 0–9 _ -')
+    return v
+  }
+
+  function writer<K extends 'dbInsert' | 'dbUpdate' | 'dbReplace' | 'dbDelete'>(k: K): NonNullable<HostAdapter[K]> {
+    const f = adapter[k]
+    if (!f) throw denied('writing rows is not available here')
+    return f.bind(adapter) as NonNullable<HostAdapter[K]>
+  }
+
+  // ---- databases ----
+
+  /** 只能访问声明里列出的库 */
+  function database(p: Params): string {
+    const id = str(p.id, 'id')
+    if (!info.databases!.ids.includes(id)) throw denied(`database ${id} is not declared by this artifact`)
+    return id
+  }
+
+  function dbWriter<K extends 'dbAdd' | 'dbRowUpdate'>(k: K): NonNullable<HostAdapter[K]> {
+    const f = adapter[k]
+    if (!info.databases!.write || !f) throw denied('this artifact may only read databases')
+    return f.bind(adapter) as NonNullable<HostAdapter[K]>
+  }
+
+  // ---- sample ----
+
+  function sampleRequest(p: Params): SampleRequest {
+    const input = p.input
+    const req: SampleRequest = {}
+    if (typeof input === 'string') {
+      if (!input) throw bad('prompt must not be empty')
+      req.prompt = input
+    } else if (input && typeof input === 'object' && Array.isArray((input as Params).messages)) {
+      const i = input as Params
+      req.messages = (i.messages as unknown[]).map((m) => {
+        const x = m as Params
+        if (!x || (x.role !== 'user' && x.role !== 'assistant') || typeof x.content !== 'string')
+          throw bad("messages must be [{ role: 'user' | 'assistant', content: string }]")
+        return { role: x.role, content: x.content }
+      })
+      if (!req.messages.length) throw bad('messages must not be empty')
+      const system = opt<string>(i.system, isStr, 'system must be a string')
+      if (system !== undefined) req.system = system
+      const images = opt<string[]>(i.images, (x) => Array.isArray(x) && x.every((u) => typeof u === 'string' && u.startsWith('data:')), 'images must be data: URLs')
+      if (images?.length) req.images = images
+    } else throw bad('prompt must be a string or { messages, system?, images? }')
+    const max = opt<number>(p.maxTokens, (x) => typeof x === 'number' && Number.isInteger(x) && x > 0, 'maxTokens must be a positive integer')
+    if (max !== undefined) req.maxTokens = max
+    return req
   }
 
   function save(p: Params) {
@@ -251,6 +622,11 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     return null
   }
 
+  const subNo = (p: Params) => {
+    if (typeof p.sub !== 'number') throw bad('sub must be a number')
+    return p.sub
+  }
+
   async function run(c: Conn, method: string, p: Params): Promise<unknown> {
     const cap = METHODS[method]
     if (!cap) throw bad(`unknown method ${method}`)
@@ -261,8 +637,8 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       })
       return null
     }
-    if (!caps.includes(cap)) throw new AdapterError('not_granted', `capability "${cap}" is not declared by this artifact or not available here`)
-    if (adapter.readonly && WRITE_METHODS.has(method)) throw new AdapterError('read_only', 'read-only: this page is viewed through a public link')
+    if (!caps.includes(cap)) throw denied(`capability "${cap}" is not declared by this artifact or not available here`)
+    if (ro && WRITE_METHODS.has(method)) throw new AdapterError('read_only', 'read-only: this page is viewed through a public link')
     switch (method) {
       case 'user.me':
         return adapter.me()
@@ -272,15 +648,7 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
         return adapter.stateGet(key(p))
       case 'state.set': {
         const k = key(p)
-        // 结构化克隆过来的可能是 Map、Date、BigInt……：统一按 JSON 走一遍，存的和读回来的一样
-        let json: string | undefined
-        try {
-          json = JSON.stringify(p.value)
-        } catch {
-          json = undefined
-        }
-        if (json === undefined) throw bad('value must be JSON')
-        const entry = await adapter.stateSet(k, JSON.parse(json), rev(p))
+        const entry = await adapter.stateSet(k, json(p.value, 'value'), rev(p))
         deliver(c, { key: k, entry, by: info.viewer })
         return entry
       }
@@ -293,8 +661,7 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       case 'state.list':
         return adapter.stateList(typeof p.prefix === 'string' ? p.prefix : '')
       case 'state.subscribe':
-        if (typeof p.sub !== 'number') throw bad('sub must be a number')
-        c.subs.set(p.sub, typeof p.prefix === 'string' ? p.prefix : '')
+        c.subs.set(subNo(p), typeof p.prefix === 'string' ? p.prefix : '')
         return null
       case 'state.unsubscribe':
         c.subs.delete(p.sub as number)
@@ -330,6 +697,135 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       }
       case 'downloads.save':
         return save(p)
+
+      // ---- db ----
+      case 'db.list': {
+        const col = collection(p, false)
+        const q: RowQuery = {}
+        const where = opt<unknown>(p.where, (x) => typeof x === 'object' && !Array.isArray(x), 'where must be an object')
+        if (where !== undefined) q.where = object(where, 'where')
+        const order = opt<string>(p.order, isStr, 'order must be a field name')
+        if (order) q.order = order
+        const limit = opt<number>(p.limit, isLimit, `limit must be an integer from 1 to ${MAX_LIMIT}`)
+        if (limit !== undefined) q.limit = limit
+        const cursor = opt<string>(p.cursor, isStr, 'cursor must be a string')
+        if (cursor) q.cursor = cursor
+        return adapter.dbList!(col, q)
+      }
+      case 'db.get':
+        return adapter.dbGet!(collection(p, false), rowId(p.id))
+      case 'db.insert': {
+        const col = collection(p, true)
+        const data = object(p.data, 'data')
+        const id = p.id === undefined || p.id === null ? undefined : rowId(p.id)
+        const row = await writer('dbInsert')(col, data, id)
+        deliverRow(c, col, { id: row.id, row, by: info.viewer })
+        return row
+      }
+      case 'db.update':
+      case 'db.replace': {
+        const col = collection(p, true)
+        const id = rowId(p.id)
+        const data = object(p.data, method === 'db.update' ? 'patch' : 'data')
+        const row = await writer(method === 'db.update' ? 'dbUpdate' : 'dbReplace')(col, id, data, rev(p))
+        deliverRow(c, col, { id, row, by: info.viewer })
+        return row
+      }
+      case 'db.delete': {
+        const col = collection(p, true)
+        const id = rowId(p.id)
+        await writer('dbDelete')(col, id, rev(p))
+        deliverRow(c, col, { id, row: null, by: info.viewer })
+        return null
+      }
+      case 'db.subscribe':
+        c.rowSubs.set(subNo(p), collection(p, false))
+        return null
+      case 'db.unsubscribe':
+        c.rowSubs.delete(p.sub as number)
+        return null
+
+      // ---- room ----
+      case 'room.join':
+        return join(c)
+      case 'room.presence': {
+        const v = roomData(p, PRESENCE_MAX, 'presence')
+        if (!ensureRoom()) return null
+        room!.presence(v)
+        c.presence = true
+        return null
+      }
+      case 'room.broadcast': {
+        const v = roomData(p, BROADCAST_MAX, 'broadcast')
+        if (ensureRoom()) room!.broadcast(v)
+        return null
+      }
+
+      // ---- databases ----
+      case 'databases.open': {
+        const id = str(p.id, 'id')
+        if (!info.databases!.ids.includes(id)) return null // 没列出的库：和没权限一样是 null
+        const d = await adapter.dbOpen!(id)
+        return d ? { id: String(d.id || id), title: String(d.title ?? '') } : null
+      }
+      case 'databases.schema':
+        return adapter.dbSchema!(database(p))
+      case 'databases.query': {
+        const id = database(p)
+        const q: DatabaseQuery = {}
+        const view = opt<string>(p.view, isStr, 'view must be a view id')
+        if (view) q.view = view
+        if (p.filter !== undefined && p.filter !== null) q.filter = json(p.filter, 'filter')
+        if (p.sort !== undefined && p.sort !== null) q.sort = json(p.sort, 'sort')
+        const limit = opt<number>(p.limit, isLimit, `limit must be an integer from 1 to ${MAX_LIMIT}`)
+        if (limit !== undefined) q.limit = limit
+        const cursor = opt<string>(p.cursor, isStr, 'cursor must be a string')
+        if (cursor) q.cursor = cursor
+        return adapter.dbQuery!(id, q)
+      }
+      case 'databases.add': {
+        const id = database(p)
+        return dbWriter('dbAdd')(id, object(p.props, 'props'))
+      }
+      case 'databases.update': {
+        const id = database(p)
+        return dbWriter('dbRowUpdate')(id, str(p.rowId, 'rowId'), object(p.props, 'props'))
+      }
+      case 'databases.subscribe':
+        c.dbSubs.set(subNo(p), database(p))
+        return null
+      case 'databases.unsubscribe':
+        c.dbSubs.delete(p.sub as number)
+        return null
+
+      // ---- agent ----
+      case 'agent.send': {
+        const message = str(p.message, 'message')
+        const r = await adapter.agentSend!(message, p.data === undefined ? undefined : json(p.data, 'data'))
+        if (c === conn && c.agent) post(c, { event: 'agent' })
+        return { id: String(r.id) }
+      }
+      case 'agent.requests':
+        return adapter.agentRequests!()
+      case 'agent.subscribe':
+        c.agent = true
+        return null
+      case 'agent.unsubscribe':
+        c.agent = false
+        return null
+
+      // ---- sample ----
+      case 'sample.run': {
+        const req = sampleRequest(p)
+        const sid = p.sid
+        const onToken =
+          p.stream && typeof sid === 'number'
+            ? (text: string) => {
+                if (c === conn && typeof text === 'string' && text) post(c, { event: 'sample', data: { sid, text } })
+              }
+            : undefined
+        return adapter.sample!(req, onToken)
+      }
     }
     throw bad(`unknown method ${method}`)
   }
@@ -352,7 +848,37 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       else deliver(c, { key: k, entry: e as StateEntry | null, by })
     },
     pushComments() {
-      if (!disposed && conn) refreshComments(conn)
+      const c = conn
+      if (disposed || !c) return
+      refreshComments(c)
+      if (c.agent) post(c, { event: 'agent' })
+    },
+    pushDb(change) {
+      const c = conn
+      if (disposed || !c || !change || typeof change.collection !== 'string' || typeof change.id !== 'string') return
+      const { collection: col, id } = change
+      if (![...c.rowSubs.values()].includes(col)) return
+      const by = change.by ?? null
+      if (change.deleted || change.row !== undefined) return deliverRow(c, col, { id, row: change.deleted ? null : change.row!, by })
+      // 没带行：同一个或更旧的 rev 已经推过就不取了
+      const last = c.rowSeen.get(`${col}\n${id}`)
+      if (typeof change.rev === 'number' && last !== undefined && last > 0 && change.rev <= last) return
+      adapter.dbGet?.(col, id).then((row) => deliverRow(c, col, { id, row, by }), () => {})
+    },
+    pushDatabase(dbId, seq) {
+      const c = conn
+      if (disposed || !c || typeof dbId !== 'string' || ![...c.dbSubs.values()].includes(dbId)) return
+      const n = Number(seq)
+      const last = c.dbSeen.get(dbId)
+      if (Number.isFinite(n) && last !== undefined && n <= last) return
+      if (Number.isFinite(n)) c.dbSeen.set(dbId, n)
+      post(c, { event: 'database', data: { id: dbId, seq: n } })
+    },
+    onPeers(cb) {
+      if (disposed || typeof cb !== 'function' || !ensureRoom()) return () => {}
+      peerCbs.add(cb)
+      if (roomPeers) cb(roomPeers)
+      return () => void peerCbs.delete(cb)
     },
     dispose() {
       if (disposed) return
@@ -360,6 +886,11 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       win.removeEventListener('message', onMessage)
       iframe.removeEventListener('load', onLoad)
       close(true)
+      peerCbs.clear()
+      flushJoins()
+      roomOff?.()
+      room?.close()
+      room = null
     },
   }
 }

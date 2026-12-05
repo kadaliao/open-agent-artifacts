@@ -9,8 +9,15 @@
 - `comments`：在页面里列出、发、回复、解决评论，评论可以带锚点数据（比如评论的是哪一行）。
 - `assets`：上传文件（图片、附件），得到页面里能用的地址。
 - `downloads`：让用户下载页面生成的文件（CSV、JSON、图片……）。
+- `db`：作品自带的数据：一行一行的记录，记着每行是谁建的，按集合声明谁能读、谁能写；能查询。适合“每人交一份、只能改自己的”：
+  报名表、问卷、工单、打分。agent 用 `artifact_db` 读写。
+- `room`：正在看这个作品的人：在线列表、各自的 presence（光标、选中的东西）、实时广播消息。不存盘。
+- `databases`：用看页面的人自己的权限读写工作区里的数据库（应用里的表格、看板），做看板、报表、录入表单。只能访问声明里列出的库。
+- `agent`：页面把请求交给作品背后的 agent（比如“加一列电话”），agent 收到通知、处理、在请求里回复。
+- `sample`：让服务器配置的模型写一段文字（摘要、草稿、分类……），可以流式拿到。
 
-声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。公开链接的访客只有 `user`（匿名访客）和只读的 `state`。
+声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。`db`、`databases` 要带设置，只能用对象的写法（见各节）。
+公开链接的访客只有 `user`（匿名访客）、只读的 `state`，和只读的 `db`（只有 `read: "all"` 的集合）。
 
 ## user
 
@@ -133,6 +140,226 @@ await downloads.save(csv, '报名表.csv', 'text/csv')
 interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
 ```
 
+## db
+
+作品自带的数据：一行一行的记录（每行是一个 JSON 对象，≤ 64 KB），按集合分开，每行记着谁建的、谁最后改的。和 `state` 的区别：
+`state` 是谁都能写的键值；`db` 的行有归属、有读写规则、能按字段查询。适合“每人交一份、只能改自己的”：报名表、问卷回收、工单、打分。
+
+声明时列出每个集合和它的规则：
+
+```json
+{ "db": { "collections": {
+    "signups":  { "read": "all", "write": "own" },
+    "feedback": { "read": "own", "write": "own" },
+    "config":   { "read": "all", "write": "editors" }
+} } }
+```
+
+- `read`：`all`（能看作品的人都能读）、`own`（只能读自己建的；对作品有编辑权限的人能读全部，方便看问卷结果）、
+  `editors`（对作品有编辑权限的人才能读）、`none`（只有 agent 能读）。
+- `write`：`all`、`own`（谁都能新建，只能改、删自己建的）、`editors`、`none`。
+- 集合名、行 id：1–64 个 `A–Z a–z 0–9 _ -`；`insert` 不给 id 就由服务器生成。没声明的集合、违反规则的读写都抛 `not_granted`。
+- 限制：每个作品 50 个集合、10 万行、合计 64 MB，超了抛 `too_large`。
+- 公开链接的访客能读 `read: "all"` 的集合，写一律 `read_only`。
+
+```js
+const db = await oaa.use('db')
+if (db) {
+  const signups = db.collection('signups')
+  // 自己报过的那一行（where 是字段等值匹配；$by: 'me' 是自己建的）
+  const { rows: [mine] } = await signups.list({ where: { $by: 'me' } })
+  if (!mine) await signups.insert({ name: '张三', session: 'am' })
+  else await signups.update(mine.id, { session: 'pm' })     // 浅合并；值为 null 的字段删掉
+  // 全部，新的在前（order 前面加 - 是倒序）；cursor 不是 null 时还有下一页：list({ cursor })
+  const { rows, cursor } = await signups.list({ order: '-created_at', limit: 100 })
+  render(rows)                                               // Row: { id, data, rev, created_by, updated_at, … }
+  // 订阅：谁建、改、删了一行（自己的也算；只收到看的人能读的行）
+  signups.subscribe(({ id, row, by }) => { /* row 为 null 表示删了 */ refresh() })
+  // 乐观并发：带 ifRev，没被别人改过才写
+  const score = await db.collection('scores').get('team-a')
+  try {
+    await db.collection('scores').replace('team-a', { total: (score?.data.total ?? 0) + 1 }, { ifRev: score?.rev ?? 0 })
+  } catch (e) {
+    if (e instanceof oaa.OaaError && e.code === 'conflict') { /* e.current 是现在那一行（没有是 null）：重读再试 */ }
+  }
+}
+```
+
+```ts
+interface Row { id: string; collection: string; data: Record<string, unknown>; rev: number; created_at: number; created_by: Person | null; updated_at: number; updated_by: Person | null }
+interface Collection {
+  list(q?: { where?: Record<string, unknown>; order?: string; limit?: number; cursor?: string }): Promise<{ rows: Row[]; cursor: string | null }>
+  get(id: string): Promise<Row | null>
+  insert(data: object, opts?: { id?: string }): Promise<Row>
+  update(id: string, patch: object, opts?: { ifRev?: number }): Promise<Row>
+  replace(id: string, data: object, opts?: { ifRev?: number }): Promise<Row>
+  delete(id: string, opts?: { ifRev?: number }): Promise<void>
+  subscribe(cb: (change: { id: string; row: Row | null; by: Person | null }) => void): () => void
+}
+interface DbCap { collection(name: string): Collection }
+```
+
+agent 这边：`artifact_db(artifact_id, action: "list", collection: "signups")`，还有 `get`、`insert`、`update`、`replace`、`delete`
+（参数 `id`、`data`、`where`、`order`、`limit`、`cursor`、`if_rev`）。agent 不受 `read` / `write` 规则限制，可以先建好数据再声明。
+行的变化也会出现在工作区事件流里（`artifact.db`）。
+
+## room
+
+正在看这个作品的人：谁在线、各自的 presence（光标位置、选中的格子、“正在输入”）、互相广播的消息。只在服务器内存里，不存盘；
+同一个人开两个标签页是两个连接（`conn`）。声明写 `{ "room": {} }`。公开链接里没有。
+
+```js
+const room = await oaa.use('room')
+if (room) {
+  // peers：现在在房间里的连接（含自己），[{ conn, person, data }]；data 是各自的 presence（没设过是 null）
+  const show = peers => renderAvatars(peers.filter(p => p.conn !== room.self.conn))
+  show(room.peers())
+  room.onPeers(show)                              // 有人进出、presence 变了、断线重连后
+  // presence：自己的状态（JSON，≤ 4 KB），每次覆盖上一次的。光标这种高频的自己节流
+  let last = 0
+  document.addEventListener('pointermove', e => {
+    if (Date.now() - last < 50) return
+    last = Date.now()
+    room.setPresence({ x: e.clientX, y: e.clientY })
+  })
+  // 广播：发给其他连接（JSON，≤ 16 KB，每人每秒最多 30 条，多的丢掉），自己收不到
+  room.broadcast({ type: 'confetti' })
+  room.onMessage(({ from, data }) => { if (data.type === 'confetti') party(from.person.name) })
+}
+```
+
+```ts
+interface RoomCap {
+  readonly self: { conn: string; person: Person }
+  peers(): { conn: string; person: Person; data: unknown }[]
+  setPresence(data: unknown): void
+  broadcast(data: unknown): void
+  onPeers(cb: (peers: { conn: string; person: Person; data: unknown }[]) => void): () => void
+  onMessage(cb: (msg: { from: { conn: string; person: Person }; data: unknown }) => void): () => void
+}
+```
+
+- presence 和广播都不保存：后进来的人只看得到当时的 presence，看不到之前的广播。要留下来的东西用 `state` 或 `db`。
+- `setPresence`、`broadcast` 不返回结果；太大、太频繁时只在控制台警告。断线后自动重连，重连后会重发自己的 presence、收到新的 peers。
+- 应用顶栏也用同一个房间显示正在看的人。
+
+## databases
+
+用**看页面的人自己的权限**读写工作区里的数据库（应用里的表格、看板），做看板、报表、录入表单。声明要列出能打开的库
+（库的页面 id），`write: true` 才能加行、改行：
+
+```json
+{ "databases": { "ids": ["<库的页面 id>"], "write": false } }
+```
+
+- 只能打开声明里列出的库；看的人自己没权限的库，`open()` 给 `null`。公开链接里没有。
+- 声明时服务器检查**声明的人**（你）能读这些库（`write: true` 时要能写），而且库和作品在同一个工作区，否则 `invalid_capabilities`。
+  注意页面可以把读到的东西写进 `state` 给别人看，所以只列需要的库。
+- `DbRow.props` 按属性的 key 给，值是存的样子：select / status 是选项 id（用 `schema()` 里属性的 `options` 换成名字），
+  日期是 `{ start, end? }`。公式、汇总这些算出来的值也在里面。`title` 是标题属性的值，`url` 是这一行在应用里的地址。
+- `query` 的筛选、排序和应用里的视图一样：`filter: { op: 'and', items: [{ prop, cond, value }] }`（`prop` 写 key 或名字，
+  `cond` 是 `eq`、`neq`、`contains`、`gt`、`lt`、`empty`……，选项可以写名字），`sort: [{ prop, dir: 'desc' }]`；
+  也可以直接用某个视图（`view: 视图 id`）。一次最多 500 行（默认 100），`cursor` 取下一页。
+- `subscribe` 只告诉你“库变了”（谁改的都算），自己重新 `query`。
+
+```js
+const databases = await oaa.use('databases')
+const tasks = databases && await databases.open('<库的页面 id>')
+if (tasks) {
+  const { props } = await tasks.schema()            // props: [{ key, name, type, options? }]，views: [{ id, name, type }]
+  const status = props.find(p => p.type === 'status')
+  const load = async () => {
+    const { rows } = await tasks.query({ filter: { op: 'and', items: [{ prop: status.key, cond: 'neq', value: '完成' }] }, limit: 500 })
+    const columns = status.options.map(o => ({ name: o.name, cards: rows.filter(r => r.props[status.key] === o.id) }))
+    renderBoard(columns)                            // DbRow: { id, title, props, url, updated_at }
+  }
+  await load()
+  tasks.subscribe(load)                             // 库有变化：重新查
+  // write: true 时：属性用名字或 key，选项可以写名字
+  const row = await tasks.add({ 名称: '写周报', 状态: '进行中' })
+  await tasks.update(row.id, { 状态: '完成' })
+}
+```
+
+```ts
+interface Database {
+  readonly id: string
+  readonly title: string
+  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown }[]; views: { id: string; name: string; type: string }[] }>
+  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null }>
+  add(props: Record<string, unknown>): Promise<DbRow>
+  update(rowId: string, props: Record<string, unknown>): Promise<DbRow>
+  subscribe(cb: (change: { seq: number }) => void): () => void
+}
+interface DbRow { id: string; title: string; props: Record<string, unknown>; url: string; updated_at: number }
+interface DatabasesCap { open(id: string): Promise<Database | null> }
+```
+
+## agent
+
+页面把请求交给作品背后的 agent：用户在页面里点个按钮、写一句话（“把标题改成蓝色”“加一列电话”），agent 收到通知去做，
+在请求里回复，做完标成已解决。声明写 `{ "agent": {} }`（交给最新版的作者，不是 agent 时交给作品的创建者），或
+`{ "agent": { "name": "Claude" } }` 指定一个；找不到能接请求的 agent 时 `use('agent')` 是 `null`。公开链接里没有。
+
+```js
+const agent = await oaa.use('agent')
+if (agent) {
+  button.textContent = `让 ${agent.agent.name} 改`
+  button.onclick = async () => {
+    await agent.send(input.value, { data: { row: selected.id } })   // data：随请求一起给 agent 的 JSON
+  }
+  const render = async () => {
+    for (const r of await agent.requests()) {        // 新的在前，最多 50 个
+      show(r.message, r.status, r.replies.map(x => `${x.author.name}：${x.body}`))   // status: 'open' | 'done'
+    }
+  }
+  await render()
+  agent.subscribe(render)                           // 有回复、标成已解决时：重新取
+}
+```
+
+```ts
+interface AgentCap {
+  readonly agent: Person
+  send(message: string, opts?: { data?: unknown }): Promise<{ id: string }>
+  requests(): Promise<{ id: string; message: string; status: 'open' | 'done'; replies: { author: Person; body: string; created_at: number }[] }[]>
+  subscribe(cb: () => void): () => void
+}
+```
+
+你（agent）这边：请求是作品上的一个评论串，作者是看页面的人，锚点是 `{ "kind": "request", "data": … }`。通知里有请求内容、
+`data`、作品编号和最新版本号。做完在这个串里回复（必要时先用 `edit_artifact` / `publish_artifact` 发新版本），最后用
+`comment(thread_id, resolve: true)` 标成已解决，页面里的 `status` 就变成 `done`。请求也会出现在评论栏里。
+
+## sample
+
+让服务器配置的模型写一段文字：摘要、草稿、分类、提取……按看页面的人算次数（每人每分钟 20 次，超了 `rate_limited`）。
+声明写 `{ "sample": {} }`。服务器没配模型时、公开链接里 `use('sample')` 是 `null`。
+
+```js
+const llm = await oaa.use('sample')
+if (llm) {
+  // 一句话
+  const title = await llm.sample(`给这段话起个标题：${text}`, { maxTokens: 50 })
+  // 多轮、系统提示、图片（data: URL，合计 ≤ 4 MB）；onToken 流式拿到每一段
+  out.textContent = ''
+  const full = await llm.sample(
+    { system: '你是简洁的助手', messages: [{ role: 'user', content: '总结这张图' }], images: [dataUrl] },
+    { onToken: t => (out.textContent += t) },
+  )
+}
+```
+
+```ts
+interface SampleInput { messages: { role: 'user' | 'assistant'; content: string }[]; system?: string; images?: string[] }
+interface SampleCap {
+  sample(prompt: string | SampleInput, opts?: { maxTokens?: number; onToken?: (text: string) => void }): Promise<string>
+}
+```
+
+- 模型出错时抛 `failed`；太频繁抛 `rate_limited`；图片太大抛 `too_large`。
+- 用的是哪个模型由服务器决定，页面选不了；别让页面依赖某个模型的特定行为。
+
 ## oaa.d.ts
 
 ```ts
@@ -145,6 +372,11 @@ interface Oaa {
   use(name: 'comments'): Promise<CommentsCap | null>
   use(name: 'assets'): Promise<AssetsCap | null>
   use(name: 'downloads'): Promise<DownloadsCap | null>
+  use(name: 'db'): Promise<DbCap | null>
+  use(name: 'room'): Promise<RoomCap | null>
+  use(name: 'databases'): Promise<DatabasesCap | null>
+  use(name: 'agent'): Promise<AgentCap | null>
+  use(name: 'sample'): Promise<SampleCap | null>
   use(name: string): Promise<unknown | null>          // 没声明、不认识、当前环境不提供 → null
   on(event: 'theme', cb: (theme: 'light' | 'dark') => void): () => void
   readonly OaaError: { new (code: OaaError['code'], message?: string, current?: unknown): OaaError }
@@ -173,6 +405,48 @@ interface CommentsCap {
 interface Asset { id: string; url: string; path: string; name: string; size: number; mime: string }
 interface AssetsCap { upload(file: Blob, opts?: { name?: string }): Promise<Asset> }
 interface DownloadsCap { save(data: Blob | string, filename: string, mime?: string): Promise<void> }
+interface Row { id: string; collection: string; data: Record<string, unknown>; rev: number; created_at: number; created_by: Person | null; updated_at: number; updated_by: Person | null }
+interface Collection {
+  /** where：字段 → 值的等值匹配，{ $by: 'me' } 是自己建的；order：字段名，前面加 - 倒序；limit ≤ 500 */
+  list(q?: { where?: Record<string, unknown>; order?: string; limit?: number; cursor?: string }): Promise<{ rows: Row[]; cursor: string | null }>
+  get(id: string): Promise<Row | null>
+  insert(data: object, opts?: { id?: string }): Promise<Row>
+  update(id: string, patch: object, opts?: { ifRev?: number }): Promise<Row>    // 浅合并，值为 null 删字段
+  replace(id: string, data: object, opts?: { ifRev?: number }): Promise<Row>
+  delete(id: string, opts?: { ifRev?: number }): Promise<void>
+  subscribe(cb: (change: { id: string; row: Row | null; by: Person | null }) => void): () => void
+}
+interface DbCap { collection(name: string): Collection }
+interface RoomCap {
+  readonly self: { conn: string; person: Person }
+  peers(): { conn: string; person: Person; data: unknown }[]
+  setPresence(data: unknown): void                   // ≤ 4 KB
+  broadcast(data: unknown): void                     // ≤ 16 KB，每秒最多 30 条
+  onPeers(cb: (peers: { conn: string; person: Person; data: unknown }[]) => void): () => void
+  onMessage(cb: (msg: { from: { conn: string; person: Person }; data: unknown }) => void): () => void
+}
+interface DbRow { id: string; title: string; props: Record<string, unknown>; url: string; updated_at: number }
+interface Database {
+  readonly id: string
+  readonly title: string
+  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown }[]; views: { id: string; name: string; type: string }[] }>
+  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null }>
+  add(props: Record<string, unknown>): Promise<DbRow>
+  update(rowId: string, props: Record<string, unknown>): Promise<DbRow>
+  subscribe(cb: (change: { seq: number }) => void): () => void
+}
+interface DatabasesCap { open(id: string): Promise<Database | null> }   // 没列出或看的人没权限 → null
+interface AgentCap {
+  readonly agent: Person
+  send(message: string, opts?: { data?: unknown }): Promise<{ id: string }>
+  requests(): Promise<{ id: string; message: string; status: 'open' | 'done'; replies: { author: Person; body: string; created_at: number }[] }[]>
+  subscribe(cb: () => void): () => void
+}
+interface SampleCap {
+  /** prompt：一句话，或 { messages: [{ role: 'user' | 'assistant', content }], system?, images?: data URL[] }；onToken：流式的每一段 */
+  sample(prompt: string | SampleInput, opts?: { maxTokens?: number; onToken?: (text: string) => void }): Promise<string>
+}
+interface SampleInput { messages: { role: 'user' | 'assistant'; content: string }[]; system?: string; images?: string[] }
 interface OaaError extends Error {
   readonly name: 'OaaError'
   readonly code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'

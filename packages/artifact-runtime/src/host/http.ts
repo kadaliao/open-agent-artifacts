@@ -1,10 +1,22 @@
-// 现成的适配器：网页用 createHttpAdapter（用看页面的人的会话调 /api/v1，docs/m1-contract.md §3），
+// 现成的适配器：网页用 createHttpAdapter（用看页面的人的会话调 /api/v1，docs/m1-contract.md §3、docs/m2-contract.md），
 // 公开链接页面用 createShareAdapter（只读，匿名访客，§4「公开链接」）。
-// 服务器的形状见 crates/oad-server/src/{api,collab}.rs、crates/oad-core/src/comments.rs。
+// 服务器的形状见 crates/oad-server/src/{api,collab,artifacts,dbs}.rs、crates/oad-core/src/comments.rs。
 // 给页面的人不带邮箱：页面是 agent 写的、不可信的代码。
-import type { Person, StateEntry, Thread, UploadedAsset } from '../types.ts'
+import type {
+  AgentRequest,
+  DatabaseSchema,
+  DbRow,
+  Peer,
+  Person,
+  Row,
+  RowPage,
+  RowQuery,
+  StateEntry,
+  Thread,
+  UploadedAsset,
+} from '../types.ts'
 import { AdapterError } from './errors.ts'
-import type { HostAdapter, PushedStateChange } from './host.ts'
+import type { HostAdapter, PushedDbChange, PushedStateChange, RoomConnection, RoomEvent } from './host.ts'
 
 type Fetch = typeof fetch
 type Json = any // 服务器的 JSON，逐个字段转换
@@ -16,11 +28,19 @@ export interface HttpAdapterOptions {
   /** 作品所在的工作区：`members()` 和 `me().role` 要用。不给就第一次用到时 GET /artifacts/{id} 查 */
   workspaceId?: string
   fetch?: Fetch
+  /** room 用的 WebSocket（测试、Node 里传一个）；不给用全局的 */
+  WebSocket?: typeof WebSocket
+  /** 跨域嵌入（JWT）时 WebSocket 带不了 cookie 和 Authorization：每次连 room 时取一次，带在 `?token=` 上 */
+  token?: () => string | null | undefined
+  /** 网页的地址，拼数据库行的 `url`（`{appUrl}/p/{行}`）；不给用 baseUrl，再不给用当前页面的源 */
+  appUrl?: string
 }
 
 export interface ShareAdapterOptions {
   /** `/s/{token}` 里的 token */
   shareToken: string
+  /** 带子页面的分享里的作品：它的 id（接口带 `?page=`） */
+  page?: string
   /** 服务器的地址；不给 = 同源 */
   baseUrl?: string
   fetch?: Fetch
@@ -30,6 +50,7 @@ export interface ShareAdapterOptions {
 
 const enc = encodeURIComponent
 const trim = (u?: string) => (u ?? '').replace(/\/+$/, '')
+const nobody: Person = { id: '', name: '', kind: 'user', avatar: null, role: null }
 
 export function toPerson(p: Json): Person | null {
   if (!p || typeof p !== 'object') return null
@@ -52,6 +73,20 @@ export function toEntry(e: Json): StateEntry {
   }
 }
 
+/** 服务器的 Row（docs/m2-contract.md §1）→ 页面的 Row */
+export function toRow(r: Json): Row {
+  return {
+    id: String(r.id),
+    collection: String(r.collection ?? ''),
+    data: r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? r.data : {},
+    rev: Number(r.rev),
+    created_at: Number(r.created_at ?? 0),
+    created_by: toPerson(r.created_by),
+    updated_at: Number(r.updated_at ?? 0),
+    updated_by: toPerson(r.updated_by),
+  }
+}
+
 /** ThreadView → Thread：锚点只给页面自己存的 `anchor.data`；删掉的评论不给。 */
 export function toThread(t: Json): Thread {
   return {
@@ -62,10 +97,22 @@ export function toThread(t: Json): Thread {
       .filter((c: Json) => c.deleted_at == null)
       .map((c: Json) => ({
         id: String(c.id),
-        author: toPerson(c.author) ?? { id: '', name: '', kind: 'user', avatar: null, role: null },
+        author: toPerson(c.author) ?? { ...nobody },
         body: String(c.body ?? ''),
         created_at: Number(c.created_at ?? 0),
       })),
+  }
+}
+
+/** 锚点是 `{ kind: 'request', … }` 的评论串 → agent 请求：第一条是请求，后面的是回复（docs/m2-contract.md §4） */
+export function toRequest(t: Json): AgentRequest {
+  const first = (t.comments ?? [])[0]
+  const th = toThread(t)
+  return {
+    id: th.id,
+    message: first && first.deleted_at == null ? String(first.body ?? '') : '',
+    status: th.resolved ? 'done' : 'open',
+    replies: th.comments.filter((c) => c.id !== String(first?.id)).map(({ author, body, created_at }) => ({ author, body, created_at })),
   }
 }
 
@@ -81,46 +128,236 @@ export function stateChangeFromEvent(e: Json): PushedStateChange {
   return { key, entry: { key, value: e.value, rev: Number(e.rev), updated_at: Number(e.updated_at ?? Date.now()), updated_by: by }, by }
 }
 
+/**
+ * 工作区 SSE 的 `artifact.db`（`{ page_id, collection, id, rev, deleted?, by }`）→ `host.pushDb` 的参数。
+ * 事件里没有行的内容：删了 → `row: null`，不然不给 row，宿主自己去取（rev 不比推过的新就不取）。
+ */
+export function dbChangeFromEvent(e: Json): PushedDbChange {
+  const c: PushedDbChange = { collection: String(e.collection), id: String(e.id), by: toPerson(e.by) }
+  if (e.rev != null) c.rev = Number(e.rev)
+  if (e.deleted) c.row = null
+  return c
+}
+
+interface ReqOpts {
+  /** 请求体是这个文件本身 */
+  raw?: Blob
+  type?: string
+  /** 冲突时 `error.current` 怎么转（默认按状态条目） */
+  current?: (x: Json) => unknown
+}
+
+/** 不是 2xx 的回答 → AdapterError（服务器的 `{ error: { code, message, current? } }`）。 */
+function failure(r: Response, text: string, current: (x: Json) => unknown = toEntry): AdapterError {
+  let j: Json = null
+  try {
+    j = text ? JSON.parse(text) : null
+  } catch {
+    j = null
+  }
+  const e = j?.error ?? j ?? {}
+  return new AdapterError(String(e.code ?? ''), String(e.message ?? `HTTP ${r.status}`), {
+    status: r.status,
+    current: e && typeof e === 'object' && 'current' in e ? (e.current ? current(e.current) : null) : undefined,
+  })
+}
+
+async function go(f: Fetch | undefined, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await (f ?? fetch)(url, init)
+  } catch (e) {
+    throw new AdapterError('failed', `network error: ${(e as Error)?.message ?? e}`)
+  }
+}
+
 /** 发请求；不是 2xx 时按服务器的 `{ error: { code, message, current? } }` 抛 AdapterError。 */
 function requester(baseUrl: string, f: Fetch | undefined) {
-  return async (method: string, path: string, body?: unknown, raw?: Blob, type?: string): Promise<Json> => {
+  return async (method: string, path: string, body?: unknown, o: ReqOpts = {}): Promise<Json> => {
     const headers: Record<string, string> = { accept: 'application/json' }
     const init: RequestInit = { method, credentials: 'include', headers }
-    if (raw) {
-      init.body = raw
-      headers['content-type'] = type || 'application/octet-stream'
+    if (o.raw) {
+      init.body = o.raw
+      headers['content-type'] = o.type || 'application/octet-stream'
     } else if (body !== undefined) {
       init.body = JSON.stringify(body)
       headers['content-type'] = 'application/json'
     }
-    let r: Response
-    try {
-      r = await (f ?? fetch)(baseUrl + path, init)
-    } catch (e) {
-      throw new AdapterError('failed', `network error: ${(e as Error)?.message ?? e}`)
-    }
+    const r = await go(f, baseUrl + path, init)
     const text = r.status === 204 ? '' : await r.text()
-    let j: Json = null
+    if (!r.ok) throw failure(r, text, o.current)
     try {
-      j = text ? JSON.parse(text) : null
+      return text ? JSON.parse(text) : null
     } catch {
-      j = null
+      return null
     }
-    if (!r.ok) {
-      const e = j?.error ?? j ?? {}
-      throw new AdapterError(String(e.code ?? ''), String(e.message ?? `HTTP ${r.status}`), {
-        status: r.status,
-        current: e && 'current' in e ? (e.current ? toEntry(e.current) : null) : undefined,
-      })
-    }
-    return j
   }
 }
 
+const query = (q: Record<string, string | number | undefined>) => {
+  const s = new URLSearchParams()
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') s.set(k, String(v))
+  const t = s.toString()
+  return t ? '?' + t : ''
+}
+const rowQuery = (q: RowQuery = {}, page?: string) =>
+  query({ where: q.where ? JSON.stringify(q.where) : undefined, order: q.order, limit: q.limit, cursor: q.cursor, page })
+const rowPage = (j: Json): RowPage => ({ rows: (j?.rows ?? []).map(toRow), cursor: j?.cursor ?? j?.next_cursor ?? null })
+const is404 = (e: unknown) => (e as AdapterError).status === 404 && (e as AdapterError).code !== 'capability_not_declared'
+
+/** 服务器的房间消息 → RoomEvent（docs/m2-contract.md §2）。自己的连接号：`welcome`（或 peers 里的 `self`）。 */
+function roomEvents(m: Json, last: { self?: string }): RoomEvent[] {
+  if (!m || typeof m !== 'object') return []
+  const out: RoomEvent[] = []
+  const s = m.self ?? m.you
+  const own = ['welcome', 'hello', 'self', 'joined'].includes(m.t) ? (m.conn ?? s?.conn ?? s) : m.t === 'peers' ? (s?.conn ?? s) : null
+  if (own != null && typeof own !== 'object' && String(own) !== last.self) {
+    last.self = String(own)
+    out.push({ t: 'welcome', conn: String(own), person: toPerson(m.person ?? s?.person) })
+  }
+  const peer = (p: Json): Peer => ({ conn: String(p?.conn ?? ''), person: toPerson(p?.person) ?? { ...nobody }, data: p?.data ?? null })
+  if (m.t === 'peers') out.push({ t: 'peers', peers: (Array.isArray(m.peers) ? m.peers : []).map(peer) })
+  else if (m.t === 'broadcast') out.push({ t: 'broadcast', from: { conn: String(m.from?.conn ?? ''), person: toPerson(m.from?.person) ?? { ...nobody } }, data: m.data ?? null })
+  else if (m.t === 'error') out.push({ t: 'error', code: String(m.code ?? 'failed'), ...(m.message ? { message: String(m.message) } : {}) })
+  return out
+}
+
+/** 断线后第 n 次重连前等多久：1、2、4…30 秒 */
+export const roomBackoff = (n: number) => Math.min(1000 * 2 ** n, 30_000)
+
+/**
+ * room 的 WebSocket（`/api/v1/artifacts/{id}/room`）：断线按 1、2、4…30 秒退避重连（收到 peers 才算连好，退避从头算），
+ * 连上后重发最后一次 presence。
+ */
+function openRoom(url: string, WS: typeof WebSocket, token?: () => string | null | undefined): RoomConnection {
+  const cbs = new Set<(e: RoomEvent) => void>()
+  let ws: WebSocket | null = null
+  let closed = false
+  let fails = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let presence: { data: unknown } | null = null
+  let last: { self?: string } = {}
+  const send = (m: unknown) => {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(m))
+  }
+  const retry = () => {
+    if (closed) return
+    clearTimeout(timer)
+    timer = setTimeout(connect, roomBackoff(fails++))
+  }
+  function connect() {
+    if (closed) return
+    const tk = token?.()
+    let s: WebSocket
+    try {
+      s = new WS(tk ? `${url}${url.includes('?') ? '&' : '?'}token=${enc(tk)}` : url)
+    } catch {
+      return retry()
+    }
+    ws = s
+    last = {}
+    s.onopen = () => {
+      if (ws === s && presence) send({ t: 'presence', data: presence.data })
+    }
+    s.onmessage = (ev) => {
+      if (ws !== s) return
+      let m: Json
+      try {
+        m = JSON.parse(String(ev.data))
+      } catch {
+        return
+      }
+      for (const e of roomEvents(m, last)) {
+        if (e.t === 'peers') fails = 0
+        for (const cb of cbs) cb(e)
+      }
+    }
+    s.onclose = () => {
+      if (ws !== s) return
+      ws = null
+      retry()
+    }
+    s.onerror = () => {} // 之后会 close
+  }
+  connect()
+  return {
+    on(cb) {
+      cbs.add(cb)
+      return () => void cbs.delete(cb)
+    },
+    presence(data) {
+      presence = { data }
+      send({ t: 'presence', data })
+    },
+    broadcast(data) {
+      send({ t: 'broadcast', data })
+    },
+    close() {
+      closed = true
+      clearTimeout(timer)
+      const s = ws
+      ws = null
+      s?.close()
+    },
+  }
+}
+
+/** sample 的 SSE：`event: delta` 每段调 onToken，`event: done` 是全文，`event: error` 抛错。 */
+async function readSample(body: ReadableStream<Uint8Array>, onToken: (t: string) => void): Promise<string> {
+  const reader = body.getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  let soFar = ''
+  let done: string | undefined
+  const block = (b: string) => {
+    let ev = 'message'
+    const data: string[] = []
+    for (const line of b.split(/\r?\n/)) {
+      if (!line || line.startsWith(':')) continue
+      const i = line.indexOf(':')
+      const field = i < 0 ? line : line.slice(0, i)
+      let v = i < 0 ? '' : line.slice(i + 1)
+      if (v.startsWith(' ')) v = v.slice(1)
+      if (field === 'event') ev = v
+      else if (field === 'data') data.push(v)
+    }
+    if (!data.length) return
+    let j: Json
+    try {
+      j = JSON.parse(data.join('\n'))
+    } catch {
+      return
+    }
+    if (ev === 'delta' && typeof j?.text === 'string' && j.text) {
+      soFar += j.text
+      onToken(j.text)
+    } else if (ev === 'done') done = typeof j?.text === 'string' ? j.text : soFar
+    else if (ev === 'error') throw new AdapterError(String(j?.code ?? 'failed'), String(j?.message ?? 'the model failed'))
+  }
+  try {
+    for (;;) {
+      const { value, done: end } = await reader.read()
+      buf += end ? dec.decode() : dec.decode(value, { stream: true })
+      const parts = buf.split(/\r?\n\r?\n/)
+      buf = end ? '' : parts.pop()!
+      for (const p of parts) {
+        block(p)
+        if (done !== undefined) return done
+      }
+      if (end) break
+    }
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+  throw new AdapterError('failed', 'the model stream ended early')
+}
+
 export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
-  const req = requester(trim(opts.baseUrl) + '/api/v1', opts.fetch)
+  const api = trim(opts.baseUrl) + '/api/v1'
+  const req = requester(api, opts.fetch)
   const art = `/artifacts/${enc(opts.artifactId)}`
   const page = `/pages/${enc(opts.artifactId)}`
+  const here = (globalThis as { location?: Location }).location
+  const app = trim(opts.appUrl) || trim(opts.baseUrl) || here?.origin || ''
   let ws: Promise<string> | undefined = opts.workspaceId ? Promise.resolve(opts.workspaceId) : undefined
   const workspace = () =>
     (ws ??= req('GET', art).then(
@@ -132,7 +369,51 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
     ))
   const stateUrl = (key: string, ifRev?: number) =>
     `${art}/state/${enc(key)}${ifRev === undefined ? '' : `?if_rev=${ifRev}`}`
-  const threads = async (): Promise<Thread[]> => ((await req('GET', `${page}/comments?resolved=all`)).threads ?? []).map(toThread)
+  const threadsRaw = async (): Promise<Json[]> => (await req('GET', `${page}/comments?resolved=all`)).threads ?? []
+  const threads = async (): Promise<Thread[]> => (await threadsRaw()).map(toThread)
+  const rows = (col: string) => `${art}/db/${enc(col)}`
+  const row = (col: string, id: string) => `${rows(col)}/${enc(id)}`
+  const withRev = (data: Record<string, unknown>, ifRev?: number) => (ifRev === undefined ? { data } : { data, if_rev: ifRev })
+  const cur = { current: toRow }
+
+  // 工作区的数据库：标题属性的 key（查询结果里没有表结构，按库记着；取表结构时更新）
+  const titleKeys = new Map<string, Promise<string | null>>()
+  const dbUrl = (id: string) => `/databases/${enc(id)}`
+  const titleKeyOf = (schema: Json): string | null => (schema?.props ?? []).find((p: Json) => p?.type === 'title')?.key ?? null
+  const dbInfo = async (id: string) => {
+    const j = await req('GET', dbUrl(id))
+    titleKeys.set(id, Promise.resolve(titleKeyOf(j?.schema)))
+    return j
+  }
+  const titleKey = (id: string) => {
+    let p = titleKeys.get(id)
+    if (!p) {
+      p = dbInfo(id).then(
+        (j) => titleKeyOf(j?.schema),
+        () => null,
+      )
+      titleKeys.set(id, p)
+    }
+    return p
+  }
+  const toDbRow = (r: Json, tk: string | null): DbRow => {
+    const props = { ...(r.props ?? {}), ...(r.computed ?? {}) }
+    return {
+      id: String(r.id),
+      title: tk && props[tk] != null ? String(props[tk]) : '',
+      props,
+      url: `${app}/p/${enc(String(r.id))}`,
+      updated_at: Number(r.updated_at ?? 0),
+    }
+  }
+  /** 写完后取这一行：先取 seq 之后改了的（一般就是这一行），没有再取全部 */
+  const fetchRow = async (id: string, rowId: string, seq: unknown): Promise<DbRow> => {
+    const since = typeof seq === 'number' && seq > 0 ? `?since=${seq - 1}` : ''
+    const find = async (q: string) => ((await req('GET', `${dbUrl(id)}/rows${q}`))?.rows ?? []).find((x: Json) => x?.id === rowId)
+    const r = (await find(since)) ?? (since ? await find('') : undefined)
+    if (!r) throw new AdapterError('not_found', 'row not found', { status: 404 })
+    return toDbRow(r, await titleKey(id))
+  }
 
   return {
     async me() {
@@ -165,7 +446,7 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
       try {
         return toEntry(await req('GET', stateUrl(key)))
       } catch (e) {
-        if ((e as AdapterError).status === 404 && (e as AdapterError).code !== 'capability_not_declared') return null
+        if (is404(e)) return null
         throw e
       }
     },
@@ -194,8 +475,130 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
     },
     async upload(file, name): Promise<UploadedAsset> {
       const n = name || (file as File).name || 'file'
-      const a = await req('POST', `${art}/assets?name=${enc(n)}`, undefined, file, file.type)
+      const a = await req('POST', `${art}/assets?name=${enc(n)}`, undefined, { raw: file, type: file.type })
       return { id: String(a.id), url: String(a.url), name: String(a.name ?? n), size: Number(a.size ?? file.size), mime: String(a.mime ?? file.type) }
+    },
+
+    // ---- db（docs/m2-contract.md §1） ----
+    async dbList(col, q) {
+      return rowPage(await req('GET', rows(col) + rowQuery(q)))
+    },
+    async dbGet(col, id) {
+      try {
+        return toRow(await req('GET', row(col, id)))
+      } catch (e) {
+        if (is404(e)) return null
+        throw e
+      }
+    },
+    async dbInsert(col, data, id) {
+      return toRow(await req('POST', rows(col), id === undefined ? { data } : { data, id }, cur))
+    },
+    async dbUpdate(col, id, patch, ifRev) {
+      return toRow(await req('PATCH', row(col, id), withRev(patch, ifRev), cur))
+    },
+    async dbReplace(col, id, data, ifRev) {
+      return toRow(await req('PUT', row(col, id), withRev(data, ifRev), cur))
+    },
+    async dbDelete(col, id, ifRev) {
+      await req('DELETE', row(col, id) + (ifRev === undefined ? '' : `?if_rev=${ifRev}`), undefined, cur)
+    },
+
+    // ---- room（§2） ----
+    room() {
+      const u = new URL(`${api}${art}/room`, here?.href ?? 'http://localhost/')
+      u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
+      const WS = opts.WebSocket ?? (globalThis as { WebSocket?: typeof WebSocket }).WebSocket
+      if (!WS) throw new AdapterError('unavailable', 'WebSocket is not available')
+      return openRoom(u.href, WS, opts.token)
+    },
+
+    // ---- databases（§3）：现有的 /databases/{id}/… 接口，用看的人自己的权限 ----
+    async dbOpen(id) {
+      try {
+        const j = await dbInfo(id)
+        return { id: String(j?.page?.id ?? id), title: String(j?.page?.title ?? '') }
+      } catch (e) {
+        const s = (e as AdapterError).status
+        if (s === 403 || s === 404) return null
+        throw e
+      }
+    },
+    async dbSchema(id): Promise<DatabaseSchema> {
+      const j = await dbInfo(id)
+      return {
+        props: (j?.schema?.props ?? []).map((p: Json) => ({
+          key: String(p.key),
+          name: String(p.name ?? ''),
+          type: String(p.type ?? ''),
+          ...(Array.isArray(p.options) ? { options: p.options } : {}),
+        })),
+        views: (j?.views ?? []).map((v: Json) => ({ id: String(v.id), name: String(v.name ?? ''), type: String(v.type ?? '') })),
+      }
+    },
+    async dbQuery(id, q) {
+      // cursor 是下一段的 offset
+      const offset = Math.max(0, parseInt(q.cursor ?? '0', 10) || 0)
+      const body: Record<string, unknown> = { limit: q.limit ?? 100, offset }
+      if (q.view) body.view_id = q.view
+      if (q.filter !== undefined) body.filter = q.filter
+      if (q.sort !== undefined) body.sorts = Array.isArray(q.sort) ? q.sort : [q.sort]
+      const [j, tk] = await Promise.all([req('POST', `${dbUrl(id)}/query`, body), titleKey(id)])
+      const out = (j?.rows ?? []).map((r: Json) => toDbRow(r, tk))
+      const next = offset + out.length
+      return { rows: out, cursor: out.length && next < Number(j?.total ?? 0) ? String(next) : null }
+    },
+    async dbAdd(id, props) {
+      const j = await req('POST', `${dbUrl(id)}/rows`, { rows: [{ props }] })
+      return fetchRow(id, String(j?.ids?.[0]), j?.seq)
+    },
+    async dbRowUpdate(id, rowId, props) {
+      const j = await req('PATCH', `${dbUrl(id)}/rows`, { ops: [{ row_id: rowId, set: props }] })
+      return fetchRow(id, rowId, j?.seq)
+    },
+
+    // ---- agent（§4）：一次请求就是作品上锚点 kind 为 request 的一个评论串 ----
+    async agentSend(message, data) {
+      const t = await req('POST', `${page}/comments`, { body: message, anchor: { data: { kind: 'request', data: data ?? null } } })
+      return { id: String(t?.id) }
+    },
+    async agentRequests() {
+      return (await threadsRaw())
+        .filter((t) => t?.anchor?.data?.kind === 'request')
+        .sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0))
+        .slice(0, 50)
+        .map(toRequest)
+    },
+
+    // ---- sample（§5） ----
+    async sample(r, onToken) {
+      const body: Record<string, unknown> = {}
+      if (r.prompt !== undefined) body.prompt = r.prompt
+      if (r.messages) body.messages = r.messages
+      if (r.system !== undefined) body.system = r.system
+      if (r.images?.length) body.images = r.images
+      if (r.maxTokens !== undefined) body.max_tokens = r.maxTokens
+      if (!onToken) return String((await req('POST', `${art}/sample`, body))?.text ?? '')
+      body.stream = true
+      const res = await go(opts.fetch, `${api}${art}/sample`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { accept: 'text/event-stream', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) throw failure(res, await res.text())
+      if (!/event-stream/i.test(res.headers.get('content-type') ?? '') || !res.body) {
+        // 服务器没按流式回：整段当一次
+        let t = ''
+        try {
+          t = String(JSON.parse(await res.text())?.text ?? '')
+        } catch {
+          t = ''
+        }
+        if (t) onToken(t)
+        return t
+      }
+      return readSample(res.body, onToken)
     },
   }
 }
@@ -203,7 +606,9 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
 export function createShareAdapter(opts: ShareAdapterOptions): HostAdapter {
   const req = requester(`${trim(opts.baseUrl)}/s/${enc(opts.shareToken)}/_`, opts.fetch)
   const viewer: Person = opts.viewer ?? { id: 'anonymous', name: 'Anonymous', kind: 'anonymous', avatar: null, role: null }
-  const list = async (prefix: string) => ((await req('GET', `/state?prefix=${enc(prefix)}`)).entries ?? []).map(toEntry)
+  const pg = opts.page
+  const list = async (prefix: string) =>
+    ((await req('GET', `/state?prefix=${enc(prefix)}${pg ? `&page=${enc(pg)}` : ''}`)).entries ?? []).map(toEntry)
   const readOnly = () => Promise.reject(new AdapterError('read_only', 'read-only: this page is viewed through a public link'))
   return {
     readonly: true,
@@ -213,5 +618,17 @@ export function createShareAdapter(opts: ShareAdapterOptions): HostAdapter {
     stateSet: readOnly,
     stateDelete: readOnly,
     stateList: list,
+    // db：只有 read: all 的集合能读（服务器挡别的）
+    async dbList(col, q) {
+      return rowPage(await req('GET', `/db/${enc(col)}${rowQuery(q, pg)}`))
+    },
+    async dbGet(col, id) {
+      try {
+        return toRow(await req('GET', `/db/${enc(col)}/${enc(id)}${query({ page: pg })}`))
+      } catch (e) {
+        if (is404(e)) return null
+        throw e
+      }
+    },
   }
 }
