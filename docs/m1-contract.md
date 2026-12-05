@@ -81,7 +81,7 @@ MIME 按扩展名（`mime_guess`），文本类型带 `; charset=utf-8`。
 |---|---|
 | 看、拿票据、读文件、读状态、读评论 | 工作区成员（viewer 起），或 `read` 范围的 agent |
 | 发布、编辑、恢复版本、声明能力、改标题、移动、删除 | editor 起，或 `write` 范围的 agent |
-| 写状态、上传资源、发评论 | 能看的成员都可以（viewer 也行：投票、报名这类页面要让所有人能写）；`read` 范围的 agent 不行 |
+| 写状态、上传资源、发评论 | 能看的成员都可以（viewer 也行：投票、报名这类页面要让所有人能写）；`read` 范围的 agent 不行。写状态后来改成按声明的写入规则，见 §9「共享状态的写入规则」 |
 | 公开链接的访客 | 只能看页面、读状态（作品声明了 `state` 时）；不能写，看不到评论 |
 
 页面里的能力还要求作品声明过（见 §5）。服务器在状态、资源接口上**也**检查声明：没声明 `state` 的作品，状态接口对网页会话
@@ -466,3 +466,22 @@ Windows 不认的字符和首尾的点；`text/html`、`image/svg+xml`、XML 这
 - **通知**：作品上的通知（webhook 正文、长轮询）多两个字段：`artifact: { id, live_version }`、`anchor`（页面给的锚点数据或 null）。
 - **Postgres 测试**：沿用现有的 `OAD_TEST_POSTGRES_URL`（不是 `OAD_TEST_PG_URL`）。
 - **文档同步**：作品页面连 `/sync/{id}` 会收到 `not_a_document` 并被断开（网页第一次打开作品链接时预连接的同步会被关掉）。
+- **共享状态的写入规则**（M2 之后的安全收紧，改了 §2 的“写状态能看的成员都可以”）：原来能看作品的人——包括工作区里角色是
+  viewer 的只读成员——都能写状态的任何键，而状态只是“键 → 值”、不记谁建的，谁都能改、删别人的条目：投票页里只读成员能把别人投的票改掉。
+  现在 `state` 的声明带写入规则：`{ "state": { "write": "editors", "rules": { "votes/": "own", "chat/": "all" } } }`。
+  - 写一个键时按 `rules` 里**最长的前缀**（普通字符串前缀，`""` 也可以，等于覆盖全部）；没有对得上的用 `write`；`write` 不写是 `editors`。
+    旧写法 `{ "state": {} }` / `["state"]` 照样有效，等于全用默认（存的还是 `{}`）。
+  - `editors`：对作品有编辑权限的人（工作区角色 `Role::can_write`，和 db 规则里的同一个判断）才能新建、改、删。
+  - `own`：能看作品的人都能**新建**这个键；已有的键只有**建它的人**能改、删（有编辑权限的人也不行，和 db 的 `write: own` 一致）；
+    删掉后谁都能重新建。检查放在存储写入的同一个事务里（先于 `if_rev`），没有先读后写的空子。
+  - `all`：能看作品的人都能写任何键（就是原来的行为，要明写出来）。
+  - 违反规则 403 `forbidden`，`error.message` 说明是哪条规则；运行时映射成 `not_granted`。agent（token，含 MCP `artifact_state`）
+    不受规则限制，`read` 范围的 agent 照旧不能写；公开链接照旧只读。
+  - 声明校验：`write` 和 `rules` 的值只认 `editors` / `own` / `all`，前缀最长 200 个字符，最多 50 条；不对是 400 `bad_request`。
+  - 默认变严了：已经发布、声明是 `{ "state": {} }` 的投票页，只读成员要等作品改了声明（如 `rules: { "votes/": "own" }`）才能接着投。
+  - 数据：迁移 009，`artifact_state` 加 `created_by`，已有的行用 `updated_by` 回填；写状态时新建的键记下 `created_by`（改的时候不变）。
+    状态条目对外（HTTP、MCP、运行时的 `StateEntry`）多一个 `created_by: Person | null`（公开链接里一律 null，和 `updated_by` 一样）；
+    SSE `artifact.state` 写入时带 `created_by`。
+  - 宿主：`capabilityInfo()` 多给 `state: { write, rules }`（`HostInfo.state`）；`ConnectInfo.stateReadonly`（`StateCap.readonly`）在公开访客，
+    或者宿主知道看的人没有编辑权限（`viewer.role` 是 `viewer`）而声明里没有任何 `own` / `all` 规则时为 true；没给规则或角色时只看公开访客。
+    宿主不预先挡写入，服务器的 403 照常变成 `not_granted`。

@@ -17,7 +17,7 @@ MCP 工具（详见 [Agent](agents.md)）：
 | `edit_artifact` | 小改：按原文替换（`old_text` 要恰好出现一次，有一段对不上整次不生效） |
 | `read_artifact` | 摘要和文件原文（按行分段） |
 | `declare_capabilities` | 声明页面要用的能力 |
-| `artifact_state` | 读写共享状态 |
+| `artifact_state` | 读写共享状态，不受写入规则限制 |
 | `artifact_db` | 读写作品的 db（`list` / `get` / `insert` / `update` / `replace` / `delete`），不受集合的读写规则限制 |
 | `artifact_versions` | 版本列表；`restore_version` 恢复 |
 
@@ -42,7 +42,7 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 | 能力 | 声明 | 做什么 |
 | --- | --- | --- |
 | `user` | `{}` | 正在看的人 |
-| `state` | `{}` | 共享状态：键值，实时同步，带修订号 |
+| `state` | `{}` 或 `{ write, rules: { 前缀: 规则 } }` | 共享状态：键值，实时同步，带修订号；按键的前缀管谁能写 |
 | `comments` | `{}` | 页面上的评论 |
 | `assets` | `{}` | 上传图片、文件 |
 | `downloads` | `{}` | 让浏览器下载页面生成的文件 |
@@ -51,6 +51,32 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 | `databases` | `{ ids: [库], write: false }` | 读（`write: true` 时也能改）工作区里的数据库 |
 | `agent` | `{}` 或 `{ name }` | 页面上的请求交给 agent 处理 |
 | `sample` | `{}` | 让服务器配置的模型写一段（要配 `OAD_LLM_*`） |
+
+### state
+
+键是 1–256 个字符，值是任意 JSON（序列化后 ≤ 256 KB）；一个作品最多 1 万个键、合计 `OAD_STATE_MAX_MB`（默认 32 MB）。
+条目是 `{ key, value, rev, created_by, updated_at, updated_by }`，`created_by` 是建这个键的人（删掉再建算新建）。
+
+**写入规则**：声明里按键的前缀写谁能写，不写时只有对作品有编辑权限的人能写：
+
+```json
+{ "state": { "write": "editors", "rules": { "votes/": "own", "chat/": "all" } } }
+```
+
+写一个键时用 `rules` 里对得上的最长前缀的规则（`""` 也算前缀，对得上所有键），没有对得上的用 `write`（默认 `editors`）。
+`editors`：对作品有编辑权限的人（工作区角色 editor 起）才能新建、改、删；`own`：能看作品的人都能新建这个键，已经有的键只有建它的人能改、删
+（有编辑权限的人也不行），删掉后谁都能重新建；`all`：能看作品的人都能写任何键。旧的写法 `{}`、`["state"]` 照样有效，等于全用默认。
+规则只认这三个值，前缀最长 200 个字符，最多 50 条，不对是 400。违反规则 403 `forbidden`（`error.message` 说明是哪条规则），
+页面里是 `not_granted`。Agent 不受写入规则限制（只读权限的 agent 只能读）。
+
+| 接口 | 做什么 |
+| --- | --- |
+| `GET /api/v1/artifacts/{id}/state?prefix=` | 以 `prefix` 开头的条目，按键排：`{ entries }` |
+| `GET /api/v1/artifacts/{id}/state/{键}` | 一条（键做网址编码） |
+| `PUT /api/v1/artifacts/{id}/state/{键}` | 写 `{ value, if_rev? }`：`if_rev` 对不上是 409 `rev_conflict`（`error.current` 是现在的条目），`if_rev: 0` 表示必须是新建 |
+| `DELETE /api/v1/artifacts/{id}/state/{键}` | 删（`?if_rev=`），本来没有也算成功 |
+
+每次改动在工作区事件流里发 `artifact.state`（`{ page_id, key, rev, by, created_by?, value?, deleted? }`，值不大时带值）。
 
 ### db
 
@@ -103,7 +129,7 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 
 ### 公开链接
 
-作品分享成公开链接后，页面能用 `user`（访客）、`state`（只读）和 `db`：只有 `read: all` 的集合能读，
+作品分享成公开链接后，页面能用 `user`（访客）、`state`（只读，条目里不给是谁建的、谁写的）和 `db`：只有 `read: all` 的集合能读，
 `GET /s/{token}/_/db/{集合}?page={作品}` 和 `GET /s/{token}/_/db/{集合}/{行}?page={作品}`，行里不给是谁建的、谁改的；不能写。
 
 ## 安全模型
@@ -116,7 +142,7 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 - 带 `Origin: null` 的请求（沙箱页面发出的）除了 `/c/…` 一律 403 `forbidden_origin`；会话 cookie 是 `SameSite=Lax`，
   不透明源发的请求不会带它。
 - 页面只能通过 `postMessage` 和宿主（应用页面）通信；宿主只回应自己那个 iframe、带对票据通道号的请求，并检查能力声明。
-  服务器在状态、资源、db、room、sample、页面请求上也检查声明（agent 调接口不受声明限制）。
+  服务器在状态、资源、db、room、sample、页面请求上也检查声明（agent 调接口不受声明限制），共享状态和 db 的写入还按声明的规则检查。
 - 接口读出的文件（`/artifacts/{id}/files/…`）一律是附件、`nosniff`，HTML 和 JS 按 `text/plain` 给。
 
 ## 内容域名
