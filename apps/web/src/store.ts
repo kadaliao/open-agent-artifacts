@@ -8,7 +8,7 @@ import { importType, titleFromFile } from './artifact/util'
 import { t } from './strings'
 
 /** 交给订阅的人的事件（评论栏、收件箱、数据库、作品页） */
-const BUS_EVENTS = ['comment.created', 'comment.updated', 'comment.deleted', 'thread.updated', 'notification', 'db.changed', 'db.schema', 'artifact.version', 'artifact.state']
+const BUS_EVENTS = ['comment.created', 'comment.updated', 'comment.deleted', 'thread.updated', 'notification', 'db.changed', 'db.schema', 'artifact.version', 'artifact.state', 'artifact.db']
 
 type Listener = () => void
 

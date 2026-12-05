@@ -8,6 +8,7 @@ export interface ArtifactPerson {
   id: string
   name: string
   kind: string
+  avatar?: string | null
 }
 
 /** VersionView：列表接口里没有 files */
@@ -37,6 +38,10 @@ export interface Artifact {
   updated_at: number
   url?: string
   version?: ArtifactVersion | null
+  /** agent 能力的目标 agent（docs/m2-contract.md §4）：声明了 agent、也找得到能接请求的 agent 时才有。M1 的服务器没有这个字段 */
+  agent?: ArtifactPerson | null
+  /** 服务器的功能（§5）：配了模型 sample 才是 true。M1 的服务器没有这个字段 */
+  features?: { sample: boolean }
 }
 
 /** GET /artifacts/{id}/ticket */
