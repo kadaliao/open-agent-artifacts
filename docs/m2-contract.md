@@ -218,3 +218,49 @@ interface AgentCap {
    页面的 `requests()` 看到状态变成 `done`，网页顶部出现“有新版本”。
 5. **sample**：配置指向假的模型服务，页面拿到文本和流式片段；没配置时 `use('sample')` 为 `null`。
 6. 运行时 gzip 仍 ≤ 8 KB；SQLite 和 Postgres 都通过。
+
+## 9. 实现时的调整
+
+服务器、运行时、网页三路实现时对上面约定的补充和改动（以这里为准）：
+
+- **room**
+  - 握手成功后服务器先发 `{ t: "welcome", conn, person }`，再发第一份 `peers`。
+  - `peers` 里包括自己（页面用 `room.self.conn` 区分）；`broadcast` 不发回给发送者。
+  - 出错在升级成 WebSocket 之后发 `{ t: "error", code, message }`，`code` 有 `bad_request`、`too_large`、`rate_limited`、`room_full`、
+    `capability_not_declared`、`not_found`。
+  - 限流按“每人每房间每秒 30 条”算，同一个人的多个标签页共用额度。peers 合并发送，最快 50ms 一次；单条消息最大 64 KB；
+    发送队列满了踢掉慢连接。只读权限的 agent 进不了房间。
+  - 运行时：`use('room')` 等到第一份 peers（最多 3 秒）再返回；页面重新加载或离开时宿主把它的 presence 清成 `null`；
+    presence 超 4 KB、broadcast 超 16 KB 在宿主就挡下。
+- **db**
+  - 集合规则没写时默认 `read: all`、`write: editors`。`write: own` 下有编辑权限的人也不能改别人的行。
+  - 新建时 `id` 已存在：409 `row_exists`，`error.current` 是现有那一行。
+  - `PUT` 行不存在就新建；删除不存在的行也算成功。
+  - 列表响应 `{ rows, cursor }`，`cursor` 是不透明字符串；`limit` 限制在 1–500；按普通字段排序在内存里做。
+  - 同一集合里新行的 `created_at` 严格递增（同一毫秒的加 1ms），排序和翻页稳定。
+  - `artifact.db` 事件里行不超过 8 KB 时带整行。
+  - `Row.created_by` / `updated_by` 是 `Person | null`；公开链接一律 `null`，访客用 `$by: "me"` 得到空列表。
+  - 公开链接：读规则不是 `all` 的集合 403 `forbidden`；分享页给页面的能力里多了 `db`。
+- **databases**
+  - `invalid_capabilities` 只用于库不存在、不是数据库、不在作品的工作区、声明的人没有读写权限，`error.id` 指出是哪个库；
+    声明格式错仍然是 `bad_request`。一次最多 50 个库。建作品、发新版本、改声明三处都检查。
+  - `DbRow.props` 按属性 key 给存的值（选项类给选项 id），算出来的值（公式、汇总）也合并进去；`cursor` 是 offset；
+    `limit` 默认 100、最多 500。页面的 `sort` 转成服务器的 `sorts`，排序项是 `{ prop, dir }`。
+  - `add` / `update` 写完再取回那一行（现有接口只回 id 和 seq），取回的行里没有算出来的值。
+- **agent**
+  - 目标 agent：声明里写了 `name` 按名字找（先精确，再不分大小写），找不到就是没有；没写就用发布最新版的 agent，
+    最新版是人发的就用建作品的 agent。只认同一工作区里、状态正常、有写权限的 agent；找不到 409 `no_agent`。
+  - 通知的 `type` 仍是 `comment`，靠 `anchor.kind === "request"` 区分。请求里 @ 到的人和别的 agent 都不通知。
+  - 运行时：没给 `data` 时发 `null`；`message` 是串的第一条评论，回复是其余没删的评论；`comments.list()` 里也有请求串。
+- **sample**
+  - `OAD_LLM_API_KEY` 可以不设（本机不要 key 的模型服务）；连上游走系统代理；开始流式之前的错误按普通 JSON 错误返回。
+  - 请求文本最多 256 KB、`messages` 最多 100 条；图片必须是 data URL，挂在最后一条用户消息上。`OAD_LLM_RATE` 最小按 1 算。
+  - 页面里 `use('sample')` 拿到的是带 `.sample(prompt, opts)` 方法的对象。
+- **错误码到运行时**：`limit_reached` → `too_large`，`no_agent` → `not_found`，`not_configured` / `room_full` → `unavailable`，
+  `upstream_error` → `failed`，`invalid_capabilities` → `invalid`，`row_exists` → `conflict`。
+- **宿主接口**：`HostInfo` 的新字段都是可选的；导出 `capabilityInfo(声明)` 算出 `{ capabilities, db, databases }`；
+  `HttpAdapterOptions` 多了 `WebSocket`、`token()`（跨域嵌入时房间连接带 `?token=`）、`appUrl`。
+- **网页**：评论栏组件加了可选的 `threadTag`（“来自页面”标记）；顶栏的人：自己不显示（人数里算上），同一个人只算一次，
+  换版本时保留上一次的名单最多 5 秒，别人重连时走掉的人多留 1.5 秒。
+- **SDK**：db、room、sample 的接口在 `sdks/operations.json` 的 `skip` 里（M5 再进 SDK）。
+- **已知的空缺**：事件流断线重连后，db 行和数据库的变化不会补推，页面要自己重新查。
