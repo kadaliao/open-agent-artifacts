@@ -7,7 +7,8 @@ is one of `unavailable`, `not_granted`, `read_only`, `conflict`, `not_found`, `t
 
 - `user`: who is viewing the page (`me()`) and the workspace members (`members()`).
 - `state`: shared state, key → JSON; everyone sees the same data, synced live; with revisions (rev) for "write only if
-  nobody changed it". Agents read and write it with `artifact_state`.
+  nobody changed it". By default only people who can edit the artifact may write; declare per key prefix who else may
+  (a poll: `votes/` is `own`, so everyone can change only their own vote). Agents read and write it with `artifact_state`.
 - `comments`: list, post, reply to and resolve comments from inside the page; comments can carry anchor data (e.g. which row).
 - `assets`: upload files (images, attachments) and get URLs usable in the page.
 - `downloads`: let the user download files the page generates (CSV, JSON, images…).
@@ -23,8 +24,8 @@ is one of `unavailable`, `not_granted`, `read_only`, `conflict`, `not_found`, `t
 - `sample`: have the model configured on the server write some text (summaries, drafts, classification…), streamed if
   you like.
 
-Declare as `{"state": {}, "user": {}}` (or `["state", "user"]`). `db` and `databases` take settings, so they need the
-object form (see their sections). Visitors of a public link only get `user` (an anonymous visitor), read-only `state`
+Declare as `{"state": {}, "user": {}}` (or `["state", "user"]`). Settings (write rules for `state`, `db`, `databases`)
+need the object form (see their sections). Visitors of a public link only get `user` (an anonymous visitor), read-only `state`
 and read-only `db` (only the collections with `read: "all"`).
 
 ## user
@@ -50,13 +51,32 @@ interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
 Shared state: key → any JSON (≤ 256 KB per value; ≤ 32 MB and 10000 keys per artifact). Use `/` in keys to build
 prefixes you can list: `votes/<user id>`, `rows/<id>`. Everyone's writes are pushed to subscribed pages (your own too).
 
+**Who may write**: declare rules per key prefix. Without rules only people who can edit the artifact (editor and up in
+the workspace) may write; read-only members and visitors of a public link can only read.
+
+```json
+{ "state": { "write": "editors", "rules": { "votes/": "own", "chat/": "all" } } }
+```
+
+- A key uses the rule of the **longest matching prefix** in `rules` (`""` is a prefix too, matching every key); if none
+  matches, `write` (default `editors`).
+- `editors`: only people who can edit the artifact may write (create, change, delete).
+- `own`: anyone who can see the artifact may **create** the key; an existing key can be changed or deleted only by
+  **whoever created it** (not even editors). Once deleted, anyone may create it again. Put your own id in the key
+  (`votes/<me.id>`) so everyone has one entry and nobody overwrites another. An entry's `created_by` is its creator.
+- `all`: anyone who can see the artifact may write any key (and change or delete anyone's; only for data nobody minds).
+- A write that breaks the rule throws `not_granted` (the `message` names the rule). For read-only members with no `own` /
+  `all` rule, `state.readonly` is true.
+- Rules are `editors`, `own` or `all`; prefixes up to 200 characters; at most 50 rules. Agents (`artifact_state`) are not
+  bound by them.
+
 ```js
 const state = await oaa.use('state')
 if (state) {
   // Read
   const all = await state.list('todos/')            // StateEntry[] sorted by key
   const one = await state.get('settings')           // null if missing
-  // Write (throws read_only when state.readonly: visitors of a public link)
+  // Write (state.readonly: public visitors get read_only; people the rules don't allow get not_granted)
   if (!state.readonly) await state.set('todos/' + Date.now(), { text: 'Buy milk', done: false })
   // Optimistic concurrency: write only if nobody changed it; ifRev: 0 means "must not exist yet"
   try {
@@ -67,13 +87,22 @@ if (state) {
   await state.delete('todos/123')
   // Subscribe: writes and deletes by anyone (including you)
   const stop = state.subscribe('todos/', ({ key, entry, by }) => { /* entry null = deleted */ render() })
+  // A poll (declare state: { rules: { "votes/": "own" } } and user): everyone writes their own key, nobody can change others'
+  const me = await (await oaa.use('user'))?.me()
+  if (me) {
+    try {
+      await state.set('votes/' + me.id, 'A')
+    } catch (e) {
+      if (e instanceof oaa.OaaError && e.code === 'not_granted') { /* the rules don't allow it: say "no permission" */ }
+    }
+  }
 }
 ```
 
 ```ts
-interface StateEntry { key: string; value: unknown; rev: number; updated_at: number; updated_by: Person | null }
+interface StateEntry { key: string; value: unknown; rev: number; created_by: Person | null; updated_at: number; updated_by: Person | null }
 interface StateCap {
-  readonly readonly: boolean
+  readonly readonly: boolean                        // public visitors; or read-only members when no own / all rule is declared
   get(key: string): Promise<StateEntry | null>
   set(key: string, value: unknown, opts?: { ifRev?: number }): Promise<StateEntry>
   delete(key: string, opts?: { ifRev?: number }): Promise<void>
@@ -83,7 +112,7 @@ interface StateCap {
 ```
 
 From the agent side: `artifact_state(artifact_id, action: "list", prefix: "todos/")`, `action: "get" | "set" | "delete"`
-(`set` takes `key` and `value`, optionally `if_rev`).
+(`set` takes `key` and `value`, optionally `if_rev`). Agents are not bound by the write rules (read-only agents can only read).
 
 ## comments
 
@@ -155,8 +184,8 @@ interface DownloadsCap { save(data: Blob | string, filename: string, mime?: stri
 ## db
 
 The artifact's own records: rows (each a JSON object, ≤ 64 KB) in collections, each remembering who created it and who
-last changed it. Unlike `state`, which is key-value anyone can write, `db` rows have an owner, read/write rules and
-can be queried by field. For "everyone submits one and may only change their own": sign-up sheets, survey responses,
+last changed it. Unlike `state`, which is key-value with write rules only per key prefix, `db` rows have an owner,
+read/write rules and can be queried by field. For "everyone submits one and may only change their own": sign-up sheets, survey responses,
 tickets, scores.
 
 Declare every collection with its rules:
@@ -412,9 +441,10 @@ interface Oaa {
 }
 type Person = { id: string; name: string; kind: 'user' | 'agent' | 'anonymous'; avatar?: string | null; role?: string | null }
 interface UserCap { me(): Promise<Person>; members(): Promise<Person[]> }
-interface StateEntry { key: string; value: unknown; rev: number; updated_at: number; updated_by: Person | null }
+interface StateEntry { key: string; value: unknown; rev: number; created_by: Person | null; updated_at: number; updated_by: Person | null }
 interface StateCap {
-  readonly readonly: boolean                          // true for public visitors
+  /** Public visitors; or read-only members when the declaration has no own / all rule (write rules: see the state section) */
+  readonly readonly: boolean
   get(key: string): Promise<StateEntry | null>
   set(key: string, value: unknown, opts?: { ifRev?: number }): Promise<StateEntry>
   delete(key: string, opts?: { ifRev?: number }): Promise<void>

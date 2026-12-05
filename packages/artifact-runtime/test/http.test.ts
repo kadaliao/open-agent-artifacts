@@ -29,8 +29,9 @@ function fake(handler: (c: Call) => Response | Promise<Response>) {
 }
 
 const author = { kind: 'user', id: 'u1', name: 'Alice' }
-const serverEntry = { key: 'votes/u1', value: 'pizza', rev: 2, updated_at: 5, updated_by: author }
-const entry = { key: 'votes/u1', value: 'pizza', rev: 2, updated_at: 5, updated_by: { id: 'u1', name: 'Alice', kind: 'user', avatar: null, role: null } }
+const serverEntry = { key: 'votes/u1', value: 'pizza', rev: 2, created_by: author, updated_at: 5, updated_by: author }
+const alicePerson = { id: 'u1', name: 'Alice', kind: 'user', avatar: null, role: null }
+const entry = { key: 'votes/u1', value: 'pizza', rev: 2, created_by: alicePerson, updated_at: 5, updated_by: alicePerson }
 const threadView = {
   id: 't1',
   page_id: 'art1',
@@ -124,6 +125,14 @@ describe('createHttpAdapter', () => {
     expect(toWire(e2)).toEqual({ code: 'conflict', message: 'gone', current: null })
   })
 
+  it('写入规则不让写：403 forbidden → not_granted，带上服务器说的是哪条规则', async () => {
+    const msg = '状态 votes/u2 是别人建的，只有建它的人能改、删（声明里 state.rules 的前缀 "votes/" 是 own）'
+    const f = fake(() => json({ error: { code: 'forbidden', message: msg } }, 403))
+    const a = createHttpAdapter({ artifactId: 'art1', fetch: f.fetch })
+    expect(toWire(await a.stateSet('votes/u2', 'x').catch((e) => e))).toEqual({ code: 'not_granted', message: msg })
+    expect(toWire(await a.stateDelete('votes/u2').catch((e) => e))).toEqual({ code: 'not_granted', message: msg })
+  })
+
   it('没声明 state：403 capability_not_declared → not_granted（get 也不当成 null）', async () => {
     const f = fake(() => json({ error: { code: 'capability_not_declared', message: 'no' } }, 403))
     const a = createHttpAdapter({ artifactId: 'art1', fetch: f.fetch })
@@ -209,13 +218,17 @@ describe('createShareAdapter', () => {
 })
 
 describe('stateChangeFromEvent', () => {
-  it('SSE artifact.state → pushState 的参数：有值、删了、值太大没带', () => {
+  it('SSE artifact.state → pushState 的参数：有值（带建的人）、删了、值太大没带', () => {
     const by = { id: 'a1', name: 'Claude', kind: 'agent', avatar: null, role: null }
-    expect(stateChangeFromEvent({ page_id: 'art1', key: 'k', rev: 3, value: { n: 1 }, by: { id: 'a1', name: 'Claude', kind: 'agent' } })).toEqual({
+    expect(
+      stateChangeFromEvent({ page_id: 'art1', key: 'k', rev: 3, value: { n: 1 }, created_by: author, by: { id: 'a1', name: 'Claude', kind: 'agent' } }),
+    ).toEqual({
       key: 'k',
-      entry: { key: 'k', value: { n: 1 }, rev: 3, updated_at: expect.any(Number), updated_by: by },
+      entry: { key: 'k', value: { n: 1 }, rev: 3, created_by: alicePerson, updated_at: expect.any(Number), updated_by: by },
       by,
     })
+    // 旧服务器的事件没有 created_by：null
+    expect(stateChangeFromEvent({ page_id: 'art1', key: 'k', rev: 3, value: 1, by: null }).entry).toMatchObject({ created_by: null })
     expect(stateChangeFromEvent({ page_id: 'art1', key: 'k', rev: 4, deleted: true, by: null })).toEqual({ key: 'k', entry: null, by: null })
     expect(stateChangeFromEvent({ page_id: 'art1', key: 'k', rev: 5, by: null })).toEqual({ key: 'k', by: null })
     // null 也是值
