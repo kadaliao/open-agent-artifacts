@@ -226,7 +226,8 @@ struct Fields {
 pub struct Index {
     index: tantivy::Index,
     reader: IndexReader,
-    writer: Mutex<IndexWriter>,
+    /// 关了（[`Index::close`]）就是 None：之后的写入直接忽略，目录上的写锁已经放掉。
+    writer: Mutex<Option<IndexWriter>>,
     f: Fields,
     dir: Option<PathBuf>,
     marks: Mutex<Marks>,
@@ -297,7 +298,7 @@ impl Index {
         Ok(Index {
             index,
             reader,
-            writer: Mutex::new(writer),
+            writer: Mutex::new(Some(writer)),
             f,
             dir: dir.map(Path::to_path_buf),
             marks: Mutex::new(marks),
@@ -306,7 +307,10 @@ impl Index {
 
     /// 改索引、更新标记，提交后马上能搜到。标记在索引提交之后才存（中途崩了下次再补一遍，结果一样）。
     pub fn apply(&self, ops: Vec<Op>, marks: impl FnOnce(&mut Marks)) -> Result<()> {
-        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(w) = guard.as_mut() else {
+            return Ok(());
+        };
         for op in ops {
             match op {
                 Op::Put(d) => {
@@ -339,7 +343,7 @@ impl Index {
             }
         }
         w.commit()?;
-        drop(w);
+        drop(guard);
         self.reader.reload()?;
         let mut m = self.marks.lock().unwrap_or_else(|e| e.into_inner());
         marks(&mut m);
@@ -467,12 +471,24 @@ impl Index {
         Ok(out)
     }
 
+    /// 关掉写入：等合并线程做完、放掉目录上的写锁。之后的 [`Index::apply`] 什么也不做，搜索照常。
+    /// 关机时调，同一个进程里马上在同一个目录重新打开（测试、进程内嵌入的重启）就不会撞上锁。
+    pub fn close(&self) {
+        let w = self.writer.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(w) = w {
+            let _ = w.wait_merging_threads();
+        }
+    }
+
     /// 清空（测试用）。
     pub fn clear(&self) -> Result<()> {
-        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(w) = guard.as_mut() else {
+            return Ok(());
+        };
         w.delete_all_documents()?;
         w.commit()?;
-        drop(w);
+        drop(guard);
         self.reader.reload()?;
         *self.marks.lock().unwrap_or_else(|e| e.into_inner()) = Marks::default();
         Ok(())

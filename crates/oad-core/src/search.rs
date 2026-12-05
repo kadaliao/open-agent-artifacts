@@ -50,6 +50,8 @@ pub struct SearchService {
     blocks: Arc<Mutex<HashMap<String, HashMap<String, u64>>>>,
     /// 处理过几次页面（看启动时补了多少）。
     pub processed: std::sync::atomic::AtomicUsize,
+    /// 后台任务；关机时等它退出（[`SearchService::close`]）。
+    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 #[derive(Debug)]
@@ -82,10 +84,11 @@ impl SearchService {
             tx: tx.clone(),
             blocks: Arc::default(),
             processed: Default::default(),
+            task: Mutex::new(None),
         });
         // 同步中心那一路：页面 id
         let (ptx, prx) = mpsc::unbounded_channel::<String>();
-        tokio::spawn(run(
+        let task = tokio::spawn(run(
             svc.clone(),
             storage,
             blobs,
@@ -94,7 +97,18 @@ impl SearchService {
             events,
             Box::pin(stop),
         ));
+        *svc.task.lock().unwrap() = Some(task);
         Ok((svc, ptx))
+    }
+
+    /// 关机：等后台任务收到停止信号退出，再关掉索引的写入、放掉目录上的锁。
+    /// 不等的话，同一个进程里马上在同一个目录重开会报 LockBusy（Core 的其他引用还没放掉时，索引还活着）。
+    pub async fn close(&self) {
+        let task = self.task.lock().unwrap().take();
+        if let Some(t) = task {
+            let _ = t.await;
+        }
+        self.index.close();
     }
 
     pub fn touch_page(&self, id: &str) {

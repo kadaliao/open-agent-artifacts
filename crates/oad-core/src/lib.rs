@@ -709,6 +709,8 @@ impl Core {
     pub async fn shutdown(&self) {
         self.shutdown.send_replace(true);
         self.hub.shutdown().await;
+        // 搜索任务收到同一个停止信号；等它退出、放掉索引的写锁
+        self.search.close().await;
     }
 
     /// 等关机信号（已经在关机就马上返回）。
