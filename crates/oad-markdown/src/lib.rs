@@ -2,10 +2,12 @@
 //! 同一份代码编译成 WASM 给浏览器用（复制粘贴、导出），两边结果一致。
 //!
 //! 保证：`parse(&serialize(&doc))` 和 `doc` 一样（块编号除外）；`serialize(&parse(md))` 再来一遍不变。
+mod critic;
 mod html;
 pub mod node;
 mod parse;
 mod serialize;
+pub mod suggest;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 

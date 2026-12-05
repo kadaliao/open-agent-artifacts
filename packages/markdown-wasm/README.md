@@ -16,4 +16,6 @@ el.innerHTML = toHtml('# Title\n\nBody text', { baseUrl: 'https://docs.example.c
 `toHtml(input, options?)`: `input` is a Markdown string or document JSON; when `baseUrl` is given, links that start with `/` (files, pages) are expanded to full URLs.
 The output only contains allow-listed tags and attributes, never scripts.
 
+`original(docJson)`: for a document with suggestions or placeholders, returns the "original only" document (every suggestion rejected, placeholders removed) — the same view the server uses for export and search.
+
 More: [Embedding in your own app](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/embedding.md) ([简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/embedding.md))

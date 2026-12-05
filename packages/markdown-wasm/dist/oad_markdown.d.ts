@@ -7,6 +7,11 @@
 export function contentCss(): string;
 
 /**
+ * 文档（JSON 字符串）→ 只看原文：建议全部按拒绝处理、去掉占位块（预览“原文”、导出前用）。
+ */
+export function original(doc: string): string;
+
+/**
  * Markdown → 文档（ProseMirror JSON 字符串）。
  */
 export function parse(md: string): string;
@@ -32,6 +37,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly contentCss: () => [number, number];
+    readonly original: (a: number, b: number) => [number, number, number, number];
     readonly parse: (a: number, b: number) => [number, number];
     readonly serialize: (a: number, b: number) => [number, number, number, number];
     readonly serializeBlock: (a: number, b: number) => [number, number, number, number];

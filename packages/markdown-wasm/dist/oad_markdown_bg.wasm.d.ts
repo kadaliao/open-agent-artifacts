@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const contentCss: () => [number, number];
+export const original: (a: number, b: number) => [number, number, number, number];
 export const parse: (a: number, b: number) => [number, number];
 export const serialize: (a: number, b: number) => [number, number, number, number];
 export const serializeBlock: (a: number, b: number) => [number, number, number, number];

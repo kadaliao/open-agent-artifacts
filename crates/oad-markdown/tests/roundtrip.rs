@@ -225,6 +225,10 @@ const WORDS: &[&str] = &[
     "中文",
     "Ünïcødé",
     "😀",
+    "{++",
+    "--}",
+    "{--x--}[^s:a]",
+    "(paren)",
 ];
 
 fn rand_inline(r: &mut Rng, table: bool) -> Vec<Node> {
@@ -260,6 +264,13 @@ fn rand_inline(r: &mut Rng, table: bool) -> Vec<Node> {
                 }
             }
         }
+        // 修订建议（Markdown 里只有编号）
+        match r.below(8) {
+            0 => marks.push(Mark::new("suggestInsert").with("id", *r.pick(&["s1", "s2"]))),
+            1 => marks.push(Mark::new("suggestDelete").with("id", *r.pick(&["s1", "s3"]))),
+            _ => {}
+        }
+        oad_markdown::node::sort_marks(&mut marks);
         out.push(Node::text(text, marks));
         // 行内提及
         if !table && r.below(10) == 0 {
@@ -283,7 +294,11 @@ fn tidy(nodes: Vec<Node>) -> Vec<Node> {
     for i in 0..n {
         let start = i == 0 || v[i - 1].ty == "hardBreak";
         let end = i + 1 == n || v[i + 1].ty == "hardBreak";
-        if let Some(t) = v[i].text.as_mut() {
+        let keep = v[i]
+            .marks
+            .iter()
+            .any(|m| m.ty == "suggestInsert" || m.ty == "suggestDelete");
+        if let (Some(t), false) = (v[i].text.as_mut(), keep) {
             if start {
                 *t = t.trim_start().to_string();
             }
@@ -296,7 +311,23 @@ fn tidy(nodes: Vec<Node>) -> Vec<Node> {
 }
 
 fn rand_block(r: &mut Rng, depth: usize) -> Node {
+    let mut b = rand_block_body(r, depth);
+    // 整块建议（Markdown 里只有编号和种类）
+    if r.below(8) == 0 {
+        let kind = *r.pick(&["insert", "delete"]);
+        b.attrs.insert(
+            "suggestion".into(),
+            serde_json::json!({ "id": "b1", "kind": kind }),
+        );
+    }
+    b
+}
+
+fn rand_block_body(r: &mut Rng, depth: usize) -> Node {
     let para = |r: &mut Rng| Node::new("paragraph").children(tidy(rand_inline(r, false)));
+    if r.below(20) == 0 {
+        return Node::new("pending").with("intent", *r.pick(WORDS));
+    }
     match r.below(if depth > 1 { 3 } else { 9 }) {
         0 | 1 => para(r),
         2 => Node::new("heading")
@@ -310,13 +341,20 @@ fn rand_block(r: &mut Rng, depth: usize) -> Node {
                     if r.below(3) == 0 {
                         body.push(rand_block(r, depth + 1));
                     }
-                    if ty == "taskList" {
+                    let mut it = if ty == "taskList" {
                         Node::new("taskItem")
                             .with("checked", r.below(2) == 0)
                             .children(body)
                     } else {
                         Node::new("listItem").children(body)
+                    };
+                    if r.below(6) == 0 {
+                        it.attrs.insert(
+                            "suggestion".into(),
+                            serde_json::json!({ "id": "i1", "kind": "delete" }),
+                        );
                     }
+                    it
                 })
                 .collect();
             Node::new(ty).children(items)

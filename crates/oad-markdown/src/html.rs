@@ -381,6 +381,9 @@ fn mark_tags(m: &Mark, cx: &Cx) -> Option<(String, &'static str)> {
         "underline" => ("<u>".into(), "</u>"),
         "highlight" => ("<mark>".into(), "</mark>"),
         "code" => ("<code>".into(), "</code>"),
+        // 修订建议（导出、分享页先按“全部拒绝”去掉了，这里是没去掉时的样子）
+        "suggestInsert" => ("<ins class=\"oad-suggest\">".into(), "</ins>"),
+        "suggestDelete" => ("<del class=\"oad-suggest\">".into(), "</del>"),
         "link" => {
             let href = cx.url(m.attr_str("href")?, Kind::Link)?;
             let mut s = format!("<a href=\"{}\"", esc(&href));
