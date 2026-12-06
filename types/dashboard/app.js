@@ -906,7 +906,7 @@ function cardMenu(anchor, id) {
       [12, t({ zh: '全', en: 'Full' })],
     ].filter(([n]) => n >= min)
     items.push({ heading: t({ zh: '宽度', en: 'Width' }) })
-    items.push({ row: opts.map(([n, l]) => ({ label: l, title: `${n}/12`, checked: cur === n, onClick: () => updateWidget(id, (x) => (x.w = n)) })), label: t({ zh: '宽度', en: 'Width' }) })
+    items.push({ row: opts.map(([n, l]) => ({ label: l, title: `${n}/12`, action: 'width-' + n, checked: cur === n, onClick: () => updateWidget(id, (x) => (x.w = n)) })), label: t({ zh: '宽度', en: 'Width' }) })
     items.push('sep')
     if (w.kind !== 'text')
       items.push({

@@ -169,12 +169,12 @@ export function openPop(anchor, content, { at, cls = '', role = 'dialog', label 
   const onScroll = (e) => {
     if (!el.contains(e.target)) closePop()
   }
-  setTimeout(() => {
-    document.addEventListener('pointerdown', onDown, true)
-    document.addEventListener('keydown', onKey, true)
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', closePop)
-  })
+  // 马上挂上，不等下一轮：浏览器先处理输入再跑定时器，点开后立刻按 Esc 会漏掉。
+  // 打开它的那次 pointerdown / keydown 已经过了 document 的捕获阶段，不会把自己关掉。
+  document.addEventListener('pointerdown', onDown, true)
+  document.addEventListener('keydown', onKey, true)
+  window.addEventListener('scroll', onScroll, true)
+  window.addEventListener('resize', closePop)
   popCleanup = () => {
     document.removeEventListener('pointerdown', onDown, true)
     document.removeEventListener('keydown', onKey, true)
@@ -203,6 +203,7 @@ export function openMenu(anchor, items, label) {
               'aria-checked': b.checked ? 'true' : 'false',
               class: 'seg' + (b.checked ? ' on' : ''),
               title: b.title,
+              'data-action': b.action,
               text: b.label,
               onclick: () => {
                 closePop()
