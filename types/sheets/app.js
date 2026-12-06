@@ -348,6 +348,20 @@ function build() {
   bannerEl = h('div', { class: 'banner', hidden: true })
   gridEl = h('div', { class: 'grid' })
   tabsEl = h('div', { class: 'tabs' })
+  tabsEl.addEventListener('pointerdown', () => {
+    tabPress = true
+    const release = () => {
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+      // click 在 pointerup 之后同一轮里发：等它发完再补画
+      setTimeout(() => {
+        tabPress = false
+        if (tabsDirty && !tabDrag && !tabRenaming) renderTabs()
+      }, 0)
+    }
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+  })
   appEl.append(tbEl, fxEl, bannerEl, gridEl, tabsEl)
   if (!editable()) appEl.classList.add('ro')
   buildToolbar()
@@ -1986,10 +2000,12 @@ function paintSide() {
 let tabDrag = null
 let tabRenaming = false
 let tabsDirty = false
+/** 鼠标正按在标签栏上：这时重画会把按下的那个元素换掉，松手时浏览器就不发 click 了（别人的在线状态、新版本随时会让标签栏重画） */
+let tabPress = false
 function renderTabs() {
   if (!tabsEl) return
   // 正在拖标签、正在改表名：先不重画（不然拖着的元素、输入框被换掉），完了再补画
-  if (tabDrag?.moved || tabRenaming) {
+  if (tabDrag?.moved || tabRenaming || tabPress) {
     tabsDirty = true
     return
   }

@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ADMIN } from '../playwright.artifacts.config'
-import { frame, idOf, invite, login, makeAgent, type Mcp } from './helpers'
+import { frame, idOf, invite, login, makeAgent, waitForFrameInput, type Mcp } from './helpers'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = readFileSync(join(here, 'fixtures/m4/whiteboard.json'), 'utf8')
@@ -116,8 +116,8 @@ async function openBoard(ctx: BrowserContext, artifact: string, errors?: string[
   await page.goto(`/p/${artifact}`)
   const f = frame(page)
   await expect(f.locator('#status')).toHaveText(/^ready v\d+/, { timeout: 20_000 })
-  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新（见 helpers.openArtifact），等一下再操作
-  await page.waitForTimeout(250)
+  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新：等它真能收到鼠标事件（helpers.waitForFrameInput）
+  await waitForFrameInput(page)
   const close = async () => {
     await stop?.()
     await page.close()

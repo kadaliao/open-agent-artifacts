@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
 import { ADMIN } from '../playwright.artifacts.config'
-import { frame, idOf, invite, login, makeAgent, type Mcp } from './helpers'
+import { frame, idOf, invite, login, makeAgent, waitForFrameInput, type Mcp } from './helpers'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const OUT = resolve(here, '../test-results/m4-slides')
@@ -212,8 +212,8 @@ async function openDeck(ctx: BrowserContext, who: string, url = `/p/${id}`, fram
   await page.goto(url)
   const f = page.frameLocator(frameSel)
   await expect(f.locator('#app[data-ready]')).toBeVisible({ timeout: 20_000 })
-  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新（见 helpers.openArtifact）
-  await page.waitForTimeout(300)
+  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新：等它真能收到鼠标事件（helpers.waitForFrameInput）
+  await waitForFrameInput(page, frameSel)
   return { page, f }
 }
 

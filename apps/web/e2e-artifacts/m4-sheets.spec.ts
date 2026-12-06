@@ -5,15 +5,12 @@
 //    从 Excel / Google 表格粘贴（TSV + HTML 表格）、复制出 TSV；出新版本，agent 读到改动，文件仍合格式。
 // 3. 两个人（两个浏览器）同时改不同的格子：两边都留下；对方的选区带名字显示出来，对方改的格子闪一下。
 // 4. 只读成员：没有编辑入口，能看、能导出 CSV / XLSX；导出的 XLSX 用 zip 读出 XML 检查公式、缓存值、样式、冻结、列宽。
-import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type Download, type FrameLocator, type Locator, type Page } from '@playwright/test'
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type BrowserContextOptions, type Download, type FrameLocator, type Locator, type Page } from '@playwright/test'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ADMIN } from '../playwright.artifacts.config'
-import { frame, idOf, invite, login, makeAgent, type Mcp } from './helpers'
-
-test.use({ video: 'on' })
+import { frame, idOf, invite, login, makeAgent, recordContext, stopRecordings, waitForFrameInput, type Mcp } from './helpers'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = readFileSync(join(here, 'fixtures/m4/sheets.json'), 'utf8')
@@ -30,21 +27,12 @@ let memberCtx: BrowserContext
 let editor2Ctx: BrowserContext
 let id = ''
 
-// 录屏要 Playwright 自带的 ffmpeg（`npx playwright install ffmpeg`）；没装就不录，别让测试因此失败
-const canRecord = [process.env.PLAYWRIGHT_BROWSERS_PATH, join(homedir(), 'Library/Caches/ms-playwright'), join(homedir(), '.cache/ms-playwright')].some((d) => {
-  try {
-    return !!d && readdirSync(d).some((n) => n.startsWith('ffmpeg'))
-  } catch {
-    return false
-  }
-})
-
-/** 登录状态的浏览器上下文；自己建的上下文 test.use({ video }) 管不到，录屏要自己开 */
-const contextFor = async (browser: Browser, api: APIRequestContext) =>
-  browser.newContext({
-    storageState: await api.storageState(),
-    ...(canRecord ? { recordVideo: { dir: join(shots, 'videos'), size: { width: 1320, height: 900 } } } : {}),
-  })
+/** 登录状态的浏览器上下文；打开的页面都录屏（helpers.recordContext，系统 ffmpeg，存在 test-results/m4-sheets/videos/） */
+const contextFor = async (browser: Browser, api: APIRequestContext, who: string, opts: BrowserContextOptions = {}) => {
+  const ctx = await browser.newContext({ storageState: await api.storageState(), viewport: { width: 1320, height: 900 }, ...opts })
+  recordContext(ctx, join(shots, 'videos'), who)
+  return ctx
+}
 
 /** 打开作品页，等表格画好 */
 async function openSheets(ctx: BrowserContext, artifact: string, errors?: string[]) {
@@ -53,8 +41,8 @@ async function openSheets(ctx: BrowserContext, artifact: string, errors?: string
   await page.goto(`/p/${artifact}`)
   const f = frame(page)
   await expect(f.locator('#app[data-state="ready"]')).toBeVisible({ timeout: 20_000 })
-  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新（见 helpers.openArtifact），等一下再操作
-  await page.waitForTimeout(250)
+  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新：等它真能收到鼠标事件（helpers.waitForFrameInput）
+  await waitForFrameInput(page)
   return { page, f }
 }
 
@@ -158,12 +146,13 @@ test.describe.serial('M4 表格验收', () => {
     editor2 = await invite(admin, baseURL, ws, 'sun@example.com', '小孙', 'editor')
     const agent = await makeAgent(admin, baseURL, ws, 'Analyst')
     mcp = agent.mcp
-    adminCtx = await contextFor(browser, admin)
-    memberCtx = await contextFor(browser, member)
-    editor2Ctx = await contextFor(browser, editor2)
+    adminCtx = await contextFor(browser, admin, '1-管理员')
+    memberCtx = await contextFor(browser, member, '2-只读成员')
+    editor2Ctx = await contextFor(browser, editor2, '3-编辑者')
   })
 
   test.afterAll(async () => {
+    await stopRecordings()
     await adminCtx?.close()
     await memberCtx?.close()
     await editor2Ctx?.close()
@@ -247,6 +236,7 @@ test.describe.serial('M4 表格验收', () => {
 
     // 改数：明细里研发人力的单价，总表里的 SUMIFS 跟着变
     await tab(f, '明细').click()
+    await expect(tab(f, '明细')).toHaveAttribute('aria-selected', 'true')
     await typeInto(page, f, 'F2', '600000')
     await expect(cell(f, 'G2')).toHaveText('¥7,200,000')
     await expect(f.locator('.fx-name')).toHaveValue('F3')
@@ -474,12 +464,7 @@ test.describe.serial('M4 表格验收', () => {
   })
 
   test('5. 英文界面（跟宿主的语言）、暗色；数字格式菜单、右键菜单', async ({ browser }) => {
-    const ctx = await browser.newContext({
-      storageState: await admin.storageState(),
-      locale: 'en-US',
-      colorScheme: 'dark',
-      ...(canRecord ? { recordVideo: { dir: join(shots, 'videos'), size: { width: 1320, height: 900 } } } : {}),
-    })
+    const ctx = await contextFor(browser, admin, '4-英文暗色', { locale: 'en-US', colorScheme: 'dark' })
     const errors: string[] = []
     const { page, f } = await openSheets(ctx, id, errors)
     await expect(f.locator('html')).toHaveAttribute('lang', 'en')
@@ -505,6 +490,7 @@ test.describe.serial('M4 表格验收', () => {
     await page.screenshot({ path: join(shots, 'sheets-en-light.png') })
     expect(errors).toEqual([])
     await expect(page.locator('[data-tool="page-errors"]')).toHaveCount(0)
+    await stopRecordings()
     await ctx.close()
   })
 

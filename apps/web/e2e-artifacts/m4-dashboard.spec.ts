@@ -11,37 +11,16 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ADMIN } from '../playwright.artifacts.config'
-import { frame, idOf, invite, login, makeAgent, type Mcp } from './helpers'
+import { frame, idOf, invite, login, makeAgent, recordContext, stopRecordings, waitForFrameInput, type Mcp } from './helpers'
 
-// 录屏：这里的浏览器上下文是自己建的（两个人、一个访客各一个），video: 'on' 管不到，所以每个上下文自己录，
-// 存在 test-results/m4-dashboard-video/。录屏要 Playwright 自带的 ffmpeg；本机没装时照常跑，只是不录（打一行提示）。
-test.use({ video: 'on' })
+// 录屏：每个浏览器上下文（管理员、只读成员、访客）打开的页面都录下来，存在 test-results/m4-dashboard-video/
+// （helpers.recordContext，用系统的 ffmpeg；没有就不录）。
 const SIZE = { width: 1320, height: 900 }
-let canRecord = true
-async function newContext(browser: Browser, opts: BrowserContextOptions = {}) {
-  const base = { viewport: SIZE, locale: 'zh-CN', ...opts }
-  if (canRecord) {
-    const ctx = await browser.newContext({ ...base, recordVideo: { dir: join(test.info().project.outputDir, 'm4-dashboard-video'), size: SIZE } })
-    try {
-      const probe = await ctx.newPage()
-      await probe.close()
-      await probe.video()?.delete()
-      return ctx
-    } catch (e) {
-      await ctx.close().catch(() => {})
-      if (!/ffmpeg/i.test(String(e))) throw e
-      canRecord = false
-      console.log('没有 Playwright 的 ffmpeg（npx playwright install ffmpeg），这次不录屏')
-    }
-  }
-  return browser.newContext(base)
-}
-/** 上下文关掉以后，把这一页的录屏改成好认的名字 */
-async function keepVideo(page: Page | undefined, name: string) {
-  const v = page?.video()
-  if (!v) return
-  await v.saveAs(join(test.info().project.outputDir, 'm4-dashboard-video', name))
-  await v.delete()
+const videos = () => join(test.info().project.outputDir, 'm4-dashboard-video')
+async function newContext(browser: Browser, who: string, opts: BrowserContextOptions = {}) {
+  const ctx = await browser.newContext({ viewport: SIZE, locale: 'zh-CN', ...opts })
+  recordContext(ctx, videos(), who)
+  return ctx
 }
 
 type Row = Record<string, string | number>
@@ -85,8 +64,8 @@ async function openDash(ctx: BrowserContext, artifact: string) {
   const page = await ctx.newPage()
   await page.goto(`/p/${artifact}`)
   await expect(frame(page).locator('html[data-dash="ready"]')).toBeAttached({ timeout: 20_000 })
-  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新（见 helpers.openArtifact），等一下再操作
-  await page.waitForTimeout(300)
+  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新：等它真能收到鼠标事件（helpers.waitForFrameInput）
+  await waitForFrameInput(page)
   return page
 }
 
@@ -132,15 +111,14 @@ test.describe.serial('M4 数据看板验收', () => {
     ws = (await (await admin.get('/api/v1/me')).json()).workspaces[0].id
     member = await invite(admin, baseURL, ws, 'qian@example.com', '小钱')
     mcp = (await makeAgent(admin, baseURL, ws, 'Analyst')).mcp
-    adminCtx = await newContext(browser, { storageState: await admin.storageState() })
-    memberCtx = await newContext(browser, { storageState: await member.storageState() })
+    adminCtx = await newContext(browser, '1-管理员', { storageState: await admin.storageState() })
+    memberCtx = await newContext(browser, '2-只读成员', { storageState: await member.storageState() })
   })
 
   test.afterAll(async () => {
+    await stopRecordings()
     await adminCtx?.close()
     await memberCtx?.close()
-    await keepVideo(apage, '1-管理员.webm')
-    await keepVideo(mpage, '2-只读成员.webm')
   })
 
   test('1. 建库写数据；agent 看说明、带 capabilities 建看板、写作品数据；网页打开都算出来，亮暗各截一张', async () => {
@@ -385,7 +363,7 @@ test.describe.serial('M4 数据看板验收', () => {
   test('6. 公开链接：库来源的部件“登录后才能看”，直接写的数和公开的作品数据照常显示', async ({ browser }) => {
     const share = await (await admin.post(`/api/v1/pages/${id}/share`, { data: {} })).json()
     expect(share.url, JSON.stringify(share)).toBeTruthy()
-    const anon = await newContext(browser)
+    const anon = await newContext(browser, '3-公开链接访客')
     const page = await anon.newPage()
     await page.goto(share.url)
     const f = page.frameLocator('#oaa-frame')
@@ -400,7 +378,7 @@ test.describe.serial('M4 数据看板验收', () => {
     await expect(card(f, 'notes')).toContainText('赢单率')
     await expect(f.locator('.grip, .rs, [contenteditable]')).toHaveCount(0)
     await fullShot(page, f, '#oaa-frame', 'dashboard-public.png')
+    await stopRecordings()
     await anon.close()
-    await keepVideo(page, '3-公开链接访客.webm')
   })
 })
