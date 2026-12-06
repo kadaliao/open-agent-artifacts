@@ -2,7 +2,7 @@
 // 值、公式（<f> 带算好的缓存值 <v>，打开时 Excel 会重算）、加粗斜体颜色底色对齐换行、数字格式、列宽行高、冻结、合并。
 
 import { xml, zip } from './kit.js'
-import { colIndex, colName, ERR, FErr, isErr, lex, parseAddr, parseDate, XLFN } from './formula.js'
+import { colIndex, colName, ERR, FErr, isErr, lex, parseAddr, parseDate, refText, XLFN } from './formula.js'
 import { parseFmt } from './format.js'
 import { DEFAULT_HEIGHT, DEFAULT_WIDTH, sortedKeys } from './workbook.js'
 
@@ -18,7 +18,12 @@ export const rowHeightPt = (px) => Math.round(px * 0.75 * 100) / 100
 /** 公式写进文件：新函数加 _xlfn. 前缀（Excel 要这样才认） */
 export function excelFormula(f) {
   return lex(f)
-    .map((x) => (x.t === 'fn' && XLFN.has(x.name) ? '_xlfn.' + x.s : x.s))
+    .map((x) => {
+      if (x.t === 'fn') return (XLFN.has(x.name) ? '_xlfn.' : '') + x.name
+      if (x.t === 'ref') return refText(x)
+      if (x.t === 'bool') return x.v ? 'TRUE' : 'FALSE'
+      return x.s
+    })
     .join('')
 }
 
