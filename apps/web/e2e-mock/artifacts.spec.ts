@@ -91,6 +91,28 @@ test('从侧栏打开作品；页面 state.set 打到 PUT；SSE 的 artifact.sta
   expect(mock.unknown).toEqual([])
 })
 
+test('版本：连续的自动保存折成一串，点开能看里面每一版（docs/m4-contract.md §2.2）', async ({ page }) => {
+  const a = mock.addArtifact('自动保存', ['a', 'b', 'c', 'd', 'e'].map((x) => plainPage('content-' + x)), { spacingMs: 60_000, author: { id: 'u9', name: '小赵', kind: 'user' } })
+  await boot(page, `/p/${a.page.id}`)
+  await expect(frameOf(page).locator('#ver')).toHaveText('content-e')
+  await page.locator('.art-ver').click()
+  // 最新版 v5 单独一行，v4–v1 折起来
+  const run = page.locator('.art-version-run')
+  await expect(run).toHaveCount(1)
+  await expect(run).toContainText('v1–4')
+  await expect(run).toContainText('自动保存 4 次')
+  await expect(run).toContainText('小赵')
+  await expect(page.locator('.art-version[data-seq]')).toHaveCount(1)
+  await run.click()
+  await expect(run).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.art-version-runitems .art-version[data-seq]')).toHaveCount(4)
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: shots + 'artifact-versions-autosave.png' })
+  await page.locator('.art-version[data-seq="2"]').click()
+  await expect(frameOf(page).locator('#ver')).toHaveText('content-b')
+  expect(mock.unknown).toEqual([])
+})
+
 test('版本：列表、看旧版本（带 ?version= 的票据）、回到最新、恢复成新版本', async ({ page }) => {
   const a = mock.addArtifact('三版', [plainPage('content-1'), plainPage('content-2'), plainPage('content-3')])
   // 直接打开地址（侧栏缓存里还不知道它是作品）

@@ -21,6 +21,37 @@ export function versionLabel(v: VersionLike, ago: (ms: number) => string): strin
   return parts.join(' · ')
 }
 
+/** 版本列表里的一项：单独一版，或折起来的一串自动保存（docs/m4-contract.md §2.2） */
+export type VersionRow<V> = { kind: 'one'; v: V } | { kind: 'run'; key: string; items: V[] }
+
+/**
+ * 把连续的自动保存折成一串：同一个人、都没有 label、相邻两版间隔 ≤ gapMs（默认 10 分钟），至少 2 版。
+ * keep 里的版本（最新版、正在看的版）总是单独一行，也会打断一串。list 是从新到旧排好的。
+ */
+export function groupVersions<V extends VersionLike>(list: readonly V[], keep: readonly number[] = [], gapMs = 10 * 60_000): VersionRow<V>[] {
+  const rows: VersionRow<V>[] = []
+  let run: V[] = []
+  const close = () => {
+    if (run.length >= 2) rows.push({ kind: 'run', key: `${run[0].seq}-${run[run.length - 1].seq}`, items: run })
+    else for (const v of run) rows.push({ kind: 'one', v })
+    run = []
+  }
+  for (const v of list) {
+    const who = v.author?.id ?? null
+    const joinable = !v.label?.trim() && who !== null && !keep.includes(v.seq)
+    if (!joinable) {
+      close()
+      rows.push({ kind: 'one', v })
+      continue
+    }
+    const prev = run[run.length - 1]
+    if (prev && (prev.author?.id !== who || Math.abs(toMs(prev.created_at) - toMs(v.created_at)) > gapMs)) close()
+    run.push(v)
+  }
+  close()
+  return rows
+}
+
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 const clip = (s: string, max: number) => (Array.from(s).length > max ? Array.from(s).slice(0, max - 1).join('') + '…' : s)
 // 页面自己存的锚点里，这些字段最像给人看的说明

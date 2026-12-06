@@ -151,11 +151,11 @@ export class ArtifactMock {
   }
 
   /** 加一个作品：htmls 是各版的 HTML（第一项是 v1） */
-  addArtifact(title: string, htmls: string[], o: { capabilities?: Json; author?: Json; id?: string; parent_id?: string | null } = {}) {
+  addArtifact(title: string, htmls: string[], o: { capabilities?: Json; author?: Json; id?: string; parent_id?: string | null; spacingMs?: number } = {}) {
     const now = Date.now()
     const page = { id: o.id ?? this.id('art'), workspace_id: WS, parent_id: o.parent_id ?? null, title, icon: null, kind: 'artifact', position: 'b' + this.pages.length, created_at: now, updated_at: now }
     this.pages.push(page)
-    const versions = htmls.map((html, i) => ({ seq: i + 1, label: null, created_at: now - (htmls.length - i) * 3600_000, author: o.author ?? CLAUDE, html }))
+    const versions = htmls.map((html, i) => ({ seq: i + 1, label: null, created_at: now - (htmls.length - i) * (o.spacingMs ?? 3600_000), author: o.author ?? CLAUDE, html }))
     const a: MockArtifact = { page, capabilities: o.capabilities ?? { state: {}, user: {}, comments: {} }, versions, state: new Map(), rows: new Map() }
     this.artifacts.set(page.id, a)
     return a

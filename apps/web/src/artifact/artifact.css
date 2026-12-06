@@ -356,6 +356,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 折起来的一串自动保存（docs/m4-contract.md §2.2）：展开后里面的版本缩进一点 */
+.art-version-run .art-version-seq {
+  min-width: 30px;
+  color: var(--oad-fg-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.art-version-run .art-version-label {
+  color: var(--oad-fg-2);
+}
+.art-version-chevron {
+  flex: none;
+  font-size: 12px;
+  opacity: 0.6;
+}
+.art-version-runitems {
+  margin-left: 14px;
+  padding-left: 6px;
+  border-left: 1px solid var(--oad-line);
+}
 .art-tag {
   flex: none;
   padding: 0 6px;

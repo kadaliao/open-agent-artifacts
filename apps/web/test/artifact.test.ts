@@ -1,7 +1,7 @@
 // 作品页面的纯函数（src/artifact/util.ts）和“更多 → 能力”的列表（src/artifact/caps.ts）
 import { afterAll, describe, expect, it } from 'vitest'
 import { describeCapabilities } from '../src/artifact/caps'
-import { anchorSummary, errorReport, fullOf, fullPath, importType, requestOf, threadAnchorLabel, ticketFresh, titleFromFile, toMs, versionLabel, viewersOf } from '../src/artifact/util'
+import { anchorSummary, errorReport, fullOf, fullPath, groupVersions, importType, requestOf, threadAnchorLabel, ticketFresh, titleFromFile, toMs, versionLabel, viewersOf } from '../src/artifact/util'
 import { setLocale } from '../src/i18n'
 
 describe('toMs', () => {
@@ -207,5 +207,30 @@ describe('describeCapabilities', () => {
     expect(items.find((c) => c.name === 'room')!.title).toBe('Who’s here')
     expect(items.find((c) => c.name === 'sample')!.note).toBeUndefined()
     expect(items.find((c) => c.name === 'databases')!.text).toMatch(/^Reads and writes/)
+  })
+})
+
+describe('groupVersions（docs/m4-contract.md §2.2）', () => {
+  const ann = { id: 'u1', name: 'Ann', kind: 'user' }
+  const bob = { id: 'u2', name: 'Bob', kind: 'user' }
+  const min = 60_000
+  const T = 1_765_000_000_000
+  // 从新到旧
+  const v = (seq: number, at: number, author: typeof ann | null = ann, label: string | null = null) => ({ seq, created_at: T + at * min, author, label })
+  const shape = (rows: ReturnType<typeof groupVersions>) => rows.map((r) => (r.kind === 'one' ? r.v.seq : r.items.map((x) => x.seq)))
+
+  it('同一个人、没有 label、相邻间隔 ≤ 10 分钟的连续版本折成一串；最新版、正在看的版单独一行', () => {
+    const list = [v(9, 40), v(8, 39), v(7, 38), v(6, 30), v(5, 12), v(4, 11, bob), v(3, 10, bob), v(2, 9, ann, '评审前'), v(1, 0)]
+    expect(shape(groupVersions(list, [9]))).toEqual([9, [8, 7, 6], 5, [4, 3], 2, 1])
+    // 6 → 5 隔了 18 分钟，断开；5 自己一个不成串
+    expect(shape(groupVersions(list, [9, 7]))).toEqual([9, 8, 7, 6, 5, [4, 3], 2, 1])
+  })
+  it('没有作者的版本不折；空列表', () => {
+    expect(shape(groupVersions([v(3, 2, null), v(2, 1, null), v(1, 0, null)]))).toEqual([3, 2, 1])
+    expect(groupVersions([])).toEqual([])
+  })
+  it('一串的 key 是两头的版本号', () => {
+    const rows = groupVersions([v(5, 4), v(4, 3), v(3, 2)])
+    expect(rows).toEqual([{ kind: 'run', key: '5-3', items: [v(5, 4), v(4, 3), v(3, 2)] }])
   })
 })

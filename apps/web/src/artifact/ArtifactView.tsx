@@ -5,7 +5,7 @@
 // 内容的新版本由页面自己重读（content.onVersion），不弹“有新版本”。
 import { capabilityInfo, type Peer } from '@open-agent-docs/artifact-runtime/host'
 import { CommentsPanel, usePageComments } from '@open-agent-docs/editor'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, authHeaders, client, type Me, type Person, type Thread } from '../api'
 import { ShareDialog } from '../history/Share'
 import '../history/history.css'
@@ -23,7 +23,7 @@ import { ArtifactFrame, type PageError } from './frame'
 import { Popover } from './Popover'
 import { mergeCaps, typeHostInfo, typeOf, typeUnavailable } from '../types/api'
 import { TypeBadge, TypeInfoPop, TypeUnavailable, useTypeName } from '../types/TypeInfo'
-import { errorReport, fullPath, requestOf, threadAnchorLabel, toMs, versionLabel } from './util'
+import { errorReport, fullPath, groupVersions, requestOf, threadAnchorLabel, toMs, versionLabel } from './util'
 import { Viewers } from './Viewers'
 import './artifact.css'
 
@@ -536,6 +536,23 @@ function VersionsPop({ anchor, artifact, viewing, onPick, onClose }: { anchor: D
   useLocale()
   const [list, setList] = useState<ArtifactVersion[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // 展开了的那几串自动保存（docs/m4-contract.md §2.2）
+  const [open, setOpen] = useState<Set<string>>(() => new Set())
+  const versionRow = (v: ArtifactVersion) => (
+    <button key={v.seq} role="option" aria-selected={v.seq === viewing} className={'art-version' + (v.seq === viewing ? ' is-on' : '')} data-seq={v.seq} onClick={() => onPick(v)}>
+      <span className="art-version-seq">v{v.seq}</span>
+      <span className="art-version-main">
+        <span className="art-version-line">
+          {v.label && <span className="art-version-label">{v.label}</span>}
+          {v.seq === artifact.live_version && <span className="art-tag">{t('artLatest')}</span>}
+          {v.seq === viewing && v.seq !== artifact.live_version && <span className="art-tag is-viewing">{t('artViewing')}</span>}
+        </span>
+        <span className="art-version-meta muted" title={v.created_at ? fmtDate(toMs(v.created_at), true) : undefined}>
+          {[v.author?.name, v.created_at ? fmtAgo(toMs(v.created_at)) : '', v.file_count ? t('artFiles', { n: v.file_count }) : ''].filter(Boolean).join(' · ')}
+        </span>
+      </span>
+    </button>
+  )
   useEffect(() => {
     listVersions(artifact.id).then(setList, (e) => {
       setList([])
@@ -553,21 +570,37 @@ function VersionsPop({ anchor, artifact, viewing, onPick, onClose }: { anchor: D
         <div className="art-pop-empty muted">{error ?? t('artVersionsEmpty')}</div>
       ) : (
         <div className="art-versions-list" role="listbox" aria-label={t('artVersions')}>
-          {list.map((v) => (
-            <button key={v.seq} role="option" aria-selected={v.seq === viewing} className={'art-version' + (v.seq === viewing ? ' is-on' : '')} data-seq={v.seq} onClick={() => onPick(v)}>
-              <span className="art-version-seq">v{v.seq}</span>
-              <span className="art-version-main">
-                <span className="art-version-line">
-                  {v.label && <span className="art-version-label">{v.label}</span>}
-                  {v.seq === artifact.live_version && <span className="art-tag">{t('artLatest')}</span>}
-                  {v.seq === viewing && v.seq !== artifact.live_version && <span className="art-tag is-viewing">{t('artViewing')}</span>}
-                </span>
-                <span className="art-version-meta muted" title={v.created_at ? fmtDate(toMs(v.created_at), true) : undefined}>
-                  {[v.author?.name, v.created_at ? fmtAgo(toMs(v.created_at)) : '', v.file_count ? t('artFiles', { n: v.file_count }) : ''].filter(Boolean).join(' · ')}
-                </span>
-              </span>
-            </button>
-          ))}
+          {groupVersions(list, [artifact.live_version, viewing]).map((r) =>
+            r.kind === 'one' ? (
+              versionRow(r.v)
+            ) : (
+              <Fragment key={r.key}>
+                <button
+                  type="button"
+                  className={'art-version art-version-run' + (open.has(r.key) ? ' is-open' : '')}
+                  data-run={r.key}
+                  aria-expanded={open.has(r.key)}
+                  onClick={() => setOpen((o) => new Set(o.has(r.key) ? [...o].filter((k) => k !== r.key) : [...o, r.key]))}
+                >
+                  <span className="art-version-seq">
+                    v{r.items[r.items.length - 1].seq}–{r.items[0].seq}
+                  </span>
+                  <span className="art-version-main">
+                    <span className="art-version-line">
+                      <span className="art-version-label">{t('artAutosaves', { n: r.items.length })}</span>
+                      <span className="art-version-chevron" aria-hidden="true">
+                        {open.has(r.key) ? '▾' : '▸'}
+                      </span>
+                    </span>
+                    <span className="art-version-meta muted" title={`${fmtDate(toMs(r.items[r.items.length - 1].created_at), true)} – ${fmtDate(toMs(r.items[0].created_at), true)}`}>
+                      {[r.items[0].author?.name, fmtAgo(toMs(r.items[0].created_at))].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                </button>
+                {open.has(r.key) && <div className="art-version-runitems">{r.items.map(versionRow)}</div>}
+              </Fragment>
+            ),
+          )}
         </div>
       )}
     </Popover>
