@@ -1,0 +1,11 @@
+{
+  "id": "sheets",
+  "version": "1.0.0",
+  "name": { "zh": "表格", "en": "Sheets" },
+  "description": { "zh": "多张工作表、公式和格式，导出 CSV / XLSX", "en": "Spreadsheets with formulas and formatting; export CSV / XLSX" },
+  "icon": "sheets",
+  "entry": "index.html",
+  "content": { "root": "content/", "index": "content/workbook.json", "template": "template/", "schema": "schema.json" },
+  "capabilities": { "content": {}, "room": {}, "downloads": {}, "user": {} },
+  "runtime": "1"
+}
