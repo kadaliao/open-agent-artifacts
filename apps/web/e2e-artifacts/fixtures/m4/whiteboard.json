@@ -1,0 +1,49 @@
+{
+  "title": "Q1 规划 · 协作平台组",
+  "elements": [
+    { "id": "f-goals", "kind": "frame", "x": 0, "y": 140, "w": 720, "h": 540, "title": "目标（季度末要看到的）", "color": "green" },
+    { "id": "f-risks", "kind": "frame", "x": 780, "y": 140, "w": 500, "h": 540, "title": "风险和未知", "color": "red" },
+    { "id": "f-actions", "kind": "frame", "x": 1340, "y": 140, "w": 480, "h": 540, "title": "本周行动项" },
+    { "id": "f-review", "kind": "frame", "x": 1880, "y": 140, "w": 520, "h": 540, "title": "上季度回顾" },
+    { "id": "f-roadmap", "kind": "frame", "x": 0, "y": 740, "w": 1820, "h": 380, "title": "路线（按月）", "color": "blue" },
+
+    { "id": "t-title", "kind": "text", "x": 0, "y": 0, "text": "Q1 规划 · 协作平台组", "size": "xl" },
+    { "id": "t-sub", "kind": "text", "x": 2, "y": 72, "text": "2027-01-06 规划会 · 小赵、Lina、阿杰、Mei · 下次同步 1 月 20 日", "size": "s", "color": "gray" },
+
+    { "id": "g1", "kind": "note", "x": 40, "y": 212, "w": 200, "h": 200, "text": "周活跃团队 ≥ 1200（现在 860）", "color": "green" },
+    { "id": "g2", "kind": "note", "x": 260, "y": 212, "w": 200, "h": 200, "text": "新建的作品里 40% 来自类型", "color": "green" },
+    { "id": "g3", "kind": "note", "x": 480, "y": 212, "w": 200, "h": 200, "text": "白板、表格进正式版", "color": "green" },
+    { "id": "g4", "kind": "note", "x": 40, "y": 432, "w": 200, "h": 200, "text": "agent 照说明一次做对的比例 ≥ 80%", "color": "blue" },
+    { "id": "g5", "kind": "note", "x": 260, "y": 432, "w": 200, "h": 200, "text": "P95 打开时间 < 1 秒（2000 个元素的白板）", "color": "blue" },
+    { "id": "g6", "kind": "note", "x": 480, "y": 432, "w": 200, "h": 200, "text": "手机上能看、能评论", "color": "yellow", "author": "Mei" },
+
+    { "id": "r1", "kind": "note", "x": 820, "y": 212, "w": 200, "h": 200, "text": "二进制体积逼近预算", "color": "orange" },
+    { "id": "r2", "kind": "note", "x": 1040, "y": 212, "w": 200, "h": 200, "text": "多人同时改白板：冲突合并还没压测过", "color": "red" },
+    { "id": "r3", "kind": "note", "x": 820, "y": 432, "w": 200, "h": 200, "text": "设计只有半个人力", "color": "pink" },
+    { "id": "r4", "kind": "note", "x": 1040, "y": 432, "w": 200, "h": 200, "text": "表格公式引擎在 1 万格下的性能未知", "color": "red" },
+
+    { "id": "a1", "kind": "note", "x": 1380, "y": 212, "w": 400, "h": 96, "text": "出白板多人压测方案，周四前评审", "color": "yellow", "author": "小赵" },
+    { "id": "a2", "kind": "note", "x": 1380, "y": 324, "w": 400, "h": 96, "text": "约 12 个用户访谈，先排 6 个", "color": "yellow", "author": "Lina" },
+    { "id": "a3", "kind": "note", "x": 1380, "y": 436, "w": 400, "h": 96, "text": "公式引擎基准：1 万格、2000 个公式", "color": "yellow", "author": "Mei" },
+    { "id": "a4", "kind": "note", "x": 1380, "y": 548, "w": 400, "h": 96, "text": "把体积预算拆到每个类型，CI 里卡住", "color": "yellow", "author": "阿杰" },
+
+    { "id": "img-burndown", "kind": "image", "x": 1920, "y": 212, "w": 440, "h": 280, "src": "content/media/burndown.svg", "alt": "上季度燃尽图" },
+    { "id": "t-burndown", "kind": "text", "x": 1920, "y": 512, "w": 440, "text": "燃尽图：前六周落后，后两周补齐测试后追回。\n教训：验收要从第一周就跑起来。", "size": "s" },
+    { "id": "n-review", "kind": "note", "x": 1920, "y": 590, "w": 440, "h": 70, "text": "按时发了 M3，但有 2 个 bug 是用户先发现的", "color": "gray" },
+
+    { "id": "s1", "kind": "shape", "shape": "rect", "x": 60, "y": 830, "w": 240, "h": 110, "text": "1 月\n类型打磨、说明写清楚", "color": "blue" },
+    { "id": "s2", "kind": "shape", "shape": "rect", "x": 400, "y": 830, "w": 240, "h": 110, "text": "2 月\n多人协作压测", "color": "blue" },
+    { "id": "s3", "kind": "shape", "shape": "diamond", "x": 740, "y": 815, "w": 220, "h": 140, "text": "正式版评审", "color": "yellow" },
+    { "id": "s4", "kind": "shape", "shape": "rect", "x": 1060, "y": 830, "w": 240, "h": 110, "text": "3 月\n发布 1.0", "color": "green" },
+    { "id": "s5", "kind": "shape", "shape": "ellipse", "x": 740, "y": 1000, "w": 220, "h": 90, "text": "用户访谈 ×12", "color": "purple" },
+    { "id": "s6", "kind": "shape", "shape": "rect", "x": 1400, "y": 830, "w": 240, "h": 110, "text": "发布说明和演示视频" },
+
+    { "id": "e1", "kind": "arrow", "from": { "id": "s1" }, "to": { "id": "s2" } },
+    { "id": "e2", "kind": "arrow", "from": { "id": "s2" }, "to": { "id": "s3" } },
+    { "id": "e3", "kind": "arrow", "from": { "id": "s3" }, "to": { "id": "s4" }, "label": "通过", "color": "green" },
+    { "id": "e4", "kind": "arrow", "from": { "id": "s4" }, "to": { "id": "s6" } },
+    { "id": "e5", "kind": "arrow", "from": { "id": "s5" }, "to": { "id": "s3" }, "route": "elbow", "line": "dashed", "label": "输入", "color": "purple" },
+    { "id": "e6", "kind": "arrow", "from": { "id": "r2" }, "to": { "id": "a1" }, "label": "跟进", "color": "red" },
+    { "id": "e7", "kind": "arrow", "from": { "id": "r4" }, "to": { "id": "a3" }, "color": "red" }
+  ]
+}

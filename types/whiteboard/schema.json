@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Whiteboard",
+  "description": "content/board.json of a whiteboard artifact: a title and the elements on an infinite canvas. Coordinates are canvas pixels (x grows to the right, y downwards); the order of elements is their stacking order (frames are always drawn beneath everything else).",
+  "type": "object",
+  "required": ["title", "elements"],
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "maxLength": 200 },
+    "elements": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": { "$ref": "#/$defs/element" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "coord": { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+    "size": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
+    "color": { "enum": ["yellow", "orange", "red", "pink", "purple", "blue", "teal", "green", "gray"] },
+    "text": { "type": "string", "maxLength": 5000 },
+    "end": {
+      "description": "One end of an arrow: bound to an element ({ \"id\" }) or a free point on the canvas ({ \"x\", \"y\" }).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["id"],
+          "additionalProperties": false,
+          "properties": { "id": { "$ref": "#/$defs/id" } }
+        },
+        {
+          "type": "object",
+          "required": ["x", "y"],
+          "additionalProperties": false,
+          "properties": { "x": { "$ref": "#/$defs/coord" }, "y": { "$ref": "#/$defs/coord" } }
+        }
+      ]
+    },
+    "element": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["frame", "note", "shape", "text", "arrow", "image"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "frame" } } }, "then": { "$ref": "#/$defs/frame" } },
+        { "if": { "properties": { "kind": { "const": "note" } } }, "then": { "$ref": "#/$defs/note" } },
+        { "if": { "properties": { "kind": { "const": "shape" } } }, "then": { "$ref": "#/$defs/shape" } },
+        { "if": { "properties": { "kind": { "const": "text" } } }, "then": { "$ref": "#/$defs/textElement" } },
+        { "if": { "properties": { "kind": { "const": "arrow" } } }, "then": { "$ref": "#/$defs/arrow" } },
+        { "if": { "properties": { "kind": { "const": "image" } } }, "then": { "$ref": "#/$defs/image" } }
+      ]
+    },
+    "frame": {
+      "description": "A titled area that groups what lies fully inside it; moving the frame moves its contents.",
+      "type": "object",
+      "required": ["id", "kind", "x", "y", "w", "h"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "frame" },
+        "x": { "$ref": "#/$defs/coord" },
+        "y": { "$ref": "#/$defs/coord" },
+        "w": { "$ref": "#/$defs/size" },
+        "h": { "$ref": "#/$defs/size" },
+        "title": { "type": "string", "maxLength": 200 },
+        "color": { "$ref": "#/$defs/color" }
+      }
+    },
+    "note": {
+      "description": "A sticky note. The text wraps and shrinks to fit.",
+      "type": "object",
+      "required": ["id", "kind", "x", "y", "w", "h"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "note" },
+        "x": { "$ref": "#/$defs/coord" },
+        "y": { "$ref": "#/$defs/coord" },
+        "w": { "$ref": "#/$defs/size" },
+        "h": { "$ref": "#/$defs/size" },
+        "text": { "$ref": "#/$defs/text" },
+        "color": { "$ref": "#/$defs/color" },
+        "author": { "type": "string", "maxLength": 80 }
+      }
+    },
+    "shape": {
+      "description": "A rectangle, ellipse or diamond, optionally with centered text.",
+      "type": "object",
+      "required": ["id", "kind", "shape", "x", "y", "w", "h"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "shape" },
+        "shape": { "enum": ["rect", "ellipse", "diamond"] },
+        "x": { "$ref": "#/$defs/coord" },
+        "y": { "$ref": "#/$defs/coord" },
+        "w": { "$ref": "#/$defs/size" },
+        "h": { "$ref": "#/$defs/size" },
+        "text": { "$ref": "#/$defs/text" },
+        "color": { "$ref": "#/$defs/color" }
+      }
+    },
+    "textElement": {
+      "description": "Free text. Without w it is one line per paragraph; with w it wraps at that width. Its height follows the text.",
+      "type": "object",
+      "required": ["id", "kind", "x", "y", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "text" },
+        "x": { "$ref": "#/$defs/coord" },
+        "y": { "$ref": "#/$defs/coord" },
+        "w": { "$ref": "#/$defs/size" },
+        "text": { "$ref": "#/$defs/text" },
+        "size": { "enum": ["s", "m", "l", "xl"] },
+        "color": { "$ref": "#/$defs/color" }
+      }
+    },
+    "arrow": {
+      "description": "A connector between two elements or points. Bound ends follow the element when it moves.",
+      "type": "object",
+      "required": ["id", "kind", "from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "arrow" },
+        "from": { "$ref": "#/$defs/end" },
+        "to": { "$ref": "#/$defs/end" },
+        "label": { "type": "string", "maxLength": 200 },
+        "color": { "$ref": "#/$defs/color" },
+        "route": { "enum": ["straight", "elbow"] },
+        "line": { "enum": ["solid", "dashed"] },
+        "heads": { "enum": ["end", "both", "none"] }
+      }
+    },
+    "image": {
+      "description": "An image file of the artifact (content/media/…) or an uploaded file (__oaa/files/…).",
+      "type": "object",
+      "required": ["id", "kind", "x", "y", "w", "h", "src"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "const": "image" },
+        "x": { "$ref": "#/$defs/coord" },
+        "y": { "$ref": "#/$defs/coord" },
+        "w": { "$ref": "#/$defs/size" },
+        "h": { "$ref": "#/$defs/size" },
+        "src": { "type": "string", "maxLength": 500, "pattern": "^(content/|__oaa/files/)[^\\s?#]+$" },
+        "alt": { "type": "string", "maxLength": 500 }
+      }
+    }
+  }
+}
