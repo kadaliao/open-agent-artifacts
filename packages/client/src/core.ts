@@ -142,6 +142,18 @@ export async function* paginate<I>(fetchPage: (cursor: string | undefined) => Pr
 /** 文档里只写了 object 的（表结构、视图）：按手写的类型看 */
 const loose = <X>(p: Promise<unknown>) => p as Promise<X>
 
+/** 原样发出去的请求体（文件、字节、文字） */
+export type Body = Blob | ArrayBuffer | Uint8Array | string
+
+/** 作品自带数据的查询：where 是 { 字段: 值 }（也可以直接给 JSON 字符串），order 是字段名（前面加 - 是倒序） */
+export interface ArtifactRowQuery {
+  where?: Record<string, unknown> | string
+  order?: string
+  limit?: number
+  cursor?: string
+}
+const rowQuery = (q: ArtifactRowQuery) => ({ ...q, where: q.where === undefined || typeof q.where === 'string' ? q.where : JSON.stringify(q.where) })
+
 const val = <V>(v: V | (() => V)) => (typeof v === 'function' ? (v as () => V)() : v)
 
 export function createClient(opts: ClientOptions = {}, extra: ClientPlugins = {}) {
@@ -224,6 +236,16 @@ export function createClient(opts: ClientOptions = {}, extra: ClientPlugins = {}
     return send(API + path + (qs.length ? '?' + new URLSearchParams(qs.map(([k, v]) => [k, String(v)])) : ''), { headers: headers(false) }, (r) => r.blob())
   }
   const enc = encodeURIComponent
+  /** 请求体就是文件本身（作品的 zip、资源、导入的 Markdown）：type 不给时用 Blob 的类型，再没有是 application/octet-stream */
+  const raw = <R>(method: string, path: string, data: Body, type?: string, q: Record<string, string | number | undefined> = {}) => {
+    const qs = Object.entries(q).filter(([, v]) => v !== undefined && v !== '') as [string, string][]
+    const ct = type || (data instanceof Blob && data.type) || 'application/octet-stream'
+    return send(
+      API + path + (qs.length ? '?' + new URLSearchParams(qs.map(([k, v]) => [k, String(v)])) : ''),
+      { method, headers: { ...headers(false), 'content-type': ct }, body: data as BodyInit },
+      (r) => readJson<R>(r),
+    )
+  }
   let defaultWs: Promise<string> | null = null
 
   /** 按文档调一个接口：路径模板、方法、参数、请求体、响应都有类型 */
@@ -472,6 +494,118 @@ export function createClient(opts: ClientOptions = {}, extra: ClientPlugins = {}
     signFileUrls: (urls: string[]) => call('post', '/files/sign', { body: { urls } }),
     /** 链接解析（卡片用）；失败返回 null */
     unfurl: (url: string) => call('get', '/unfurl', { query: { url } }).catch(() => null),
+
+    // ---------- 作品（docs/m1-contract.md §3；M5 加进 SDK，docs/m5-contract.md §7） ----------
+    /** 工作区里的作品，一页（最近更新的在前）；cursor 是下一页，没有了是 null */
+    artifacts: (ws: string, q: { sort?: string; type?: string; q?: string; cursor?: string; limit?: number } = {}) =>
+      call('get', '/workspaces/{ws}/artifacts', { path: { ws }, query: q }),
+    /** 逐个取完所有作品（自动带 cursor 翻页） */
+    eachArtifact: (ws: string, q: { sort?: string; type?: string; q?: string; limit?: number } = {}): AsyncGenerator<T.Artifact> =>
+      paginate((cursor) => call('get', '/workspaces/{ws}/artifacts', { path: { ws }, query: { ...q, cursor } }).then((r) => ({ items: r.artifacts, next_cursor: r.cursor }))),
+    /** 新建作品：files（自由作品要有 index.html），或 type（从类型建，不给 files 用类型的模板） */
+    createArtifact: (ws: string, b: BodyOf<'/workspaces/{ws}/artifacts', 'post'>) => call('post', '/workspaces/{ws}/artifacts', { path: { ws }, body: b }),
+    /** 上传一个 zip 或单个 HTML 建作品（zip 里只有一个顶层目录时去掉这一层） */
+    importArtifact: (ws: string, data: Body, q: { title?: string; parent_id?: string; type?: string; contentType?: string } = {}) => {
+      const { contentType, ...rest } = q
+      return raw<T.Artifact>('POST', `/workspaces/${enc(ws)}/artifacts/import`, data, contentType, rest)
+    },
+    artifact: (id: string) => call('get', '/artifacts/{id}', { path: { id } }),
+    /** 发新版本：base_version 要是最新版，不然 409 version_conflict（ApiError.details.live_version 是最新版本号） */
+    publishArtifact: (id: string, b: BodyOf<'/artifacts/{id}/versions', 'post'>) => call('post', '/artifacts/{id}/versions', { path: { id }, body: b }),
+    /** 按 old_text / new_text 改一个文本文件（每段 old_text 要恰好出现一次），生成新版本 */
+    editArtifact: (id: string, b: BodyOf<'/artifacts/{id}/edit', 'post'>) => call('post', '/artifacts/{id}/edit', { path: { id }, body: b }),
+    /** 版本（新的在前，不带文件清单） */
+    artifactVersions: (id: string) => call('get', '/artifacts/{id}/versions', { path: { id } }).then((r) => r.versions),
+    artifactVersion: (id: string, seq: number) => call('get', '/artifacts/{id}/versions/{seq}', { path: { id, seq } }),
+    /** 把第 seq 版恢复成新的一版（base_version 给了就要是最新版） */
+    restoreArtifactVersion: (id: string, seq: number, b: { base_version?: number } = {}) =>
+      req<T.ArtifactVersion>('POST', `/artifacts/${enc(id)}/versions/${seq}/restore`, b),
+    /** 某一版（不给是最新版）的文件清单 */
+    artifactFiles: (id: string, q: { version?: number } = {}) => call('get', '/artifacts/{id}/files', { path: { id }, query: q }),
+    /** 一个文件的原始字节（path 是作品里的路径，如 js/app.js） */
+    artifactFile: (id: string, path: string, q: { version?: number } = {}) => blob(`/artifacts/${enc(id)}/files/${path.split('/').map(enc).join('/')}`, q),
+    /** 整个作品打成 zip */
+    artifactArchive: (id: string, q: { version?: number } = {}) => blob(`/artifacts/${enc(id)}/archive.zip`, q),
+    /** 换掉能力声明，如 { state: {}, user: {} } */
+    declareCapabilities: (id: string, capabilities: Record<string, unknown> | string[]) =>
+      call('put', '/artifacts/{id}/capabilities', { path: { id }, body: { capabilities: capabilities as Record<string, never> } }),
+    /** 内容票据：{ url, channel, version, expires_at }（iframe 的地址和宿主桥认运行时用的通道号） */
+    artifactTicket: (id: string, q: { version?: number } = {}) => call('get', '/artifacts/{id}/ticket', { path: { id }, query: q }),
+    /** 共享状态（按 key 排）；prefix 只要这个前缀的 */
+    artifactState: (id: string, prefix?: string) =>
+      call('get', '/artifacts/{id}/state', { path: { id }, query: { prefix } }).then((r) => r.entries as T.StateEntry[]),
+    /** 一条状态；没有这个键是 null */
+    getArtifactState: (id: string, key: string): Promise<T.StateEntry | null> =>
+      call('get', '/artifacts/{id}/state/{key}', { path: { id, key } }).then(
+        (r) => r as T.StateEntry,
+        (e) => {
+          if (isApiError(e) && e.status === 404 && e.code === 'not_found') return null
+          throw e
+        },
+      ),
+    /** 写一条状态。if_rev：要对上的修订号（0 = 必须还不存在），对不上 409 rev_conflict，ApiError.details.current 是现在的那条 */
+    setArtifactState: (id: string, key: string, b: { value: unknown; if_rev?: number | null }) =>
+      call('put', '/artifacts/{id}/state/{key}', { path: { id, key }, body: b as BodyOf<'/artifacts/{id}/state/{key}', 'put'> }).then((r) => r as T.StateEntry),
+    deleteArtifactState: (id: string, key: string, q: { if_rev?: number } = {}) => call('delete', '/artifacts/{id}/state/{key}', { path: { id, key }, query: q }),
+    /** 上传资源（页面里用 __oaa/files/{id}/{name}） */
+    uploadArtifactAsset: (id: string, data: Body, q: { name?: string; contentType?: string } = {}) =>
+      raw<T.ArtifactAsset>('POST', `/artifacts/${enc(id)}/assets`, data, q.contentType, { name: q.name ?? (data as { name?: string })?.name }),
+    /** 作品自带数据（db 能力）的一页行。where 可以给对象（转成 JSON） */
+    artifactRows: (id: string, collection: string, q: ArtifactRowQuery = {}) =>
+      call('get', '/artifacts/{id}/db/{collection}', { path: { id, collection }, query: rowQuery(q) }).then((r) => r as T.ArtifactRowList),
+    eachArtifactRow: (id: string, collection: string, q: Omit<ArtifactRowQuery, 'cursor'> = {}): AsyncGenerator<T.ArtifactRow> =>
+      paginate((cursor) =>
+        call('get', '/artifacts/{id}/db/{collection}', { path: { id, collection }, query: rowQuery({ ...q, cursor }) }).then((r) => ({
+          items: r.rows as T.ArtifactRow[],
+          next_cursor: r.cursor,
+        })),
+      ),
+    artifactRow: (id: string, collection: string, row: string) =>
+      call('get', '/artifacts/{id}/db/{collection}/{row}', { path: { id, collection, row } }).then((r) => r as T.ArtifactRow),
+    insertArtifactRow: (id: string, collection: string, b: { data: Record<string, unknown>; id?: string }) =>
+      call('post', '/artifacts/{id}/db/{collection}', { path: { id, collection }, body: b as BodyOf<'/artifacts/{id}/db/{collection}', 'post'> }).then((r) => r as T.ArtifactRow),
+    /** 浅合并：值为 null 的字段删掉 */
+    updateArtifactRow: (id: string, collection: string, row: string, b: { data: Record<string, unknown>; if_rev?: number | null }) =>
+      call('patch', '/artifacts/{id}/db/{collection}/{row}', { path: { id, collection, row }, body: b as BodyOf<'/artifacts/{id}/db/{collection}/{row}', 'patch'> }).then(
+        (r) => r as T.ArtifactRow,
+      ),
+    replaceArtifactRow: (id: string, collection: string, row: string, b: { data: Record<string, unknown>; if_rev?: number | null }) =>
+      call('put', '/artifacts/{id}/db/{collection}/{row}', { path: { id, collection, row }, body: b as BodyOf<'/artifacts/{id}/db/{collection}/{row}', 'put'> }).then(
+        (r) => r as T.ArtifactRow,
+      ),
+    deleteArtifactRow: (id: string, collection: string, row: string, q: { if_rev?: number } = {}) =>
+      call('delete', '/artifacts/{id}/db/{collection}/{row}', { path: { id, collection, row }, query: q }),
+
+    // ---------- 类型（docs/m3-contract.md） ----------
+    /** 工作区能用的类型（内置 + 装的 + 原生） */
+    types: (ws: string) => call('get', '/workspaces/{ws}/types', { path: { ws } }).then((r) => r.types),
+    /** 类型详情（type.json、SKILL.md、文件清单）；version 不给是最新版 */
+    getType: (ws: string, id: string, q: { version?: string } = {}) => call('get', '/workspaces/{ws}/types/{id}', { path: { ws, id }, query: q }),
+    typeFile: (ws: string, id: string, path: string, q: { version?: string } = {}) =>
+      blob(`/workspaces/${enc(ws)}/types/${enc(id)}/files/${path.split('/').map(enc).join('/')}`, q),
+    /** 装一个类型：{ url }（zip 的地址），或者 zip 本身（Blob / 字节） */
+    installType: (ws: string, src: { url: string } | Blob | ArrayBuffer | Uint8Array) =>
+      src instanceof Blob || src instanceof ArrayBuffer || ArrayBuffer.isView(src)
+        ? raw<T.TypeSummary>('POST', `/workspaces/${enc(ws)}/types`, src, 'application/zip')
+        : call('post', '/workspaces/{ws}/types', { path: { ws }, body: src }),
+    /** 卸载（version 不给卸掉全部版本）；还有作品在用时 409 type_in_use */
+    uninstallType: (ws: string, id: string, q: { version?: string } = {}) => call('delete', '/workspaces/{ws}/types/{id}', { path: { ws, id }, query: q }),
+
+    // ---------- 修订建议（docs/m3-contract.md） ----------
+    suggestions: (page: string) => call('get', '/pages/{id}/suggestions', { path: { id: page } }),
+    acceptSuggestion: (page: string, sid: string) => call('post', '/pages/{id}/suggestions/{sid}/accept', { path: { id: page, sid } }),
+    rejectSuggestion: (page: string, sid: string) => call('post', '/pages/{id}/suggestions/{sid}/reject', { path: { id: page, sid } }),
+    /** 一起接受或拒绝（author 给了只处理这个人或 agent 提的） */
+    resolveSuggestions: (page: string, b: BodyOf<'/pages/{id}/suggestions/resolve', 'post'>) => call('post', '/pages/{id}/suggestions/resolve', { path: { id: page }, body: b }),
+
+    // ---------- 导出、导入 ----------
+    /** 导出一页：md（默认）、html、docx */
+    exportPage: (id: string, format?: 'md' | 'html' | 'docx') => blob(`/pages/${enc(id)}/export`, { format }),
+    /** 导入 Markdown 或 Word 建一个新文档。认不出格式时按 filename 的扩展名 */
+    importPage: (ws: string, data: Body, q: { title?: string; parent_id?: string; filename?: string; contentType?: string } = {}) => {
+      const { contentType, ...rest } = q
+      return raw<T.Page>('POST', `/workspaces/${enc(ws)}/import`, data, contentType, { filename: (data as { name?: string })?.name, ...rest })
+    },
 
     /** 工作区的实时事件（SSE，断了自动重连，带 Last-Event-ID） */
     events: (ws: string): EventsHandle => openEvents(`${API}/workspaces/${enc(ws)}/events`, { credentials, headers: () => headers(false), fetch: f, timeout }),

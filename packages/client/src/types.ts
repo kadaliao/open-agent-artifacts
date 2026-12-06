@@ -213,3 +213,23 @@ export interface DbEngine {
 
 /** GET /databases/{id}：schema / views 文档里只写了 object */
 export type DbMeta = Omit<S['DbInfo'], 'schema' | 'views'> & { schema: Schema; views: View[] }
+
+// ---------- 作品（docs/m1-contract.md §3、docs/m5-contract.md §7） ----------
+// 共享状态的值、行的 data 是任意 JSON：文档里写的是 object，这里放宽成 unknown。
+
+export type Artifact = S['ArtifactView']
+export type ArtifactVersion = S['VersionView']
+export type ArtifactFile = S['ArtifactFile']
+export type ArtifactList = S['ArtifactList']
+export type ArtifactFileList = S['ArtifactFileList']
+export type ArtifactTicket = S['Ticket']
+export type ArtifactAsset = S['AssetView']
+/** 发布时的一个文件：content（文本）和 content_base64（二进制）给一个 */
+export type ArtifactFileInput = S['FileInput']
+export type StateEntry = Omit<S['StateEntry'], 'value'> & { value: unknown }
+export type ArtifactRow = Omit<S['RowView'], 'data'> & { data: Record<string, unknown> }
+export type ArtifactRowList = Omit<S['RowList'], 'rows'> & { rows: ArtifactRow[] }
+export type TypeSummary = S['TypeSummary']
+export type TypeDetail = S['TypeDetail']
+export type Suggestion = S['SuggestionView']
+export type SuggestionsResolved = S['Resolved']
