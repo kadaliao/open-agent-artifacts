@@ -1984,8 +1984,14 @@ function paintSide() {
 // ---------- 工作表标签 ----------
 
 let tabDrag = null
+let tabsDirty = false
 function renderTabs() {
   if (!tabsEl) return
+  // 正在拖标签：先不重画（不然拖着的元素被换掉），放手后补画
+  if (tabDrag?.moved) {
+    tabsDirty = true
+    return
+  }
   const ro = !editable()
   const list = h('div', { class: 'tab-list', role: 'tablist' })
   const peerBy = new Map()
@@ -2132,6 +2138,7 @@ function startTabDrag(e, tab, id, list) {
     if (!tabDrag.moved && Math.abs(ev.clientX - x0) < 5) return
     tabDrag.moved = true
     tab.classList.add('dragging')
+    list = tabsEl.querySelector('.tab-list') ?? list
     const tabs = [...list.querySelectorAll('.tab')]
     to = tabs.length
     for (let i = 0; i < tabs.length; i++) {
@@ -2141,7 +2148,10 @@ function startTabDrag(e, tab, id, list) {
         break
       }
     }
-    if (!mark) mark = list.appendChild(h('i', { class: 'tab-mark' }))
+    if (!mark || mark.parentNode !== list) {
+      mark?.remove()
+      mark = list.appendChild(h('i', { class: 'tab-mark' }))
+    }
     const ref = tabs[to] ?? tabs[tabs.length - 1]
     const rr = ref.getBoundingClientRect()
     const lr = list.getBoundingClientRect()
@@ -2158,7 +2168,13 @@ function startTabDrag(e, tab, id, list) {
       const dest = to > from ? to - 1 : to
       if (dest !== from) update((wb) => moveSheet(wb, id, dest))
     }
-    setTimeout(() => (tabDrag = null), 0)
+    setTimeout(() => {
+      tabDrag = null
+      if (tabsDirty) {
+        tabsDirty = false
+        renderTabs()
+      }
+    }, 0)
   }
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)

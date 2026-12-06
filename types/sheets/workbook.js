@@ -173,6 +173,7 @@ export function normalize(input) {
     let name = cleanName(s.name)
     if (name !== s.name) problem('bad sheet name')
     if (!name) name = 'Sheet' + (i + 1)
+    if (names.has(name.toLowerCase())) problem(`sheet name "${name}" is taken (names ignore case)`)
     name = uniqueIn(names, name)
     names.add(name.toLowerCase())
     const sh = { id, name }

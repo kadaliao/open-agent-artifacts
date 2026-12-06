@@ -118,6 +118,7 @@ describe('读文件', () => {
     for (const k of ['A0', 'C1', 'D1', 'E1', 'H1']) expect(s.cells[k], k).toBeUndefined()
     expect(wb.sheets.map((x) => x.id)).toEqual(['s1', 's2', 'c'])
     expect(wb.sheets.map((x) => x.name)).toEqual(['a b', 'Sheet1', 'sheet1 (2)'])
+    expect(problems.some((p) => p.includes('"sheet1" is taken'))).toBe(true)
     expect(wb.sheets[2].cells).toEqual({})
     expect(wb.locale).toBeUndefined()
   })

@@ -271,6 +271,7 @@ test.describe.serial('M4 表格验收', () => {
     // 引用的格子按颜色框出来
     await page.keyboard.type('K2:K8')
     await expect(f.locator('.g-o.ov-ref')).toHaveCount(1)
+    await page.screenshot({ path: join(shots, 'sheets-formula.png') })
     await page.keyboard.type(')')
     await page.keyboard.press('Enter')
     await expect(cell(f, 'C17')).toHaveText('360520')
@@ -463,5 +464,143 @@ test.describe.serial('M4 表格验收', () => {
     expect(await liveVersion(id)).toBe(before)
     expect(errors).toEqual([])
     await page.close()
+  })
+
+  test('5. 英文界面（跟宿主的语言）、暗色；数字格式菜单、右键菜单', async ({ browser }) => {
+    const ctx = await browser.newContext({
+      storageState: await admin.storageState(),
+      locale: 'en-US',
+      colorScheme: 'dark',
+      ...(canRecord ? { recordVideo: { dir: join(shots, 'videos'), size: { width: 1320, height: 900 } } } : {}),
+    })
+    const errors: string[] = []
+    const { page, f } = await openSheets(ctx, id, errors)
+    await expect(f.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(f.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(f.locator('[data-cmd="freeze"]')).toContainText('Freeze')
+    await expect(f.locator('[data-cmd="export"]')).toContainText('Export')
+    // 数字按工作簿的 locale（zh-CN）显示，界面文字跟宿主
+    await expect(cell(f, 'B2')).toHaveText('¥7,200,000')
+    await pick(f, 'B2:E8')
+    await expect(f.locator('.tab-side')).toContainText('Sum')
+    await f.locator('[data-cmd="format"]').click()
+    await expect(f.locator('.menu-fmt')).toContainText('Currency')
+    await expect(f.locator('.menu-fmt [data-item="currency:CNY"] .menu-hint')).toHaveText('¥1,234.56')
+    await page.screenshot({ path: join(shots, 'sheets-en-dark-format.png') })
+    await page.keyboard.press('Escape')
+    await cell(f, 'A5').click({ button: 'right' })
+    await expect(f.locator('.menu-ctx [data-item="ins-above"]')).toHaveText(/Insert 1 row above/)
+    await page.screenshot({ path: join(shots, 'sheets-en-dark-menu.png') })
+    await page.keyboard.press('Escape')
+    await expect(f.locator('.menu-ctx')).toHaveCount(0)
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(f.locator('html')).toHaveAttribute('data-theme', 'light')
+    await page.screenshot({ path: join(shots, 'sheets-en-light.png') })
+    expect(errors).toEqual([])
+    await expect(page.locator('[data-tool="page-errors"]')).toHaveCount(0)
+    await ctx.close()
+  })
+
+  test('6. SKILL.md 里的例子能直接用；工作表标签（加、改名、拖动排序、删）、排序、冻结、合并、拖列宽', async () => {
+    // SKILL.md 的第一个 JSON 例子原样建出来（例子本身得合格式）
+    const skill = readFileSync(join(here, '../../../types/sheets/SKILL.md'), 'utf8')
+    const example = /```json\n([\s\S]*?)\n```/.exec(skill)![1]
+    const made = await mcp.call('create_from_type', { type: 'sheets', title: 'Q1 budget', files: [{ path: 'content/workbook.json', content: example }] })
+    expect(made.isError, made.text).toBeFalsy()
+    const ex = idOf(made.text)
+    const errors: string[] = []
+    const { page, f } = await openSheets(adminCtx, ex, errors)
+    await expect(f.locator('.tab')).toHaveText(['Summary', 'Items'])
+    await expect(cell(f, 'B2')).toHaveText('$12,000')
+    await expect(cell(f, 'C2')).toHaveText('58.5%')
+    await expect(cell(f, 'B4')).toHaveText('$20,500')
+
+    // 加一张表、双击改名、拖到最前、再从标签菜单删掉
+    await f.locator('[data-cmd="add-sheet"]').click()
+    await expect(f.locator('.tab')).toHaveCount(3)
+    await expect(f.locator('.tab.on')).toHaveText(/工作表3/)
+    await f.locator('.tab.on').dblclick()
+    await f.locator('.tab-input').fill('计划')
+    await f.locator('.tab-input').press('Enter')
+    // 新表加在当前表后面（和 Excel 一样）
+    await expect(f.locator('.tab')).toHaveText(['Summary', '计划', 'Items'])
+    const from = (await f.locator('.tab', { hasText: '计划' }).boundingBox())!
+    const to = (await f.locator('.tab', { hasText: 'Summary' }).boundingBox())!
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + 4, to.y + to.height / 2, { steps: 8 })
+    await page.mouse.up()
+    await expect(f.locator('.tab')).toHaveText(['计划', 'Summary', 'Items'])
+    await f.locator('.tab', { hasText: '计划' }).click()
+    await f.locator('.tab.on .tab-caret').click()
+    await f.locator('[data-item="delete"]').click()
+    await expect(f.locator('.tab')).toHaveText(['Summary', 'Items'])
+
+    // Items：按金额升序排整张表（冻结的表头不动），总表的 SUMIF 结果不变；冻结第一列
+    await tab(f, 'Items').click()
+    await pick(f, 'D2')
+    await f.locator('[data-cmd="sort"]').click()
+    await f.locator('[data-item="sort-asc"]').click()
+    await expect(cell(f, 'C2')).toHaveText('Trade show')
+    await expect(cell(f, 'C3')).toHaveText('Laptops')
+    await expect(cell(f, 'A1')).toHaveText('Date')
+    await f.locator('[data-cmd="freeze"]').click()
+    await f.locator('[data-item="cols-1"]').click()
+    await expect(f.locator('.g-fz')).toHaveCount(2)
+
+    // Summary：A6 写标题，A6:C6 合并居中；拖宽 A 列
+    await tab(f, 'Summary').click()
+    await expect(cell(f, 'B2')).toHaveText('$12,000')
+    await typeInto(page, f, 'A6', 'Notes')
+    await pick(f, 'A6:C6')
+    await f.locator('[data-cmd="merge"]').click()
+    await expect(cell(f, 'A6')).toHaveClass(/g-merged/)
+    await expect(f.locator('[data-cmd="merge"]')).toHaveAttribute('aria-pressed', 'true')
+    const a1 = (await cell(f, 'A1').boundingBox())!
+    await page.mouse.move(a1.x + a1.width, a1.y - 13)
+    await page.mouse.down()
+    await page.mouse.move(a1.x + a1.width + 60, a1.y - 13, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(async () => Math.round((await cell(f, 'A1').boundingBox())!.width)).toBeGreaterThan(Math.round(a1.width) + 50)
+
+    await expect(f.locator('.k-status')).toHaveText(/已保存/, { timeout: 10_000 })
+    const { wb } = await readWorkbook(ex)
+    expect(wb.sheets.map((x: any) => x.name)).toEqual(['Summary', 'Items'])
+    const items = sheetOf(wb, 'Items')
+    expect(items.freeze).toEqual({ rows: 1, cols: 1 })
+    expect(items.cells.C2).toEqual({ v: 'Trade show' })
+    expect(items.cells.D2).toEqual({ v: 8500, s: { fmt: 'currency:USD:0' } })
+    const sum = sheetOf(wb, 'Summary')
+    expect(sum.merges).toEqual(['A6:C6'])
+    expect(sum.cols.A.width).toBeGreaterThan(190)
+    expect(errors).toEqual([])
+    await page.close()
+  })
+
+  test('7. 坏文件不白屏：合 schema 但有问题的部分跳过并提示、能看原文；读不出来的文件给出说明和原文', async () => {
+    // 表名只差大小写、合并区域重叠：schema 管不到，页面跳过这些部分并提示
+    const odd = { sheets: [{ id: 'a', name: 'Data', merges: ['A1:B2', 'B2:C3'], cells: { A1: { v: 'ok' } } }, { id: 'b', name: 'data', cells: { A1: { f: 'Data!A1' } } }] }
+    const made = await mcp.call('create_from_type', { type: 'sheets', title: 'Odd', files: [{ path: 'content/workbook.json', content: JSON.stringify(odd) }] })
+    expect(made.isError, made.text).toBeFalsy()
+    const oddId = idOf(made.text)
+    const { page, f } = await openSheets(adminCtx, oddId)
+    await expect(f.locator('.banner')).toContainText('2 处不合格式')
+    await expect(f.locator('.tab')).toHaveText(['Data', 'data (2)'])
+    await expect(cell(f, 'A1')).toHaveText('ok')
+    await f.locator('.banner button').click()
+    await expect(f.locator('.banner .raw')).toContainText('"B2:C3"')
+    await page.close()
+
+    // 内容文件读出来不是 JSON（比如中途被改坏）：说明 + 查看原文，不白屏
+    const bad = await adminCtx.newPage()
+    await bad.route(/workbook\.json/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"sheets": [ oops' }))
+    await bad.goto(`/p/${oddId}`)
+    const bf = frame(bad)
+    await expect(bf.locator('#app[data-state="bad"]')).toBeVisible({ timeout: 20_000 })
+    await expect(bf.locator('.bad h1')).toHaveText('这份表格的文件读不出来')
+    await bf.locator('.bad summary').click()
+    await expect(bf.locator('.bad .raw')).toHaveText('{"sheets": [ oops')
+    await bad.screenshot({ path: join(shots, 'sheets-bad-file.png') })
+    await bad.close()
   })
 })
