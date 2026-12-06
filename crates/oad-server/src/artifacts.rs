@@ -147,6 +147,7 @@ pub(crate) async fn create_artifact(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct ListArtifactsQuery {
     /// 排序：只有 `updated`（默认，最近更新的在前）
     sort: Option<String>,
@@ -193,6 +194,7 @@ pub(crate) async fn list_artifacts(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct ImportQuery {
     /// 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）
     title: Option<String>,
@@ -426,6 +428,7 @@ pub(crate) async fn restore_version(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct VersionQuery {
     /// 版本号，不给是最新版
     version: Option<i64>,
@@ -616,6 +619,7 @@ pub(crate) async fn ticket(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct PrefixQuery {
     /// 键的前缀，不给是全部
     prefix: Option<String>,
@@ -703,6 +707,7 @@ pub(crate) async fn put_state(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct IfRevQuery {
     /// 要对上的修订号（0 = 必须不存在）
     if_rev: Option<i64>,
@@ -725,6 +730,7 @@ pub(crate) async fn delete_state(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct AssetQuery {
     /// 文件名（默认 file）
     name: Option<String>,

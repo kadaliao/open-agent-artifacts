@@ -4827,6 +4827,10 @@
       "TypeList": {
         "description": "工作区能用的类型。",
         "properties": {
+          "can_install": {
+            "description": "调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能）",
+            "type": "boolean"
+          },
           "types": {
             "description": "内置 + 工作区装的 + 原生（文档、数据库），按英文名排",
             "items": {
@@ -4836,7 +4840,8 @@
           }
         },
         "required": [
-          "types"
+          "types",
+          "can_install"
         ],
         "type": "object"
       },
@@ -6069,15 +6074,12 @@
           },
           {
             "description": "版本号，不给是最新版",
-            "in": "path",
+            "in": "query",
             "name": "version",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -6141,14 +6143,11 @@
           },
           {
             "description": "文件名（默认 file）",
-            "in": "path",
+            "in": "query",
             "name": "name",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -6332,51 +6331,39 @@
           },
           {
             "description": "网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{\"$by\":\"me\"}` 是自己建的",
-            "in": "path",
+            "in": "query",
             "name": "where",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后",
-            "in": "path",
+            "in": "query",
             "name": "order",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "一页几行（默认 100，最多 500）",
-            "in": "path",
+            "in": "query",
             "name": "limit",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "上一页返回的 cursor",
-            "in": "path",
+            "in": "query",
             "name": "cursor",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -6582,15 +6569,12 @@
           },
           {
             "description": "要对上的修订号",
-            "in": "path",
+            "in": "query",
             "name": "if_rev",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -7079,15 +7063,12 @@
           },
           {
             "description": "版本号，不给是最新版",
-            "in": "path",
+            "in": "query",
             "name": "version",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -7164,15 +7145,12 @@
           },
           {
             "description": "版本号，不给是最新版",
-            "in": "path",
+            "in": "query",
             "name": "version",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -7394,14 +7372,11 @@
           },
           {
             "description": "键的前缀，不给是全部",
-            "in": "path",
+            "in": "query",
             "name": "prefix",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -7478,15 +7453,12 @@
           },
           {
             "description": "要对上的修订号（0 = 必须不存在）",
-            "in": "path",
+            "in": "query",
             "name": "if_rev",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -7736,15 +7708,12 @@
           },
           {
             "description": "版本号，不给是最新版",
-            "in": "path",
+            "in": "query",
             "name": "version",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -13797,63 +13766,48 @@
           },
           {
             "description": "排序：只有 `updated`（默认，最近更新的在前）",
-            "in": "path",
+            "in": "query",
             "name": "sort",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "只要这个类型的作品；`html` 表示自由 HTML 作品",
-            "in": "path",
+            "in": "query",
             "name": "type",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "标题里含这段（不分大小写）",
-            "in": "path",
+            "in": "query",
             "name": "q",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "上一页返回的 cursor",
-            "in": "path",
+            "in": "query",
             "name": "cursor",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "一页几个，1–200，默认 50",
-            "in": "path",
+            "in": "query",
             "name": "limit",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -14022,38 +13976,29 @@
           },
           {
             "description": "标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）",
-            "in": "path",
+            "in": "query",
             "name": "title",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "放在哪个页面下面",
-            "in": "path",
+            "in": "query",
             "name": "parent_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件）",
-            "in": "path",
+            "in": "query",
             "name": "type",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -16106,14 +16051,11 @@
           },
           {
             "description": "哪个版本（不给是最新的）",
-            "in": "path",
+            "in": "query",
             "name": "version",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -16208,14 +16150,11 @@
           },
           {
             "description": "哪个版本（不给是最新的）",
-            "in": "path",
+            "in": "query",
             "name": "version",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -16301,14 +16240,11 @@
           },
           {
             "description": "哪个版本（不给是最新的）",
-            "in": "path",
+            "in": "query",
             "name": "version",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],

@@ -184,7 +184,7 @@ pub struct Core {
     /// 内置的作品类型（服务器启动时设），见 [`types`]。
     pub types: types::Types,
     /// 访问控制的索引和代次，见 [`access`]。
-    pub access: access::AccessHub,
+    pub access: Arc<access::AccessHub>,
     /// M5：审计日志的写入队列，见 [`audit`]。
     pub audit_log: audit::AuditLog,
     /// M5：按工作区的管理员设置（缓存），见 [`wsettings`]。
@@ -236,6 +236,8 @@ impl Core {
             Some(w) => w,
             None => storage.create_workspace(DEFAULT_WORKSPACE).await?,
         };
+        // 访问索引：JWT 登录按 claims 改了成员角色时也要让它加代次（长连接重新判断）
+        let access = Arc::new(access::AccessHub::default());
         let provider: Arc<dyn AuthProvider> = match auth {
             AuthConfig::Local => Arc::new(auth::LocalAuth::new(storage.clone())),
             AuthConfig::Custom(p) => p,
@@ -248,6 +250,7 @@ impl Core {
                 storage.clone(),
                 cfg,
                 default_workspace.id.clone(),
+                access.clone(),
             )?),
             AuthConfig::None => {
                 let user = match storage.user_by_email(LOCAL_USER_EMAIL).await? {
@@ -327,7 +330,7 @@ impl Core {
             signer,
             artifacts: Default::default(),
             types: Default::default(),
-            access: Default::default(),
+            access,
             audit_log: audit::AuditLog::start(storage_for_audit),
             wsettings: Default::default(),
             oidc: Default::default(),
@@ -459,9 +462,13 @@ impl Core {
 
     /// 侧栏的页面：只给看得到的，带上 access、my_role、orphan（见 [`Core::visible_pages`]）。
     pub async fn list_pages(&self, workspace_id: &str, who: &Principal) -> Result<Vec<Page>> {
-        self.require(workspace_id, who, false).await?;
+        // 工作区角色只取一次（subject 里取了；不是成员时再走 require 报 403，和以前一样）
+        let Some(s) = self.subject(workspace_id, who).await? else {
+            self.require(workspace_id, who, false).await?;
+            return Ok(Vec::new());
+        };
         let pages = self.storage.pages(workspace_id).await?;
-        self.visible_pages(workspace_id, who, pages).await
+        self.visible_pages_as(workspace_id, &s, pages).await
     }
 
     pub async fn create_page(

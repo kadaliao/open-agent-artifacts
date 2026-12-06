@@ -741,6 +741,8 @@ impl Core {
             let role = if empty { Some(Role::Owner) } else { role };
             if let Some(role) = role {
                 self.storage.set_member(ws, &user.id, role).await?;
+                // 成员和角色变了：长连接重新判断（新成员自己还没有连接，这里是保险）
+                self.access_changed(ws);
                 self.audit(
                     Entry::new(ws, "member.joined")
                         .by_user(user)
@@ -760,7 +762,14 @@ impl Core {
     async fn oidc_sync_groups(&self, user: &User, names: Vec<String>) {
         match self.storage.sync_external_groups(&user.id, names).await {
             Ok(changes) => {
-                // 合并时：组成员变了，这里要让 A 路的 AccessIndex 代次加一（见 docs/m5-contract.md §9 B 路）
+                // 组成员变了：访问索引的代次加一，已经连着的长连接马上重新判断、SSE 发 resync
+                let mut bumped: Vec<&str> = Vec::new();
+                for c in &changes {
+                    if !bumped.contains(&c.workspace_id.as_str()) {
+                        self.access_changed(&c.workspace_id);
+                        bumped.push(&c.workspace_id);
+                    }
+                }
                 for c in changes {
                     let action = if c.added {
                         "group.member_added"

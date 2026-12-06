@@ -174,6 +174,8 @@ const OIDC_ERRORS: Record<string, string> = {
   signup_closed: 'ssoErrNotInvited',
   account_disabled: 'ssoErrDisabled',
   oidc_not_configured: 'ssoErrNotConfigured',
+  account_conflict: 'ssoErrConflict',
+  server_error: 'ssoErrServer',
 }
 // 只认自己的键（地址里的 ?error=constructor 之类不能取到原型上的东西）
 export const ssoErrorKey = (code: string | null | undefined): string | null => (code ? (Object.hasOwn(OIDC_ERRORS, code) ? OIDC_ERRORS[code] : 'ssoErrGeneric') : null)

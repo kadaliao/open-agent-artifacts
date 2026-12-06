@@ -164,6 +164,8 @@ pub fn routes() -> Router<AppState> {
 pub(crate) struct TypeList {
     /// 内置 + 工作区装的 + 原生（文档、数据库），按英文名排
     types: Vec<TypeSummary>,
+    /// 调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能）
+    can_install: bool,
 }
 
 /// 类型列表：内置、工作区装的、原生的。
@@ -178,10 +180,12 @@ pub(crate) async fn list_types(
 ) -> ApiResult<Json<TypeList>> {
     Ok(Json(TypeList {
         types: s.core.list_types(&ws, &p).await?,
+        can_install: s.core.can_install_types(&ws, &p).await?,
     }))
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct TypeVersionQuery {
     /// 哪个版本（不给是最新的）
     version: Option<String>,

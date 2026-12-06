@@ -675,6 +675,8 @@ export const zh = {
   ssoErrNotInvited: '你还没有被邀请加入这个工作区，请联系管理员。',
   ssoErrDisabled: '这个账号已经停用。',
   ssoErrNotConfigured: '这台服务器没有配 SSO 登录。',
+  ssoErrConflict: '这个邮箱的账号已经连着另一个 SSO 身份，不能再用这个身份登录。请联系管理员。',
+  ssoErrServer: '服务器出了点问题，SSO 登录没有完成，请稍后再试。',
   ssoErrGeneric: 'SSO 登录没有成功，请再试一次。',
 }
 
@@ -1330,6 +1332,8 @@ export const en: AppStrings = {
   ssoErrNotInvited: 'You haven’t been invited to this workspace yet. Please contact an admin.',
   ssoErrDisabled: 'This account has been disabled.',
   ssoErrNotConfigured: 'SSO sign-in isn’t configured on this server.',
+  ssoErrConflict: 'The account with this email is already linked to a different SSO identity, so you can’t sign in with this one. Please contact an admin.',
+  ssoErrServer: 'Something went wrong on the server, so SSO sign-in didn’t finish. Please try again later.',
   ssoErrGeneric: 'SSO sign-in didn’t work. Please try again.',
 }
 

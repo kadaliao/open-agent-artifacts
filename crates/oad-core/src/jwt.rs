@@ -154,6 +154,8 @@ impl Jwks {
 
 pub struct JwtAuth {
     storage: Arc<dyn Storage>,
+    /// 访问索引：claims 改了成员角色时加代次，已经连着的长连接马上按新角色重新判断
+    access: Arc<crate::access::AccessHub>,
     cfg: JwtConfig,
     default_workspace: String,
     http: reqwest::Client,
@@ -165,6 +167,7 @@ impl JwtAuth {
         storage: Arc<dyn Storage>,
         cfg: JwtConfig,
         default_workspace: String,
+        access: Arc<crate::access::AccessHub>,
     ) -> Result<Self> {
         if cfg.secret.as_deref().is_none_or(str::is_empty)
             && cfg.jwks_url.as_deref().is_none_or(str::is_empty)
@@ -180,6 +183,7 @@ impl JwtAuth {
             .map_err(|e| Error::Internal(e.to_string()))?;
         Ok(JwtAuth {
             storage,
+            access,
             cfg,
             default_workspace,
             http,
@@ -289,9 +293,14 @@ impl JwtAuth {
                     match (cur, role) {
                         // claims 里给了角色：以 claims 为准
                         (c, Some(r)) if c != Some(r) => {
-                            self.storage.set_member(id, &user.id, r).await?
+                            self.storage.set_member(id, &user.id, r).await?;
+                            // 节点上的角色跟着变：已经连着的同步、room、SSE 重新判断
+                            self.access.bump(id, c.is_some());
                         }
-                        (None, None) => self.storage.set_member(id, &user.id, Role::Editor).await?,
+                        (None, None) => {
+                            self.storage.set_member(id, &user.id, Role::Editor).await?;
+                            self.access.bump(id, false);
+                        }
                         _ => {}
                     }
                 }

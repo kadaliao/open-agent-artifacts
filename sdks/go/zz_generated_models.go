@@ -4172,13 +4172,16 @@ func (m TypeDetail) MarshalJSON() ([]byte, error) {
 
 // TypeList 工作区能用的类型。
 type TypeList struct {
+	// CanInstall 调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能）
+	CanInstall bool `json:"can_install"`
 	// Types 内置 + 工作区装的 + 原生（文档、数据库），按英文名排
 	Types []TypeSummary `json:"types"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m TypeList) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 1)
+	o := make(map[string]any, 2)
+	o["can_install"] = m.CanInstall
 	o["types"] = nonNilSlice(m.Types)
 	return json.Marshal(o)
 }

@@ -41,21 +41,6 @@ const pageOf = (d: any): string | undefined => d?.page_id ?? d?.thread?.page_id 
 const authedFetch: typeof fetch = watch401((input, init = {}) => fetch(input, { ...init, headers: { ...(init.headers as Record<string, string>), ...authHeaders() } }))
 const embedOpts = () => (EMBED_AUTH ? { fetch: authedFetch, token: getToken } : {})
 
-/**
- * room 的 WebSocket 被服务器用 4404 关了（docs/m5-contract.md §1.2：不存在或没有权限）：告诉外面。宿主桥自己的房间连接
- * 不认关闭码、会一直退避重连（packages/artifact-runtime 的 openRoom），外面换成“没有权限”的界面、宿主 dispose 后才停。
- */
-function goneAwareWS(onGone: () => void): typeof WebSocket | undefined {
-  const WS = (globalThis as { WebSocket?: typeof WebSocket }).WebSocket
-  if (!WS) return undefined
-  return class extends WS {
-    constructor(url: string | URL, protocols?: string | string[]) {
-      super(url, protocols)
-      this.addEventListener('close', (e) => e.code === 4404 && onGone())
-    }
-  }
-}
-
 /** ArtifactView.agent → 宿主的 Person */
 const hostPerson = (p: ArtifactPerson | null | undefined): Person | null =>
   p ? { id: p.id, name: p.name, kind: p.kind === 'agent' ? 'agent' : 'user', avatar: p.avatar ?? null, role: null } : null
@@ -126,8 +111,15 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     const iframe = ref.current
     if (!ticket || !iframe) return
     const a = latest.current.artifact
-    const WebSocket = goneAwareWS(() => latest.current.onGone?.())
-    const adapter = createHttpAdapter({ artifactId: a.id, workspaceId: a.workspace_id || store.ws, ...embedOpts(), ...(WebSocket ? { WebSocket } : {}) })
+    // room 被服务器用 4404 关掉（docs/m5-contract.md §1.2：不存在或没有权限）：宿主桥不再重连，外面换成“没有权限”
+    const adapter = createHttpAdapter({
+      artifactId: a.id,
+      workspaceId: a.workspace_id || store.ws,
+      ...embedOpts(),
+      onRoomClosed: (e) => {
+        if (e.code === 'not_found') latest.current.onGone?.()
+      },
+    })
     const caps = capabilityInfo(ticket.ti ? mergeCaps(ticket.ti.capabilities, a.capabilities) : a.capabilities)
     const h = createArtifactHost({
       iframe,

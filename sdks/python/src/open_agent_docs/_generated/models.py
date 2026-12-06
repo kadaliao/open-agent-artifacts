@@ -1743,6 +1743,8 @@ class TypeDetail(TypeSummary):
 
 class TypeList(BaseModel):
     """工作区能用的类型。"""
+    can_install: bool
+    """调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能）"""
     types: List[TypeSummary]
     """内置 + 工作区装的 + 原生（文档、数据库），按英文名排"""
 

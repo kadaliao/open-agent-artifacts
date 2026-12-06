@@ -15,7 +15,7 @@ use crate::model::*;
 use crate::{Core, Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::watch;
@@ -390,6 +390,42 @@ impl AccessIndex {
         r.min(s.cap())
     }
 
+    /// 管理员不算“管理员对每个节点都是 full”这条规则时能不能看到（按编辑者的样子算，单子和组照算）。
+    /// 审计 `admin.private_access` 用。节点不在索引里：None。
+    pub fn visible_without_admin(&self, s: &Subject, node: &str) -> Option<bool> {
+        let parents = self.parents.read().unwrap();
+        let root = self.walk(&parents, node).ok()?;
+        let plain = Subject {
+            role: Role::Editor,
+            ..s.clone()
+        };
+        let role = match root {
+            None => self.role_under(&plain, None),
+            Some(r) => match self.settings.get(r) {
+                Some(st) => self.role_under(&plain, Some(st)),
+                None => NodeRole::None,
+            },
+        };
+        Some(role.can_view())
+    }
+
+    /// 工作区里有没有节点有自己的设置。没有时每个节点都是工作区的默认（成员按工作区角色都看得到）。
+    pub fn has_settings(&self) -> bool {
+        !self.settings.is_empty()
+    }
+
+    /// 索引里认得的、这个人看不到的节点（搜索在查询里排除用）。没有设置、管理员时是空的。
+    /// 不在索引里的节点（刚建的、行）不在里面，调用方照旧逐个检查；行按所在的库排除。
+    pub fn hidden_nodes(&self, s: &Subject) -> Vec<String> {
+        if self.settings.is_empty() || s.is_admin() {
+            return vec![];
+        }
+        let ids: Vec<String> = self.parents.read().unwrap().keys().cloned().collect();
+        ids.into_iter()
+            .filter(|id| self.resolve(s, id).is_ok_and(|r| !r.role.can_view()))
+            .collect()
+    }
+
     /// 一次检查：O(深度)。Err(id) = 不认识的节点，调用方从库里取了 [`AccessIndex::note`] 再来。
     pub fn resolve(&self, s: &Subject, node: &str) -> std::result::Result<Resolved, String> {
         let parents = self.parents.read().unwrap();
@@ -714,9 +750,29 @@ impl Core {
             Some(p) if p.deleted_at.is_none() => p,
             _ => return Err(Error::NotFound(format!("页面 {id} 不存在"))),
         };
-        let role = self.resolve_on(&page, who).await?.role;
-        check_need(id, role, need)?;
-        Ok((page, role))
+        let r = self.resolve_on(&page, who).await?;
+        check_need(id, r.role, need)?;
+        // 访问根是“只有单子上的人”：管理员只靠管理员身份打开的，记审计（同一个人同一个节点一天一条）
+        if r.general == General::None && r.role == NodeRole::Full && who.kind == PrincipalKind::User
+        {
+            self.note_private_access(&page, who).await;
+        }
+        Ok((page, r.role))
+    }
+
+    async fn note_private_access(&self, page: &Page, who: &Principal) {
+        let Ok(Some(s)) = self.subject(&page.workspace_id, who).await else {
+            return;
+        };
+        if !s.is_admin() {
+            return;
+        }
+        let Ok(ix) = self.access_index(&page.workspace_id).await else {
+            return;
+        };
+        if ix.visible_without_admin(&s, &page.id) == Some(false) {
+            self.audit_private_access(who, page);
+        }
     }
 
     /// 回收站里的节点：放回来、彻底删要 editor。
@@ -770,7 +826,32 @@ impl Core {
         let Some(s) = self.subject(ws, who).await? else {
             return Ok(Vec::new());
         };
+        self.visible_pages_as(ws, &s, pages).await
+    }
+
+    /// 同上，“谁”已经取好了。
+    pub(crate) async fn visible_pages_as(
+        &self,
+        ws: &str,
+        s: &Subject,
+        pages: Vec<Page>,
+    ) -> Result<Vec<Page>> {
+        let s = s.clone();
         let ix = self.access_index(ws).await?;
+        // 快路：工作区里没有节点有自己的设置时，每个节点都是工作区的默认，角色都一样，不用逐个算
+        if !ix.has_settings() {
+            let role = ix.role_under(&s, None);
+            if role.can_view() {
+                return Ok(pages
+                    .into_iter()
+                    .map(|mut p| {
+                        p.access = Some(General::Workspace);
+                        p.my_role = Some(role);
+                        p
+                    })
+                    .collect());
+            }
+        }
         ix.note_all(&pages);
         let mut roles: HashMap<String, Resolved> = HashMap::with_capacity(pages.len());
         for p in &pages {
@@ -894,7 +975,8 @@ impl Core {
             .subject(&ws, who)
             .await?
             .ok_or_else(|| Error::NotFound(format!("页面 {id} 不存在")))?;
-        let had_own = self.storage.node_access(id).await?.is_some();
+        let before = self.storage.node_access(id).await?;
+        let had_own = before.is_some();
         let set = if input.inherit {
             None
         } else {
@@ -931,10 +1013,64 @@ impl Core {
                 return Err(lock_out());
             }
         }
+        let before = match &before {
+            Some(b) => self.access_detail(Some((b.general, &b.grants))).await,
+            None => self.access_detail(None).await,
+        };
+        let after = match &set {
+            Some((g, grants)) => self.access_detail(Some((*g, grants))).await,
+            None => self.access_detail(None).await,
+        };
         self.storage.set_node_access(id, set, &who.user_id).await?;
-        // 审计 access.changed：合并时接到 B 路的审计上（变更前后的 general 和单子）
         self.access.bump(&ws, true);
+        // 审计：变更前后的设置（HTTP 和 MCP 都走这里）；没变不记
+        if before != after {
+            self.audit(
+                crate::audit::Entry::new(&ws, "access.changed")
+                    .by(who)
+                    .page(&page)
+                    .detail(serde_json::json!({ "before": before, "after": after })),
+            );
+        }
         self.access_view(&page, who).await
+    }
+
+    /// 审计里的一边：`{ "inherit": true }`，或者 `{ general, grants: [{ type, id, name, role }] }`（名字是记的时候的）。
+    async fn access_detail(&self, set: Option<(General, &[GrantRow])>) -> Value {
+        let Some((general, grants)) = set else {
+            return serde_json::json!({ "inherit": true });
+        };
+        // 先人后组、同类按编号排（和存储读出来的顺序一样），前后好比
+        let mut sorted: Vec<&GrantRow> = grants.iter().collect();
+        sorted.sort_by(|a, b| {
+            (a.kind == GrantKind::Group, &a.id).cmp(&(b.kind == GrantKind::Group, &b.id))
+        });
+        let mut out = Vec::with_capacity(grants.len());
+        for g in sorted {
+            // 单子里 agent 和人一样存成 user：审计里按账号的种类写 agent
+            let (ty, name) = match g.kind {
+                GrantKind::User => match self.storage.user(&g.id).await.ok().flatten() {
+                    Some(u) if u.kind == PrincipalKind::Agent => ("agent", Some(u.name)),
+                    u => ("user", u.map(|u| u.name)),
+                },
+                GrantKind::Group => (
+                    "group",
+                    self.storage
+                        .group(&g.id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|x| x.name),
+                ),
+            };
+            out.push(serde_json::json!({
+                "type": ty,
+                "id": g.id,
+                "name": name.unwrap_or_default(),
+                "role": g.role.as_str(),
+            }));
+        }
+        serde_json::json!({ "general": general.as_str(), "grants": out })
     }
 
     /// 假设节点的设置改成 set（None = 继承），这个人在它上面的角色。
@@ -1122,27 +1258,47 @@ impl Core {
         schema: &oad_db::schema::Schema,
         who: &Principal,
     ) -> Result<HashSet<String>> {
-        let mut hidden = HashSet::new();
-        let mut seen: HashMap<String, bool> = HashMap::new();
-        for p in &schema.props {
-            let Some(r) = &p.relation else { continue };
-            if r.db_id.is_empty() || r.db_id == db.id {
-                continue;
+        Ok(self.relation_mask(db, schema, who).await?.props)
+    }
+
+    /// 调用者看这个库时要遮住的：看不到的关联库，和因此看不到的列。查询、导出用 `engine_masked(dbs)`：
+    /// 引擎里不装这些库，按这些列筛选、排序、分组、算公式和汇总时，关联的行当作不存在（不能拿来试探）。
+    pub(crate) async fn relation_mask(
+        &self,
+        db: &Page,
+        schema: &oad_db::schema::Schema,
+        who: &Principal,
+    ) -> Result<RelMask> {
+        let mut dbs = BTreeSet::new();
+        for id in related_dbs(db, schema) {
+            if !self.node_role(&id, who).await?.can_view() {
+                dbs.insert(id);
             }
-            let ok = match seen.get(&r.db_id) {
-                Some(v) => *v,
-                None => {
-                    let v = self.node_role(&r.db_id, who).await?.can_view();
-                    seen.insert(r.db_id.clone(), v);
-                    v
-                }
-            };
-            if !ok {
+        }
+        Ok(RelMask::new(schema, dbs))
+    }
+}
+
+/// 看一个库时要遮住的关联：`dbs` 是看不到的关联库，`props` 是因此看不到的列
+/// （关联到它们的关系列，沿着这些列汇总的，公式里用到这些列的，一直传下去）。
+#[derive(Debug, Default, Clone)]
+pub struct RelMask {
+    pub dbs: BTreeSet<String>,
+    pub props: HashSet<String>,
+}
+
+impl RelMask {
+    pub fn new(schema: &oad_db::schema::Schema, dbs: BTreeSet<String>) -> RelMask {
+        let mut hidden = HashSet::new();
+        for p in &schema.props {
+            if let Some(r) = &p.relation
+                && dbs.contains(&r.db_id)
+            {
                 hidden.insert(p.key.clone());
             }
         }
         if hidden.is_empty() {
-            return Ok(hidden);
+            return RelMask { dbs, props: hidden };
         }
         loop {
             let before = hidden.len();
@@ -1169,8 +1325,23 @@ impl Core {
                 break;
             }
         }
-        Ok(hidden)
+        RelMask { dbs, props: hidden }
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.dbs.is_empty()
+    }
+}
+
+/// 库的关系列关联到的别的库（不含自己）。
+pub fn related_dbs(db: &Page, schema: &oad_db::schema::Schema) -> BTreeSet<String> {
+    schema
+        .props
+        .iter()
+        .filter_map(|p| p.relation.as_ref())
+        .filter(|r| !r.db_id.is_empty() && r.db_id != db.id)
+        .map(|r| r.db_id.clone())
+        .collect()
 }
 
 /// 看不到的关系列只给 `{ id, hidden: true }`；算出来的（汇总、公式）不给。

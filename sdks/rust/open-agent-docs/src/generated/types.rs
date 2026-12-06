@@ -3123,6 +3123,8 @@ pub struct TypeDetail {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TypeList {
+    /// 调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能）
+    pub can_install: bool,
     /// 内置 + 工作区装的 + 原生（文档、数据库），按英文名排
     pub types: Vec<TypeSummary>,
 }

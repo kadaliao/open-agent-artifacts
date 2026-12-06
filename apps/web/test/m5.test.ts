@@ -152,6 +152,9 @@ describe('SSO', () => {
     expect(ssoErrorKey('email_not_verified')).toBe('ssoErrEmailUnverified')
     expect(ssoErrorKey('provider_error')).toBe('ssoErrProvider')
     expect(ssoErrorKey('not_invited')).toBe('ssoErrNotInvited')
+    // 服务器那一路后来加的两个
+    expect(ssoErrorKey('account_conflict')).toBe('ssoErrConflict')
+    expect(ssoErrorKey('server_error')).toBe('ssoErrServer')
     expect(ssoErrorKey('<script>')).toBe('ssoErrGeneric')
     expect(ssoErrorKey('constructor')).toBe('ssoErrGeneric')
     expect(ssoErrorKey('__proto__')).toBe('ssoErrGeneric')

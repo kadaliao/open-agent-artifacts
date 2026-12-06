@@ -31,6 +31,8 @@ type Client struct {
 	Databases *DatabasesService
 	// Files 是 files.* 的接口。
 	Files *FilesService
+	// Groups 是 groups.* 的接口。
+	Groups *GroupsService
 	// Invites 是 invites.* 的接口。
 	Invites *InvitesService
 	// Links 是 links.* 的接口。
@@ -57,14 +59,15 @@ func (c *Client) initResources() {
 	c.Comments = &CommentsService{core: c.core}
 	c.Databases = &DatabasesService{core: c.core, History: &DatabasesHistoryService{core: c.core}, Rows: &DatabasesRowsService{core: c.core}, Schema: &DatabasesSchemaService{core: c.core}, Views: &DatabasesViewsService{core: c.core}}
 	c.Files = &FilesService{core: c.core}
+	c.Groups = &GroupsService{core: c.core, Members: &GroupsMembersService{core: c.core}}
 	c.Invites = &InvitesService{core: c.core}
 	c.Links = &LinksService{core: c.core}
 	c.Me = &MeService{core: c.core, Notifications: &MeNotificationsService{core: c.core}}
-	c.Pages = &PagesService{core: c.core, Blocks: &PagesBlocksService{core: c.core}, Content: &PagesContentService{core: c.core}, Share: &PagesShareService{core: c.core}, Suggestions: &PagesSuggestionsService{core: c.core}, Versions: &PagesVersionsService{core: c.core}}
+	c.Pages = &PagesService{core: c.core, Access: &PagesAccessService{core: c.core}, Blocks: &PagesBlocksService{core: c.core}, Content: &PagesContentService{core: c.core}, Share: &PagesShareService{core: c.core}, Suggestions: &PagesSuggestionsService{core: c.core}, Versions: &PagesVersionsService{core: c.core}}
 	c.Threads = &ThreadsService{core: c.core}
 	c.Trash = &TrashService{core: c.core}
 	c.Types = &TypesService{core: c.core}
-	c.Workspaces = &WorkspacesService{core: c.core, Members: &WorkspacesMembersService{core: c.core}}
+	c.Workspaces = &WorkspacesService{core: c.core, Audit: &WorkspacesAuditService{core: c.core}, Members: &WorkspacesMembersService{core: c.core}, Settings: &WorkspacesSettingsService{core: c.core}}
 }
 
 // SearchParams 是 client.Search 的参数。
@@ -1628,6 +1631,110 @@ func (r *FilesService) Upload(ctx context.Context, ws string, name string, file 
 	return &out, nil
 }
 
+// GroupsService 是 groups.* 的接口（client.Groups）。
+type GroupsService struct {
+	core *core
+	// Members 是 groups.members.* 的接口。
+	Members *GroupsMembersService
+}
+
+// GroupsCreateParams 是 client.Groups.Create 的参数。
+type GroupsCreateParams struct {
+	// About 说明
+	About Opt[string]
+	// External OIDC 的组名：登录时按它同步成员
+	External Opt[string]
+	// Name 组名，工作区里不能重复
+	// 必填。
+	Name string
+}
+
+// Create 对应 POST /workspaces/{ws}/groups。
+func (r *GroupsService) Create(ctx context.Context, ws string, params GroupsCreateParams) (*Group, error) {
+	req := &request{method: "POST", path: "/workspaces/" + url.PathEscape(ws) + "/groups"}
+	if err := req.setJSON(CreateGroup{About: params.About, External: params.External, Name: params.Name}); err != nil {
+		return nil, err
+	}
+	var out Group
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Delete 对应 DELETE /groups/{id}。
+func (r *GroupsService) Delete(ctx context.Context, id string) error {
+	req := &request{method: "DELETE", path: "/groups/" + url.PathEscape(id)}
+	return r.core.do(ctx, req, nil)
+}
+
+// Get 对应 GET /groups/{id}。
+func (r *GroupsService) Get(ctx context.Context, id string) (*GroupDetail, error) {
+	req := &request{method: "GET", path: "/groups/" + url.PathEscape(id)}
+	var out GroupDetail
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// List 对应 GET /workspaces/{ws}/groups。
+// 直接返回响应里的 groups。
+func (r *GroupsService) List(ctx context.Context, ws string) ([]Group, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/groups"}
+	var out GroupList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return out.Groups, nil
+}
+
+// GroupsUpdateParams 是 client.Groups.Update 的参数。都是可选的，可以传零值。
+type GroupsUpdateParams struct {
+	About Opt[string]
+	// External OIDC 的组名；null 清掉，不给不改
+	External Opt[string]
+	Name     Opt[string]
+}
+
+// Update 对应 PATCH /groups/{id}。
+func (r *GroupsService) Update(ctx context.Context, id string, params GroupsUpdateParams) (*Group, error) {
+	req := &request{method: "PATCH", path: "/groups/" + url.PathEscape(id)}
+	if err := req.setJSON(PatchGroup{About: params.About, External: params.External, Name: params.Name}); err != nil {
+		return nil, err
+	}
+	var out Group
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GroupsMembersService 是 groups.members.* 的接口（client.Groups.Members）。
+type GroupsMembersService struct {
+	core *core
+}
+
+// Add 对应 PUT /groups/{id}/members/{user_id}。
+func (r *GroupsMembersService) Add(ctx context.Context, id string, userID string) (*Group, error) {
+	req := &request{method: "PUT", path: "/groups/" + url.PathEscape(id) + "/members/" + url.PathEscape(userID)}
+	var out Group
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Remove 对应 DELETE /groups/{id}/members/{user_id}。
+func (r *GroupsMembersService) Remove(ctx context.Context, id string, userID string) (*Group, error) {
+	req := &request{method: "DELETE", path: "/groups/" + url.PathEscape(id) + "/members/" + url.PathEscape(userID)}
+	var out Group
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // InvitesService 是 invites.* 的接口（client.Invites）。
 type InvitesService struct {
 	core *core
@@ -1858,6 +1965,8 @@ func (r *MeNotificationsService) MarkRead(ctx context.Context, params MeNotifica
 // PagesService 是 pages.* 的接口（client.Pages）。
 type PagesService struct {
 	core *core
+	// Access 是 pages.access.* 的接口。
+	Access *PagesAccessService
 	// Blocks 是 pages.blocks.* 的接口。
 	Blocks *PagesBlocksService
 	// Content 是 pages.content.* 的接口。
@@ -2009,6 +2118,44 @@ func (r *PagesService) Update(ctx context.Context, id string, params PagesUpdate
 		return nil, err
 	}
 	var out Page
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PagesAccessService 是 pages.access.* 的接口（client.Pages.Access）。
+type PagesAccessService struct {
+	core *core
+}
+
+// Get 对应 GET /pages/{id}/access。
+func (r *PagesAccessService) Get(ctx context.Context, id string) (*AccessView, error) {
+	req := &request{method: "GET", path: "/pages/" + url.PathEscape(id) + "/access"}
+	var out AccessView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PagesAccessSetParams 是 client.Pages.Access.Set 的参数。
+type PagesAccessSetParams struct {
+	// General workspace / view / none；inherit 是 false 时要给
+	General Opt[string]
+	// Grants 整个换掉；inherit 是 false 时不给 = 空单子（再加上自己，见约定 §1.1）
+	Grants Opt[[]GrantInput]
+	// Inherit 必填。
+	Inherit bool
+}
+
+// Set 对应 PUT /pages/{id}/access。
+func (r *PagesAccessService) Set(ctx context.Context, id string, params PagesAccessSetParams) (*AccessView, error) {
+	req := &request{method: "PUT", path: "/pages/" + url.PathEscape(id) + "/access"}
+	if err := req.setJSON(AccessInput{General: params.General, Grants: params.Grants, Inherit: params.Inherit}); err != nil {
+		return nil, err
+	}
+	var out AccessView
 	if err := r.core.do(ctx, req, &out); err != nil {
 		return nil, err
 	}
@@ -2600,8 +2747,12 @@ func (r *TypesService) Uninstall(ctx context.Context, ws string, id string, para
 // WorkspacesService 是 workspaces.* 的接口（client.Workspaces）。
 type WorkspacesService struct {
 	core *core
+	// Audit 是 workspaces.audit.* 的接口。
+	Audit *WorkspacesAuditService
 	// Members 是 workspaces.members.* 的接口。
 	Members *WorkspacesMembersService
+	// Settings 是 workspaces.settings.* 的接口。
+	Settings *WorkspacesSettingsService
 }
 
 // Events 对应 GET /workspaces/{ws}/events。
@@ -2632,6 +2783,128 @@ func (r *WorkspacesService) Update(ctx context.Context, ws string, params Worksp
 		return nil, err
 	}
 	return &out, nil
+}
+
+// WorkspacesAuditService 是 workspaces.audit.* 的接口（client.Workspaces.Audit）。
+type WorkspacesAuditService struct {
+	core *core
+}
+
+// WorkspacesAuditExportCSVParams 是 client.Workspaces.Audit.ExportCSV 的参数。都是可选的，可以传零值。
+type WorkspacesAuditExportCSVParams struct {
+	// Action 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*`
+	// 查询参数 action，零值不发。
+	Action string
+	// Actor 操作人的编号
+	// 查询参数 actor，零值不发。
+	Actor string
+	// Before 只要编号比它小的：上一页给的 `next_cursor`
+	// 查询参数 before，零值不发。
+	Before string
+	// Cursor 同 `before`（和别的列表接口的翻页参数一样）
+	// 查询参数 cursor，零值不发。
+	Cursor string
+	// Limit 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部）
+	// 查询参数 limit，零值不发。
+	Limit int64
+	// Target 对象的编号
+	// 查询参数 target，零值不发。
+	Target string
+}
+
+// ExportCSV 对应 GET /workspaces/{ws}/audit.csv。
+// 审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+// 返回响应正文，用完要 Close。
+func (r *WorkspacesAuditService) ExportCSV(ctx context.Context, ws string, params WorkspacesAuditExportCSVParams) (io.ReadCloser, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/audit.csv"}
+	q := url.Values{}
+	if params.Action != "" {
+		q.Set("action", params.Action)
+	}
+	if params.Actor != "" {
+		q.Set("actor", params.Actor)
+	}
+	if params.Before != "" {
+		q.Set("before", params.Before)
+	}
+	if params.Cursor != "" {
+		q.Set("cursor", params.Cursor)
+	}
+	if params.Limit != 0 {
+		q.Set("limit", strconv.FormatInt(params.Limit, 10))
+	}
+	if params.Target != "" {
+		q.Set("target", params.Target)
+	}
+	req.query = q
+	return r.core.download(ctx, req)
+}
+
+// WorkspacesAuditListParams 是 client.Workspaces.Audit.List 的参数。都是可选的，可以传零值。
+type WorkspacesAuditListParams struct {
+	// Action 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*`
+	// 查询参数 action，零值不发。
+	Action string
+	// Actor 操作人的编号
+	// 查询参数 actor，零值不发。
+	Actor string
+	// Before 只要编号比它小的：上一页给的 `next_cursor`
+	// 查询参数 before，零值不发。
+	Before string
+	// Cursor 同 `before`（和别的列表接口的翻页参数一样）
+	// 查询参数 cursor，零值不发。
+	Cursor string
+	// Limit 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部）
+	// 查询参数 limit，零值不发。
+	Limit int64
+	// Target 对象的编号
+	// 查询参数 target，零值不发。
+	Target string
+}
+
+// List 对应 GET /workspaces/{ws}/audit。
+// 审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+// 这是一页；要逐条取完所有页用 ListAll。
+func (r *WorkspacesAuditService) List(ctx context.Context, ws string, params WorkspacesAuditListParams) (*AuditList, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/audit"}
+	q := url.Values{}
+	if params.Action != "" {
+		q.Set("action", params.Action)
+	}
+	if params.Actor != "" {
+		q.Set("actor", params.Actor)
+	}
+	if params.Before != "" {
+		q.Set("before", params.Before)
+	}
+	if params.Cursor != "" {
+		q.Set("cursor", params.Cursor)
+	}
+	if params.Limit != 0 {
+		q.Set("limit", strconv.FormatInt(params.Limit, 10))
+	}
+	if params.Target != "" {
+		q.Set("target", params.Target)
+	}
+	req.query = q
+	var out AuditList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAll 逐条取完 List 的所有页（自动带上 cursor 取下一页）。break 出循环就不再取了；出错时给一次错误后停。
+func (r *WorkspacesAuditService) ListAll(ctx context.Context, ws string, params WorkspacesAuditListParams) iter.Seq2[AuditRow, error] {
+	return paginate(params.Cursor, func(cursor string) ([]AuditRow, string, error) {
+		p := params
+		p.Cursor = cursor
+		page, err := r.List(ctx, ws, p)
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Items, page.NextCursor.Value(), nil
+	})
 }
 
 // WorkspacesMembersService 是 workspaces.members.* 的接口（client.Workspaces.Members）。
@@ -2669,6 +2942,50 @@ func (r *WorkspacesMembersService) SetRole(ctx context.Context, ws string, user 
 		return nil, err
 	}
 	var out MemberRole
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// WorkspacesSettingsService 是 workspaces.settings.* 的接口（client.Workspaces.Settings）。
+type WorkspacesSettingsService struct {
+	core *core
+}
+
+// Get 对应 GET /workspaces/{ws}/settings。
+// 工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+func (r *WorkspacesSettingsService) Get(ctx context.Context, ws string) (*WSSettingsBody, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/settings"}
+	var out WSSettingsBody
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// WorkspacesSettingsUpdateParams 是 client.Workspaces.Settings.Update 的参数。都是可选的，可以传零值。
+type WorkspacesSettingsUpdateParams struct {
+	// ContentCspSources 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认，`[]` = 都不许
+	ContentCspSources Opt[[]string]
+	Sample            Opt[SamplePatch]
+	TypesInstall      Opt[TypesInstall]
+}
+
+// Update 对应 PATCH /workspaces/{ws}/settings。
+// 改工作区的设置（所有者、管理员），只改给了的项。
+//
+// - `content_csp_sources`：每一项只能是 `https://主机[:端口]`、`https://*.主机`，或者 `http://localhost[:端口]`、`http://127.0.0.1[:端口]`，最多 50 项；null 回到服务器的默认，`[]` 是都不许。改了马上生效。
+// - `sample`：只改给了的项，给 null 或空字符串是清掉这一项（回到服务器的配置）；`sample: null` 全部清掉。`api_key` 只能写不能读，明文存在库里（数据库的备份里也有）。换了 `base_url` 时不会用服务器的 key；工作区填的地址只能是公网地址。`rate` 是数字或 `"30/min"`。
+// - `types_install`：`admins`（默认）或 `editors`。
+//
+// 每次改都记一条审计 `settings.changed`（只记改了哪些项）。
+func (r *WorkspacesSettingsService) Update(ctx context.Context, ws string, params WorkspacesSettingsUpdateParams) (*WSSettingsBody, error) {
+	req := &request{method: "PATCH", path: "/workspaces/" + url.PathEscape(ws) + "/settings"}
+	if err := req.setJSON(SettingsPatch{ContentCspSources: params.ContentCspSources, Sample: params.Sample, TypesInstall: params.TypesInstall}); err != nil {
+		return nil, err
+	}
+	var out WSSettingsBody
 	if err := r.core.do(ctx, req, &out); err != nil {
 		return nil, err
 	}

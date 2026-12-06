@@ -3753,6 +3753,8 @@ export interface components {
         };
         /** @description 工作区能用的类型。 */
         TypeList: {
+            /** @description 调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能） */
+            can_install: boolean;
             /** @description 内置 + 工作区装的 + 原生（文档、数据库），按英文名排 */
             types: components["schemas"]["TypeSummary"][];
         };
@@ -4398,13 +4400,14 @@ export interface operations {
     };
     artifact_archive: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -4450,13 +4453,14 @@ export interface operations {
     };
     upload_artifact_asset: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 文件名（默认 file） */
+                name?: string;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 文件名（默认 file） */
-                name: string | null;
             };
             cookie?: never;
         };
@@ -4587,21 +4591,22 @@ export interface operations {
     };
     list_artifact_rows: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的 */
+                where?: string;
+                /** @description 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后 */
+                order?: string;
+                /** @description 一页几行（默认 100，最多 500） */
+                limit?: number;
+                /** @description 上一页返回的 cursor */
+                cursor?: string;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
                 /** @description 集合 */
                 collection: string;
-                /** @description 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的 */
-                where: string | null;
-                /** @description 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后 */
-                order: string | null;
-                /** @description 一页几行（默认 100，最多 500） */
-                limit: number | null;
-                /** @description 上一页返回的 cursor */
-                cursor: string | null;
             };
             cookie?: never;
         };
@@ -4878,7 +4883,10 @@ export interface operations {
     };
     delete_artifact_row: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 要对上的修订号 */
+                if_rev?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
@@ -4887,8 +4895,6 @@ export interface operations {
                 collection: string;
                 /** @description 行 id */
                 row: string;
-                /** @description 要对上的修订号 */
-                if_rev: number | null;
             };
             cookie?: never;
         };
@@ -5107,13 +5113,14 @@ export interface operations {
     };
     list_artifact_files: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -5159,15 +5166,16 @@ export interface operations {
     };
     get_artifact_file: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
                 /** @description 作品里的路径 */
                 path: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -5354,13 +5362,14 @@ export interface operations {
     };
     list_artifact_state: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 键的前缀，不给是全部 */
+                prefix?: string;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 键的前缀，不给是全部 */
-                prefix: string | null;
             };
             cookie?: never;
         };
@@ -5541,15 +5550,16 @@ export interface operations {
     };
     delete_artifact_state: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 要对上的修订号（0 = 必须不存在） */
+                if_rev?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
                 /** @description 键（网址编码） */
                 key: string;
-                /** @description 要对上的修订号（0 = 必须不存在） */
-                if_rev: number | null;
             };
             cookie?: never;
         };
@@ -5602,13 +5612,14 @@ export interface operations {
     };
     artifact_ticket: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -10228,21 +10239,22 @@ export interface operations {
     };
     list_artifacts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 排序：只有 `updated`（默认，最近更新的在前） */
+                sort?: string;
+                /** @description 只要这个类型的作品；`html` 表示自由 HTML 作品 */
+                type?: string;
+                /** @description 标题里含这段（不分大小写） */
+                q?: string;
+                /** @description 上一页返回的 cursor */
+                cursor?: string;
+                /** @description 一页几个，1–200，默认 50 */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
-                /** @description 排序：只有 `updated`（默认，最近更新的在前） */
-                sort: string | null;
-                /** @description 只要这个类型的作品；`html` 表示自由 HTML 作品 */
-                type: string | null;
-                /** @description 标题里含这段（不分大小写） */
-                q: string | null;
-                /** @description 上一页返回的 cursor */
-                cursor: string | null;
-                /** @description 一页几个，1–200，默认 50 */
-                limit: number | null;
             };
             cookie?: never;
         };
@@ -10369,17 +10381,18 @@ export interface operations {
     };
     import_artifact: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字） */
+                title?: string;
+                /** @description 放在哪个页面下面 */
+                parent_id?: string;
+                /** @description 导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件） */
+                type?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
-                /** @description 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字） */
-                title: string | null;
-                /** @description 放在哪个页面下面 */
-                parent_id: string | null;
-                /** @description 导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件） */
-                type: string | null;
             };
             cookie?: never;
         };
@@ -11861,15 +11874,16 @@ export interface operations {
     };
     get_type: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 哪个版本（不给是最新的） */
+                version?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
                 /** @description 类型 */
                 id: string;
-                /** @description 哪个版本（不给是最新的） */
-                version: string | null;
             };
             cookie?: never;
         };
@@ -11915,15 +11929,16 @@ export interface operations {
     };
     uninstall_type: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 哪个版本（不给是最新的） */
+                version?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
                 /** @description 类型 */
                 id: string;
-                /** @description 哪个版本（不给是最新的） */
-                version: string | null;
             };
             cookie?: never;
         };
@@ -11987,7 +12002,10 @@ export interface operations {
     };
     get_type_file: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 哪个版本（不给是最新的） */
+                version?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
@@ -11996,8 +12014,6 @@ export interface operations {
                 id: string;
                 /** @description 类型里的路径 */
                 path: string;
-                /** @description 哪个版本（不给是最新的） */
-                version: string | null;
             };
             cookie?: never;
         };

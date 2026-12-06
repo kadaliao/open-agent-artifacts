@@ -958,9 +958,16 @@ async fn group_sync() {
             ),
         )
     };
+    // 组成员变了：访问索引的 epoch 加一（已经连着的长连接马上重新判断）；没变的不加
+    let mut rx = s.core.access_watch(&ws);
+    rx.borrow_and_update();
     m.set_claims(json!({ "sub": "g-1", "groups": ["eng", "ops", "unknown", "ENG"] }));
     assert!(sso(&s, "/").await.1.is_some());
     assert_eq!(mine(), ["g-eng", "g-local", "g-ops"]);
+    assert!(rx.has_changed().unwrap(), "组成员变了没加 epoch");
+    rx.borrow_and_update();
+    assert!(sso(&s, "/").await.1.is_some());
+    assert!(!rx.has_changed().unwrap(), "组成员没变也加了 epoch");
     // 少了 ops：移出；本地组不动；组名大小写要完全一样
     m.set_claims(json!({ "sub": "g-1", "groups": ["eng"] }));
     sso(&s, "/").await;

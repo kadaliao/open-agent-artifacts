@@ -327,6 +327,18 @@ impl Core {
     }
 
     /// 能不能装、卸类型：agent 不行；管理员行；工作区设了 `editors` 时编辑者也行。
+    /// 调用者能不能装、卸类型（列类型时告诉网页要不要显示按钮）。
+    pub async fn can_install_types(&self, workspace_id: &str, who: &Principal) -> Result<bool> {
+        let Some(role) = self.storage.member_role(workspace_id, &who.user_id).await? else {
+            return Ok(false);
+        };
+        match self.require_types_admin(workspace_id, who, role).await {
+            Ok(()) => Ok(true),
+            Err(Error::Forbidden(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub(crate) async fn require_types_admin(
         &self,
         workspace_id: &str,

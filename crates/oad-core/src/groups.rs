@@ -4,6 +4,7 @@
 //! - 组员必须是这个工作区的成员；被移出工作区时，存储层一起把他移出所有组。
 //! - 删组时授权单子里给这个组的授权一起删。组和组员一变，访问索引加代次，长连接重新判断。
 use crate::access::{Group, GroupPatch};
+use crate::audit::Entry;
 use crate::ids::{new_id, now_ms};
 use crate::model::*;
 use crate::{Core, Error, Result};
@@ -155,7 +156,8 @@ impl Core {
         let about = about.unwrap_or("").trim().to_string();
         check_about(&about)?;
         let external = clean_external(external)?;
-        self.storage
+        let g = self
+            .storage
             .create_group(Group {
                 id: new_id(),
                 workspace_id: workspace_id.to_string(),
@@ -167,7 +169,14 @@ impl Core {
                 members: 0,
             })
             .await
-            .map_err(name_taken(&name))
+            .map_err(name_taken(&name))?;
+        self.audit(
+            Entry::new(workspace_id, "group.created")
+                .by(who)
+                .target("group", &g.id, Some(&g.name))
+                .detail(serde_json::json!({ "external": g.external })),
+        );
+        Ok(g)
     }
 
     /// 改组名、说明、OIDC 组名（管理员；external 给 null 清掉）。
@@ -191,10 +200,31 @@ impl Core {
             patch.external = Some(clean_external(e)?);
         }
         let name = patch.name.clone().unwrap_or_default();
-        self.storage
+        // 审计只记改了哪些字段（和之前一样的不算）
+        let mut fields = Vec::new();
+        if patch.name.as_ref().is_some_and(|n| *n != g.name) {
+            fields.push("name");
+        }
+        if patch.about.as_ref().is_some_and(|a| *a != g.about) {
+            fields.push("about");
+        }
+        if patch.external.as_ref().is_some_and(|e| *e != g.external) {
+            fields.push("external");
+        }
+        let out = self
+            .storage
             .update_group(id, patch)
             .await
-            .map_err(name_taken(&name))
+            .map_err(name_taken(&name))?;
+        if !fields.is_empty() {
+            self.audit(
+                Entry::new(&g.workspace_id, "group.updated")
+                    .by(who)
+                    .target("group", id, Some(&out.name))
+                    .detail(serde_json::json!({ "fields": fields, "from_name": g.name })),
+            );
+        }
+        Ok(out)
     }
 
     /// 删组（管理员），授权单子里给这个组的一起删。
@@ -205,6 +235,12 @@ impl Core {
             return Err(not_found(id));
         }
         self.access.bump(&g.workspace_id, true);
+        self.audit(
+            Entry::new(&g.workspace_id, "group.deleted")
+                .by(who)
+                .target("group", id, Some(&g.name))
+                .detail(serde_json::json!({ "members": g.members })),
+        );
         Ok(())
     }
 
@@ -229,6 +265,23 @@ impl Core {
         }
         if self.storage.set_group_member(id, user_id, member).await? {
             self.access.bump(&g.workspace_id, true);
+            let user_name = self
+                .storage
+                .user(user_id)
+                .await?
+                .map(|u| u.name)
+                .unwrap_or_default();
+            let action = if member {
+                "group.member_added"
+            } else {
+                "group.member_removed"
+            };
+            self.audit(
+                Entry::new(&g.workspace_id, action)
+                    .by(who)
+                    .target("group", id, Some(&g.name))
+                    .detail(serde_json::json!({ "user_id": user_id, "user_name": user_name })),
+            );
         } else if !member {
             return Err(Error::NotFound(format!("成员 {user_id} 不在这个组里")));
         }
