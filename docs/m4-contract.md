@@ -1,0 +1,293 @@
+# M4 约定：第一批内置类型
+
+在 M1–M3 上加。目标：四个团队用得上的内置类型，agent 照着 `SKILL.md` 从零做出像样的作品，人在网页上接着改。
+
+| id | 名字 | 一句话 |
+|---|---|---|
+| `dashboard` | 数据看板 / Dashboard | 数字和图表，来自工作区数据库、作品自己的数据或写明出处的数，每个数字点开能看到来源 |
+| `slides` | 幻灯片 / Slides | 16:9 / 4:3 的演示文稿，演示模式，导出 PDF / PPTX |
+| `whiteboard` | 白板 / Whiteboard | 无限画布：便签、形状、文字、连线、分组框，多人同时改、看得到别人的光标 |
+| `sheets` | 表格 / Sheets | 多张工作表、公式、格式，导出 CSV / XLSX |
+
+2026-12-07 定稿。开工后改约定先改这里；实现时的调整记在最后一节。
+
+## 0. 分工和顺序
+
+1. **公共部分**（先做，四个类型都等它）：运行时的 `lang`（§1.1）、类型工具包 `packages/type-kit`（§1.2）、
+   `create_from_type` 带能力声明（§2.1）。
+2. **四个类型**并行，各自只动自己的目录（§1.4），互不等待。
+3. **网页**（和类型并行）：版本列表折叠自动保存（§2.2）。
+4. 合并后整体验收（§7）。
+
+## 1. 公共部分
+
+### 1.1 运行时：宿主的界面语言
+
+- `oaa.ready` 的结果多一个 `lang: 'zh' | 'en'`（宿主网页当前的界面语言），`oaa.on('lang', cb)` 在宿主切换语言时回调。
+  桥协议里 `init` 多带 `lang`，宿主切语言时发 `{ event: 'lang', data }`。没带 `lang` 的旧宿主：运行时按 `navigator.language` 猜。
+- 运行时同时把 `lang` 设到 `<html lang>` 上（和 `data-theme` 一样跟着变）。
+- 只加不改，运行时大版本仍是 `"1"`。
+
+### 1.2 类型工具包 `packages/type-kit`
+
+内置类型共用的几件事写一次、测一次：`packages/type-kit/src/kit.js`（ES 模块，不依赖任何包）和 `kit.css`（基础样式）。
+类型是自带全部文件的独立包（zip 也要能单独装），所以**复制**进每个类型：`node scripts/type-kit.mjs` 把两份文件拷成
+`types/<id>/kit.js`、`types/<id>/kit.css`；`node scripts/type-kit.mjs --check` 在 CI 里检查拷贝和源文件一致。
+类型里不要改 `kit.*`，要改就改源文件再同步。
+
+```js
+// 启动：连上宿主、拿能力。caps 里的能力都会 oaa.use()；拿不到的是 null。
+export async function boot(caps: string[]): Promise<{
+  oaa, info /* ready 的结果 */, lang: 'zh' | 'en', caps: Record<string, unknown | null>
+}>
+// 文案：t({ zh: '保存', en: 'Save' })；跟着 lang 变（onLang 回调里重画）
+export function t(text: { zh: string; en: string }): string
+export function onLang(cb: (lang) => void): () => void
+
+// 内容文件的协同编辑：本地先改、自动保存、冲突时三方合并再存、别人的新版本合进来。
+export function liveDoc<T>(content: ContentCap, opts: {
+  path?: string                       // 默认 content.index
+  parse?: (text: string) => T          // 默认 JSON.parse
+  serialize?: (data: T) => string      // 默认 JSON.stringify(data, null, 2) + '\n'
+  merge?: (base: T, mine: T, theirs: T) => T   // 默认 merge3
+  debounce?: number                    // 默认 800ms；一直在改时最多 3s 存一次
+}): Promise<LiveDoc<T>>
+interface LiveDoc<T> {
+  readonly data: T                     // 当前内容（含还没存的本地改动）。当作只读：改要走 update
+  readonly editable: boolean           // content.editable
+  readonly version: number
+  readonly status: 'saved' | 'dirty' | 'saving' | 'error' | 'readonly'
+  update(fn: (draft: T) => void): void // 在 data 的副本上改（structuredClone），排一次自动保存
+  replace(data: T): void
+  flush(): Promise<void>               // 立刻存（离开页面、导出前用）
+  onChange(cb: (data: T, cause: 'local' | 'remote') => void): () => void
+  onStatus(cb: (s: LiveDoc<T>['status'], err?: unknown) => void): () => void
+}
+// 三方合并：对象按键递归；元素都带 id 的数组按 id 合（双方各自的增、删、改都留，顺序以 theirs 为准，
+// mine 新加的插在它在 mine 里的前一个元素后面）；其余值：mine 改了用 mine，否则用 theirs。
+export function merge3<T>(base: T, mine: T, theirs: T): T
+
+export function uid(prefix?: string): string           // 8 位 [A-Za-z0-9]，加前缀
+export function zip(files: { name: string; data: Uint8Array | string }[]): Uint8Array   // 只存不压（PPTX、XLSX 用）
+export async function download(caps, data: Blob | string, filename: string, mime?: string): Promise<void>  // 有 downloads 用它，否则 <a download>
+export function toast(text: string, kind?: 'info' | 'error'): void
+export function statusBadge(doc: LiveDoc<unknown>): HTMLElement                       // “已保存 / 保存中… / 只读”小标签
+```
+
+- 自动保存：`update` 后 `debounce` 毫秒存一次；存的时候又改了，存完再排一次。`pagehide` / `visibilitychange(hidden)` 时 `flush`。
+- 冲突（`conflict`）：`content.read()` 读最新版 → `merge(base, mine, theirs)` → 再存，最多 5 次，仍失败报 `error`。
+- `onVersion`（别人存了新版本）：读新版本，和本地没存的改动合并（`base` 是上次同步的内容），`onChange(…, 'remote')`。
+  自己存出来的版本不重读。
+- 只读（`editable: false`）：`update` 只改本地显示、不存（类型应当在只读时不给编辑入口），`status` 是 `readonly`。
+- `kit.css`：颜色、字号、圆角、阴影这些 CSS 变量（亮色、暗色两套，跟 `data-theme`），按钮、输入框、工具栏、菜单、浮层、
+  提示条的基础样式，系统字体栈。类型自己的样式写在自己的 CSS 里，用这些变量。
+- 测试：`packages/type-kit/test/`（vitest，jsdom）。`merge3` 的表驱动用例，`liveDoc` 用假的 `ContentCap` 测自动保存、冲突合并、
+  别人的版本合进来、只读。
+
+### 1.3 所有类型共同的要求
+
+- **离线、自带**：不从任何外部地址加载东西（脚本、样式、字体、图片），系统字体；图表、导出文件都自己画、自己写。
+  可以用 `<script type="module">`（内容服务带 `Access-Control-Allow-Origin: *`）。
+- **两种语言**：界面文案中英两套，跟 `lang`。内容本身是什么语言就显示什么。
+- **亮色、暗色**都要好看（跟 `data-theme`）。
+- **只读**：看的人没有编辑权限、看的是旧版本、公开链接访客：不出现任何编辑入口，能看、能演示、能导出。
+- **实时**：别人存了新版本，几百毫秒内跟上（`liveDoc` 已处理）；`room` 只在“正在看的人”和实时预览上用（§5）。
+- **键盘**：常用操作有快捷键（撤销 / 重做 `⌘Z` / `⇧⌘Z` 只撤自己的本地改动），焦点看得见。
+- **容错**：内容文件不合 schema（老版本、手改坏了）时显示能看懂的错误和“查看原文”，不白屏。
+- **体积**：每个类型自己的文件（不含 `template/`、`kit.*`）合计 ≤ 300 KB；四个类型打进二进制后，正式版二进制比 M3 结束时
+  多不超过 1.5 MiB。
+- **性能**：调试版服务器、本机 Chrome，下面的规模打开到能操作 ≤ 1 秒：幻灯片 100 页、白板 2000 个元素、表格 1 万个有值的格子
+  （其中 2000 个公式）、看板 20 个部件（数据库每个 ≤ 5000 行）。
+- `SKILL.md`（英文，和 checklist 一样的写法）：这类作品适合什么、文件结构和每个字段、完整的例子、怎么写出好看的作品
+  （版式、配色、篇幅的具体建议）、怎么改已有的作品（先读、保留人改的、id 不变）、常见错误。`describe_type` 原样给 agent。
+- `schema.json` 尽量严：未知字段报错（`additionalProperties: false`），长度和数量有上限。
+
+### 1.4 目录（每个类型只动自己的）
+
+```
+types/<id>/                     类型本身（type.json、SKILL.md、schema.json、template/、index.html、*.js、*.css、kit.*）
+packages/type-kit/test/<id>-*.test.js   纯逻辑的单元测试（公式引擎、合并、图表刻度、PPTX / XLSX 生成……），直接 import ../../../types/<id>/x.js
+apps/web/e2e-artifacts/m4-<id>.spec.ts  真服务器验收（§7）
+docs/m4-contract.md 第 8 节里自己那一小节
+```
+
+开发时不用重新编译服务器：`OAD_TYPES_DIR=<仓库>/types` 让服务器从磁盘读类型（同 `id` 用磁盘上的），改了文件刷新页面就行。
+
+## 2. 服务器和网页的小改动
+
+### 2.1 建作品时一起声明能力
+
+- MCP `create_from_type` 多一个 `capabilities`（作品自己的那部分，写法和 `declare_capabilities` 一样）；
+  HTTP `POST /workspaces/{ws}/artifacts` 带 `type` 时也认 `capabilities`。
+- 检查和 `declare_capabilities` 相同：不能多出类型声明的（400 `invalid_capabilities`），`databases` 的库要声明的人能读（能写）。
+- 用途：`dashboard` 一步建好并列出要读的库（`{ "databases": { "ids": [...] } }`）。
+
+### 2.2 网页：版本列表折叠自动保存
+
+类型页面每改一次就存一个版本，版本列表会很长。连续的版本如果是同一个人、相邻两版间隔 ≤ 10 分钟、都没有 `label`，
+在列表里折成一行“小赵 · 自动保存 12 次 · 10:01–10:14”，点开展开；每一版照样能看、能恢复。
+
+## 3. `dashboard`：数据看板
+
+内容文件 `content/dashboard.json`：
+
+```json
+{
+  "title": "销售周报",
+  "subtitle": "2026 年第 49 周",
+  "widgets": [
+    { "id": "won", "kind": "kpi", "title": "本周成交额", "w": 3,
+      "source": { "database": "<page_id>", "filter": { "op": "and", "items": [{ "prop": "状态", "cond": "eq", "value": "成交" }] } },
+      "value": { "op": "sum", "prop": "金额" }, "format": { "style": "currency", "currency": "CNY" },
+      "compare": { "source": { "...": "上周的同一口径" }, "label": "比上周" } },
+    { "id": "by-owner", "kind": "bar", "title": "各人成交额", "w": 6,
+      "source": { "database": "<page_id>" }, "groupBy": "负责人", "value": { "op": "sum", "prop": "金额" }, "sort": "value-desc", "limit": 10 },
+    { "id": "nps", "kind": "kpi", "title": "NPS", "w": 3,
+      "data": { "value": 42 }, "cite": { "text": "Q4 客户调研", "url": "https://…" } },
+    { "id": "note", "kind": "text", "w": 12, "text": "成交额含已签未回款的合同。" }
+  ]
+}
+```
+
+- 部件 `kind`：`kpi`（大数字，可带对比和目标）、`bar`（横 / 竖、可分组堆叠）、`line`、`area`、`donut`、`table`（前 N 行）、`text`。
+  `w` 是 12 栏里占几栏（手机上一栏一个）。
+- 数从哪来（三选一，每个部件都必须有来源）：
+  - `source.database`：工作区数据库（`databases` 能力），可带 `view`、`filter`、`sort`（格式同 `POST /databases/{id}/query` 和
+    `Database.query`：`filter: { op: "and", items: [{ prop, cond, value }] }`，见 `crates/oad-mcp/src/guide/capabilities.zh.md` 的 databases 一节），
+    聚合 `value: { op: count | sum | avg | min | max | distinct, prop? }`，分组 `groupBy`（属性名；日期属性可 `bucket: day | week | month`）。
+    页面用看的人的权限查；看的人读不了这个库（`open()` 给 `null`）时该部件显示“无权查看”，公开链接的访客（没有 `databases`）
+    显示“登录后才能看”，都不显示数。
+  - `source.collection`：作品自己的数据（M2 `db` 能力），字段同上。agent 用 `artifact_db` 往里写。
+  - `data` + `cite`：直接写的数，`cite.text` 必填（出处），`cite.url` 可选。
+- **每个数字能看到来源**：每个部件角上有来源标记，点开说明“来自数据库「销售线索」· 筛选 状态 = 成交 · 求和 金额 · 37 行”，
+  带“打开数据库”的链接（`DbRow.url` 的同一种地址）；直接写的数显示出处和链接。表格和图表的每个数也能悬停看到。
+- 实时：库有变化（`subscribe`）几秒内重算；作品数据变化同理。
+- 网页上能改：标题、副标题、部件标题、说明文字；拖动调整顺序、改宽度；删部件；切换图表种类（bar / line / area / donut 之间）。
+  加新的数据部件由 agent 做（页面上“让 agent 加一个”可以先不做）。
+- 类型声明的能力：`content`、`databases`（不带 `ids`，作品建时自己列）、`db`（`collections` 由作品声明）、`user`。
+- 导出：PNG（整张看板）、CSV（每个部件的数）。
+
+## 4. `slides`：幻灯片
+
+内容文件 `content/deck.json`，图片放 `content/media/`（或 `assets` 上传后的 `__oaa/files/…` 路径）：
+
+```json
+{
+  "title": "M4 发布评审",
+  "aspect": "16:9",
+  "theme": { "palette": "ink", "font": "sans", "accent": "#2563eb" },
+  "slides": [
+    { "id": "s1", "layout": "title", "title": "M4 发布评审", "subtitle": "2026-12-20 · 平台组" },
+    { "id": "s2", "layout": "bullets", "title": "这次做了什么", "body": "- 四个内置类型\n- 版本列表折叠\n  - 自动保存不刷屏", "notes": "先讲用户能看到的。" },
+    { "id": "s3", "layout": "two-column", "title": "前后对比", "left": "**以前**\n…", "right": "**现在**\n…" },
+    { "id": "s4", "layout": "image", "title": "白板截图", "image": { "src": "content/media/board.png", "alt": "白板" }, "caption": "…" },
+    { "id": "s5", "layout": "big-number", "number": "8ms", "label": "看板跟上数据库的延迟" },
+    { "id": "s6", "layout": "quote", "quote": "…", "by": "…" },
+    { "id": "s7", "layout": "section", "title": "下一步" }
+  ]
+}
+```
+
+- 版式（`layout`）：`title`、`section`、`bullets`、`two-column`、`image`、`image-left` / `image-right`（图文各半）、`big-number`、
+  `quote`、`table`（`rows: string[][]`，首行表头）、`blank`。每种版式字号、留白、对齐都排好，agent 只填内容就好看；
+  另有可选的 `elements`（绝对定位的文本框、形状、图片，坐标按 1600×900 / 1600×1200 的画布）给需要自由排版的页。
+- 文本是轻量 Markdown：段落、`-` 列表（两层）、`**粗**`、`*斜*`、`` `代码` ``、链接。字太多时自动缩小到下限，再多就提示“这页字太多”。
+- `theme`：几套内置配色（`palette`）、字体风格（`sans` / `serif` / `mono` 都是系统字体栈）、强调色。
+- 网页：左边缩略图列表（拖动排序、增删、复制页、换版式），中间直接在页上改文字（点哪改哪），右边或下面备注；
+  演示模式（全屏，←→ / 空格 / 点击翻页，`Esc` 退出，`S` 打开演讲者视图：当前页、下一页、备注、计时），从当前页开始演示。
+  正在演示时，同一作品其他人可以“跟随演示”（`room` 广播当前页）。
+- 导出：PDF（打印视图，每页一张，按 `aspect` 设纸张）、PPTX（自己写 OOXML：每种版式对应文本框和图片，文字可在 PowerPoint /
+  Keynote 里改；用 `kit.zip`）。
+- 类型声明的能力：`content`、`room`、`assets`、`downloads`、`user`。
+
+## 5. `whiteboard`：白板
+
+内容文件 `content/board.json`：
+
+```json
+{
+  "title": "季度规划",
+  "elements": [
+    { "id": "f1", "kind": "frame", "x": 0, "y": 0, "w": 900, "h": 600, "title": "要做的" },
+    { "id": "n1", "kind": "note", "x": 40, "y": 80, "w": 200, "h": 140, "text": "内置类型", "color": "yellow" },
+    { "id": "r1", "kind": "shape", "shape": "rect", "x": 320, "y": 80, "w": 180, "h": 80, "text": "评审", "color": "blue" },
+    { "id": "t1", "kind": "text", "x": 40, "y": 300, "text": "风险：体积", "size": "l" },
+    { "id": "a1", "kind": "arrow", "from": { "id": "n1" }, "to": { "id": "r1" }, "label": "然后" },
+    { "id": "i1", "kind": "image", "x": 600, "y": 300, "w": 240, "h": 160, "src": "content/media/x.png" }
+  ]
+}
+```
+
+- 元素：`note`（便签，几种颜色）、`shape`（`rect` / `ellipse` / `diamond`，可带文字）、`text`、`arrow`（两端绑元素或给坐标，
+  直线 / 折线，可带标签；绑着的元素移动时跟着走）、`frame`（分组框，带标题；拖框时里面的东西一起走）、`image`。
+  坐标是画布坐标，元素顺序就是叠放顺序。
+- 网页：平移（空格拖 / 触控板）、缩放（⌘ 滚轮 / 捏合，“适合全部”）、选中（点选、框选、⇧ 多选）、移动、改大小、双击改文字、
+  从工具栏加元素、从元素边上拉出箭头连到另一个元素、删除、复制粘贴、颜色、对齐和均匀分布、撤销重做。
+- **多人**（`room`）：
+  - 别人的光标（名字 + 颜色）和选中框实时显示（presence，≤ 20 次 / 秒）。
+  - 别人拖动、改大小时实时看到过程（broadcast 预览，≤ 20 次 / 秒），松手后由那个人的自动保存落盘。
+  - 两人同时改不同元素都留下（`merge3` 按元素 id 合并）；改同一个元素后存的赢。
+- 导出：PNG、SVG（全部或选中的）。
+- 类型声明的能力：`content`、`room`、`assets`、`downloads`、`user`。
+
+## 6. `sheets`：表格
+
+内容文件 `content/workbook.json`：
+
+```json
+{
+  "title": "预算",
+  "sheets": [
+    { "id": "s1", "name": "总表",
+      "cols": { "A": { "width": 160 } }, "freeze": { "rows": 1 },
+      "cells": {
+        "A1": { "v": "项目", "s": { "bold": true } }, "B1": { "v": "金额", "s": { "bold": true } },
+        "A2": { "v": "服务器" }, "B2": { "v": 1200, "s": { "fmt": "currency:CNY" } },
+        "A3": { "v": "人力" },   "B3": { "v": 30000 },
+        "A4": { "v": "合计" },   "B4": { "f": "SUM(B2:B3)", "s": { "bold": true, "fmt": "currency:CNY" } }
+      } },
+    { "id": "s2", "name": "明细", "cells": { "A1": { "f": "总表!B4*0.1" } } }
+  ]
+}
+```
+
+- 格子：`v`（数字、字符串、布尔）或 `f`（公式，不带 `=`），`s` 样式：`bold`、`italic`、`color`、`bg`、`align`、`wrap`、
+  `fmt`（`number:2`、`percent:1`、`currency:CNY`、`date`、`text`）。列宽、行高、冻结行列、合并格子（`merges: ["A1:C1"]`）。
+- **公式引擎自己写**（JS，放在类型里）。不用 oad-db 的公式：那是“按属性算一行”的，不是 A1 引用的网格；也不引第三方包
+  （要构建、要审许可证和体积）。要支持：
+  - 四则、`^`、`&`、比较；`A1`、`$A$1`、`A1:B9`、整列 `A:A`、`工作表!A1`、`'带 空格'!A1`。
+  - 函数（至少）：`SUM AVERAGE MIN MAX COUNT COUNTA COUNTIF COUNTIFS SUMIF SUMIFS AVERAGEIF IF IFS IFERROR AND OR NOT
+    ROUND ROUNDUP ROUNDDOWN ABS INT MOD POWER SQRT LEN LEFT RIGHT MID UPPER LOWER TRIM CONCAT TEXTJOIN SUBSTITUTE
+    VLOOKUP XLOOKUP INDEX MATCH TODAY DATE YEAR MONTH DAY`。
+  - 错误值 `#DIV/0! #REF! #NAME? #VALUE! #N/A #CYCLE!`；依赖图增量重算，循环引用报 `#CYCLE!`。
+  - 插入 / 删除行列时公式里的引用跟着调整（删掉的变 `#REF!`）。
+- 网页：选格子、方向键、直接打字改、`Enter` / `Tab`、编辑栏、公式输入时高亮被引用的格子、拖选范围、复制粘贴（和 Excel /
+  Google Sheets 互贴：TSV）、填充柄（向下拖复制或递增）、插入删除行列、排序一列、样式工具栏、工作表标签（加、改名、删、排序）。
+  别人改了的格子短暂高亮。
+- 导出：CSV（当前表）、XLSX（自己写 OOXML：值、公式、基本样式、列宽；用 `kit.zip`）。
+- `SKILL.md` 要写清公式支持哪些、不支持哪些，并说明 agent 读文件看到的是公式、不是算好的值（要值就自己算或在页面上看）。
+- 类型声明的能力：`content`、`room`、`downloads`、`user`。
+
+## 7. 验收
+
+每个类型一个 `apps/web/e2e-artifacts/m4-<id>.spec.ts`，真服务器，录屏（`video: 'on'`）：
+
+1. agent 先 `describe_type`，再 `create_from_type`（`dashboard` 带 `capabilities`）从零建一份**内容像样**的作品：
+   内容照着 `SKILL.md` 写成 fixture（`apps/web/e2e-artifacts/fixtures/m4/<id>.json`），不是两三行的玩具：
+   幻灯片 ≥ 8 页、用到 ≥ 5 种版式；白板 ≥ 25 个元素、有分组框和连线；表格 ≥ 2 张表、≥ 30 个公式；看板 ≥ 6 个部件、
+   三种来源都有（库由测试先建好并写入数据）。
+2. 网页打开：截一张图存进 `test-results/`（合并时人看一眼是否像样），没有页面报错（作品页的“页面报错”是空的）。
+3. 人在网页上改（每种至少三类操作，见各节“网页”），出新版本；agent `read_artifact` / 读文件看到改动，且文件仍合 schema。
+4. 第二个人（另一个浏览器）同时开着：看到改动；`whiteboard` 还要看到对方光标和拖动过程、两人同时改不同元素都留下；
+   `sheets` 两人同时改不同格子都留下；`slides` 跟随演示翻页。
+5. 只读成员：没有编辑入口；能演示、能导出。
+6. 导出：下载到的文件能打开（PPTX / XLSX 用 zip 读出主要 XML 检查内容；PDF / PNG 检查文件头和大小）。
+7. `dashboard`：测试改库里的一行，几秒内数字跟上；点开来源说明对得上；公开链接的访客（拿不到 `databases`）在库来源的部件上
+   看到“登录后才能看”，直接写的数照常显示。（现在工作区成员都能读所有页面；按节点设权限是 M5，到时再测“无权查看”。）
+
+另外：`cargo test --workspace`、Postgres 上的服务器测试、运行时和网页的单元测试、mock e2e、`e2e:artifacts` 全部通过；
+正式版二进制体积在 §1.3 的预算内。
+
+## 8. 实现时的调整
+
+（各路完成时在这里记：和约定不一样的地方、为什么、体积和性能的实测。）
