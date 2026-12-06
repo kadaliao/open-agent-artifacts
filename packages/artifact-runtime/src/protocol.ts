@@ -7,7 +7,8 @@
 //   不要回答的通知：请求里不带 id（page.error）
 //   宿主推送 { event, data }：state、comments、theme；disconnect（宿主关掉了，页面重新握手）；
 //   M2：db（{ collection, id, row, by }）、database（{ id, seq }）、agent（请求有变化）、
-//   room（{ t: 'self' | 'peers' | 'broadcast' | 'error', … }）、sample（{ sid, text }：流式的一段）
+//   room（{ t: 'self' | 'peers' | 'broadcast' | 'error', … }）、sample（{ sid, text }：流式的一段）；
+//   M3：content（{ version, by }：作品有了新版本，docs/m3-contract.md §3）
 //
 // nonce：页面每次加载随机生成一个。宿主收到同一个 nonce 的重发 hello（connect 还在路上）时不再建新连接；
 // 换了 nonce 就是页面重新加载了，旧连接作废。
@@ -37,6 +38,11 @@ export interface ConnectInfo {
   stateReadonly?: boolean
   /** agent 能力的目标 agent（提供了 agent 能力时才有） */
   agent?: Person | null
+  /**
+   * content 能力（提供了才有）：`version` 是页面手里内容的版本（一开始是正在看的那一版，之后跟着 read / save 变），
+   * `editable` 是看的人能不能保存（有编辑权限、看的是最新版、不是只读适配器）。
+   */
+  content?: { version: number; editable: boolean } | null
 }
 
 export interface ConnectMessage {
@@ -66,7 +72,7 @@ export interface ResponseMessage {
 }
 
 export interface PushMessage {
-  event: 'state' | 'comments' | 'theme' | 'disconnect' | 'db' | 'database' | 'agent' | 'room' | 'sample'
+  event: 'state' | 'comments' | 'theme' | 'disconnect' | 'db' | 'database' | 'agent' | 'room' | 'sample' | 'content'
   data?: unknown
 }
 
@@ -118,6 +124,11 @@ export const METHODS: Record<string, string> = {
   'agent.subscribe': 'agent',
   'agent.unsubscribe': 'agent',
   'sample.run': 'sample',
+  'content.read': 'content',
+  'content.list': 'content',
+  'content.save': 'content',
+  'content.subscribe': 'content',
+  'content.unsubscribe': 'content',
   'page.error': 'page',
 }
 
@@ -139,4 +150,5 @@ export const WRITE_METHODS = new Set([
   'databases.update',
   'agent.send',
   'sample.run',
+  'content.save',
 ])

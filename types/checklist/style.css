@@ -1,0 +1,346 @@
+/* 清单类型的样式：颜色、字体和网页（Open Agent Docs）一致；明暗跟着运行时设在 <html data-theme> 上的主题。 */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --fg: #1f1e1c;
+  --fg-2: #5f5e5b;
+  --fg-3: #9b9a97;
+  --bg: #ffffff;
+  --bg-2: #f7f7f5;
+  --bg-3: #efeeeb;
+  --line: #e9e8e5;
+  --line-2: #dcdbd7;
+  --accent: #2f6fe4;
+  --accent-soft: rgba(47, 111, 228, 0.12);
+  --ok: #1f8a5b;
+  --bad: #d1453b;
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  --fg: #e8e7e4;
+  --fg-2: #a9a8a4;
+  --fg-3: #72716d;
+  --bg: #191919;
+  --bg-2: #202020;
+  --bg-3: #2a2a29;
+  --line: #2e2e2d;
+  --line-2: #3a3a39;
+  --accent: #5b8ff0;
+  --accent-soft: rgba(91, 143, 240, 0.16);
+  --ok: #4fbf8a;
+  --bad: #f07368;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.55 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+[hidden] {
+  display: none !important;
+}
+
+.sheet {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 40px 28px 56px;
+}
+
+/* 标题和进度 */
+.head {
+  margin-bottom: 18px;
+}
+.title {
+  margin: 0 0 12px;
+  font-size: 28px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  word-break: break-word;
+}
+.title.is-editable {
+  cursor: text;
+  border-radius: 6px;
+  margin-left: -6px;
+  padding: 0 6px;
+}
+.title.is-editable:hover {
+  background: var(--bg-2);
+}
+.title.is-empty {
+  color: var(--fg-3);
+}
+.title-input {
+  width: 100%;
+  margin: 0 0 12px -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  outline: none;
+  background: var(--bg-2);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  font-size: 28px;
+  line-height: 1.25;
+  font-weight: 700;
+}
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--fg-2);
+  font-size: 13px;
+}
+.progress-text {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  background: var(--ok);
+  transition: width 0.25s ease;
+}
+
+/* 条目 */
+.items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.item:hover {
+  background: var(--bg-2);
+}
+.check {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+}
+.check input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.check input:disabled {
+  cursor: default;
+}
+.box {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg);
+  transition: background 0.12s ease, border-color 0.12s ease;
+  pointer-events: none;
+}
+.box svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.12s ease, transform 0.15s ease;
+}
+.check input:checked + .box {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.check input:checked + .box svg {
+  opacity: 1;
+  transform: none;
+}
+.check input:focus-visible + .box {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent);
+}
+.check input:not(:disabled):hover + .box {
+  border-color: var(--fg-3);
+}
+.check input:disabled:not(:checked) + .box {
+  background: var(--bg-2);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+}
+.text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.item.is-done .text {
+  color: var(--fg-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-2);
+}
+.text.is-editable {
+  cursor: text;
+}
+.text-input {
+  width: 100%;
+  padding: 2px 6px;
+  margin: -2px 0 -2px -6px;
+  border: 0;
+  border-radius: 6px;
+  outline: none;
+  background: var(--bg);
+  box-shadow: 0 0 0 2px var(--accent-soft), inset 0 0 0 1px var(--accent);
+}
+.meta {
+  margin-top: 2px;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+
+.actions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.item:hover .actions,
+.item:focus-within .actions {
+  opacity: 1;
+}
+.act {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-3);
+  cursor: pointer;
+}
+.act:hover {
+  background: var(--bg-3);
+  color: var(--fg);
+}
+.act.del:hover {
+  color: var(--bad);
+}
+.act svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 添加 */
+.add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.add-plus {
+  flex: none;
+  width: 20px;
+  text-align: center;
+  color: var(--fg-3);
+  font-size: 18px;
+  line-height: 1;
+}
+.add input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: none;
+}
+.add input::placeholder {
+  color: var(--fg-3);
+}
+.add button {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.add button:hover:not(:disabled) {
+  background: var(--bg-2);
+}
+.add button:disabled {
+  color: var(--fg-3);
+  cursor: default;
+}
+
+.empty {
+  margin: 20px 6px;
+  color: var(--fg-3);
+}
+.note {
+  margin: 18px 6px 0;
+  color: var(--fg-3);
+  font-size: 13px;
+}
+.status {
+  min-height: 1.5em;
+  margin: 8px 6px 0;
+  color: var(--fg-3);
+  font-size: 13px;
+}
+.status.is-bad {
+  color: var(--bad);
+}
+
+@media (max-width: 520px) {
+  .sheet {
+    padding: 24px 16px 40px;
+  }
+  .title,
+  .title-input {
+    font-size: 24px;
+  }
+  .actions {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

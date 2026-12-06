@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checklist</title>
+  <!-- 清单类型的页面：纯手写，不引用任何外部资源（离线可用），字体用系统字体。脚本见 app.js。 -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="sheet" aria-busy="true">
+    <header class="head">
+      <h1 id="title" class="title"></h1>
+      <div class="progress" id="progress" hidden>
+        <span class="progress-text" id="progress-text"></span>
+        <span class="bar" aria-hidden="true"><i id="bar"></i></span>
+      </div>
+    </header>
+    <ul id="items" class="items"></ul>
+    <p id="empty" class="empty" hidden></p>
+    <div id="add" class="add" hidden>
+      <span class="add-plus" aria-hidden="true">+</span>
+      <input id="add-input" maxlength="2000" autocomplete="off">
+      <button id="add-btn" type="button"></button>
+    </div>
+    <p id="note" class="note" hidden></p>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -36,6 +36,10 @@ export type Checks = [
   Check<Equal<Page.AgentRequest, Shared.AgentRequest>>,
   Check<Equal<Page.SampleMessage, Shared.SampleMessage>>,
   Check<Equal<Page.SampleInput, Shared.SampleInput>>,
+  // M3
+  Check<Equal<Page.ContentFile, Shared.ContentFile>>,
+  Check<Equal<Page.ContentInput, Shared.ContentInput>>,
+  Check<Equal<Page.ContentVersion, Shared.ContentVersion>>,
   Check<Equal<ReturnType<typeof createOaa>, Page.Oaa>>,
   Check<Equal<keyof Page.Capabilities, Shared.Capability>>,
 ]

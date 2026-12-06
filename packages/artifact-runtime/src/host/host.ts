@@ -8,10 +8,17 @@
 //
 // 房间（room）是宿主级的：一个宿主最多一条房间连接，应用的顶栏（onPeers）和页面共用；页面重新加载不断开，
 // 页面走了就把它设过的 presence 清掉。宿主 dispose 时关掉。
+//
+// content（docs/m3-contract.md §3）：宿主记着作品已知的最新版本号（latest：票据的版本、pushVersion、自己 save 出来的、
+// 冲突里服务器说的最新版）。看的是最新版时 read / list 读 latest，看旧版本时一直读那一版；每个连接记着页面手里内容的版本
+// （read / save 之后变），save 拿它当 base_version，所以页面没重读就存会冲突，不会盖掉别人的版本。
+// onVersion：推过的最大版本号（notified）之后的才推，自己 save 出来的先推（在回答之后），SSE 再来同一个版本就不推了。
 import { METHODS, WRITE_METHODS, type ConnectInfo, type RequestMessage, type RoomPush } from '../protocol.ts'
 import type {
   AgentRequest,
   ArtifactInfo,
+  ContentFile,
+  ContentInput,
   DatabaseQuery,
   DatabaseSchema,
   DbRow,
@@ -32,7 +39,7 @@ import type {
   Thread,
   UploadedAsset,
 } from '../types.ts'
-import { AdapterError, toWire } from './errors.ts'
+import { AdapterError, oaaCode, toWire } from './errors.ts'
 
 /** 房间连接给宿主的消息：适配器把服务器的消息整理成这几种。 */
 export type RoomEvent =
@@ -105,6 +112,18 @@ export interface HostAdapter {
   /** sample：给了 onToken 就流式，每来一段调一次；resolve 全文 */
   sample?(req: SampleRequest, onToken?: (text: string) => void): Promise<string>
 
+  // ---- M3 的 content（docs/m3-contract.md §3） ----
+
+  /** content：没有 contentRead、contentList → 拿不到。读某一版的一个文件（文本）；没有这个文件 → 抛 not_found */
+  contentRead?(path: string, version: number): Promise<string>
+  /** 某一版里作品自己的文件 */
+  contentList?(version: number): Promise<ContentFile[]>
+  /**
+   * 在 `base` 那一版上发新版本（patch：没提到的文件保留），作者是看的人。`base` 不是最新版 → 抛冲突
+   * （`version_conflict` / `conflict`），`current` 是最新版本号。没有这个方法 → `editable` 是 false，save 回 not_granted
+   */
+  contentSave?(files: ContentInput[], opts: { base: number; remove?: string[]; label?: string }): Promise<{ version: number }>
+
   /** 只读（公开链接的访客）：写的方法一律 read_only；room、databases、agent、sample 不提供 */
   readonly?: boolean
 }
@@ -145,6 +164,11 @@ export interface HostInfo {
    * 没给就不知道规则：只有公开访客是只读。宿主不预先挡写入（服务器挡，403 → `not_granted`）。
    */
   state?: StateRules | null
+  /**
+   * content 能力用：类型作品的主内容文件（类型 type.json 里的 `content.index`，如 `content/board.json`），
+   * `read()` 不给路径时读它。没给（自由作品）：读 `index.html`。
+   */
+  content?: { index?: string | null } | null
 }
 
 export interface ArtifactHostOptions {
@@ -161,6 +185,12 @@ export interface ArtifactHostOptions {
 export interface PushedStateChange {
   key: string
   entry?: StateEntry | (Omit<StateEntry, 'value'> & { value?: unknown }) | null
+  by?: Person | null
+}
+
+/** pushVersion 的参数（`versionChangeFromEvent(e)`）：作品有了第 `version` 版，`by` 是谁发的 */
+export interface PushedVersion {
+  version: number
   by?: Person | null
 }
 
@@ -184,6 +214,8 @@ export interface ArtifactHost {
   pushDb(change: PushedDbChange): void
   /** 收到 SSE `db.changed { db_id, seq }` 时调用：页面订阅了这个库的会收到 `{ seq }` */
   pushDatabase(dbId: string, seq: number): void
+  /** 收到 SSE `artifact.version` 时调用（`versionChangeFromEvent(e)`）：订阅了 content.onVersion 的页面会收到 */
+  pushVersion(change: PushedVersion): void
   /**
    * 正在看这个作品的人（作品声明了 room、适配器支持时）：和页面共用一条房间连接。已经知道的马上给一次，
    * 之后每次变化再给。返回取消函数；没有 room 时什么都不做。
@@ -214,6 +246,10 @@ interface Conn {
   room: boolean
   /** 设过 presence：页面走了要清掉 */
   presence: boolean
+  /** 订阅了 content.onVersion */
+  content: boolean
+  /** 页面手里内容的版本：save 的 base_version */
+  cv: number
 }
 
 type Params = Record<string, unknown>
@@ -233,6 +269,9 @@ const BROADCAST_MAX = 16 * 1024
 const JOIN_WAIT = 3000
 /** list / query 一次最多几行 */
 const MAX_LIMIT = 500
+
+/** 作品里的路径（content 能力）：宿主只挡明显不对的，规则（content.root、保留路径）服务器查 */
+const MAX_PATH = 512
 
 /** 下载的文件名：只留最后一段，去掉控制字符、方向控制符、Windows 不认的字符和首尾的点、空白，最多 200 字。 */
 export function sanitizeFilename(name: unknown, fallback = 'download'): string {
@@ -368,6 +407,8 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
         return !ro && !!(info.agent && a.agentSend && a.agentRequests)
       case 'sample':
         return !ro && !!(info.features?.sample && a.sample)
+      case 'content':
+        return !!(a.contentRead && a.contentList)
     }
     return false
   }
@@ -375,6 +416,15 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
   let conn: Conn | null = null
   let helloSinceLoad = false
   let disposed = false
+
+  // ---- content（见文件开头） ----
+  const art = info.artifact
+  let latest = Number(art.version) || 0
+  let notified = latest
+  // 能不能保存：适配器能写、看的是最新版、看的人有编辑权限（工作区角色不是 viewer；不知道角色时交给服务器判断）
+  const editable = !ro && !!a.contentSave && !!art.live && info.viewer?.kind !== 'anonymous' && info.viewer?.role !== 'viewer'
+  /** read / list 读哪一版：看最新版时是已知的最新版，看旧版本时就是那一版 */
+  const target = () => (art.live ? latest : Number(art.version) || 0)
 
   // ---- 房间（宿主级，见文件开头） ----
   let room: RoomConnection | null = null
@@ -429,6 +479,8 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       agent: false,
       room: false,
       presence: false,
+      content: false,
+      cv: target(),
     }
     conn = c
     ch.port1.onmessage = (ev: MessageEvent) => handle(c, ev.data as RequestMessage)
@@ -440,6 +492,7 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       readonly: ro,
       stateReadonly: ro || stateReadonlyFor(info.viewer, info.state),
       agent: caps.includes('agent') ? info.agent! : null,
+      content: caps.includes('content') ? { version: c.cv, editable } : null,
     }
     child.postMessage({ oaa: 'connect', v: 1, channel, nonce, info: connectInfo }, '*', [ch.port2])
   }
@@ -606,6 +659,57 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     const f = adapter[k]
     if (!info.databases!.write || !f) throw denied('this artifact may only read databases')
     return f.bind(adapter) as NonNullable<HostAdapter[K]>
+  }
+
+  // ---- content ----
+
+  function contentPath(v: unknown, name = 'path'): string {
+    if (typeof v !== 'string' || !v || v.length > MAX_PATH || v.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(v))
+      throw bad(`${name} must be a path inside the artifact, like "content/data.json"`)
+    return v
+  }
+
+  /** 有了第 v 版：记成已知的最新版；比推过的新就推给订阅了的页面 */
+  function newVersion(v: number, by: Person | null) {
+    if (!Number.isFinite(v) || v <= 0) return
+    if (v > latest) latest = v
+    if (v <= notified) return
+    notified = v
+    const c = conn
+    if (c && c.content) post(c, { event: 'content', data: { version: v, by } })
+  }
+
+  async function contentSave(c: Conn, p: Params) {
+    if (!a.contentSave || !editable) {
+      if (art.live) throw denied('this viewer may not change the artifact')
+      // 看的是旧版本：让服务器说冲突（current 是最新版本号）
+      if (!a.contentSave) throw denied('saving is not available here')
+    }
+    if (!Array.isArray(p.files)) throw bad('files must be an array of { path, content }')
+    const files: ContentInput[] = (p.files as unknown[]).map((f, i) => {
+      const x = f as Params
+      if (!x || typeof x !== 'object' || typeof x.content !== 'string') throw bad(`files[${i}] must be { path, content: string }`)
+      return { path: contentPath(x.path, `files[${i}].path`), content: x.content }
+    })
+    const remove = opt<unknown[]>(p.remove, Array.isArray, 'remove must be an array of paths')?.map((r, i) => contentPath(r, `remove[${i}]`))
+    const label = opt<string>(p.label, isStr, 'label must be a string')
+    if (!files.length && !remove?.length) throw bad('nothing to save: give files or remove')
+    let r: { version: number }
+    try {
+      r = await a.contentSave!(files, { base: c.cv, ...(remove?.length ? { remove } : {}), ...(label ? { label } : {}) })
+    } catch (e) {
+      // 冲突：服务器说的最新版记下来，页面重读时读到它（onVersion 等 SSE 来了再推，带着是谁发的）
+      const x = e as AdapterError
+      if (oaaCode(x?.code, x?.status) === 'conflict' && typeof x.current === 'number' && x.current > latest) latest = x.current
+      throw e
+    }
+    const v = Number(r?.version)
+    if (!Number.isInteger(v) || v <= 0) throw new AdapterError('failed', 'the server did not say which version was saved')
+    c.cv = v
+    if (v > latest) latest = v
+    // 先回答（页面的 content.version 先变），再推 onVersion
+    setTimeout(() => newVersion(v, info.viewer), 0)
+    return { version: v }
   }
 
   // ---- sample ----
@@ -863,6 +967,26 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
             : undefined
         return adapter.sample!(req, onToken)
       }
+
+      // ---- content ----
+      case 'content.read': {
+        const path = p.path === undefined || p.path === null ? info.content?.index || 'index.html' : contentPath(p.path)
+        const v = target()
+        const text = await adapter.contentRead!(path, v)
+        if (typeof text !== 'string') throw new AdapterError('failed', 'the file could not be read as text')
+        c.cv = v
+        return { content: text, version: v }
+      }
+      case 'content.list':
+        return adapter.contentList!(target())
+      case 'content.save':
+        return contentSave(c, p)
+      case 'content.subscribe':
+        c.content = true
+        return null
+      case 'content.unsubscribe':
+        c.content = false
+        return null
     }
     throw bad(`unknown method ${method}`)
   }
@@ -910,6 +1034,10 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       if (Number.isFinite(n) && last !== undefined && n <= last) return
       if (Number.isFinite(n)) c.dbSeen.set(dbId, n)
       post(c, { event: 'database', data: { id: dbId, seq: n } })
+    },
+    pushVersion(change) {
+      if (disposed || !change) return
+      newVersion(Number(change.version), change.by ?? null)
     },
     onPeers(cb) {
       if (disposed || typeof cb !== 'function' || !ensureRoom()) return () => {}

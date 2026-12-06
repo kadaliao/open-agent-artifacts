@@ -1,0 +1,137 @@
+/* 作品库（/library）：搜索、按类型筛选、列表。页面框架和回收站一样（settings.css 的 .settings、.settings-head） */
+.lib-tools {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.lib-search {
+  max-width: none !important;
+}
+.lib-facets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.lib-facet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 1px solid var(--oad-line);
+  color: var(--oad-fg-2);
+  font-size: 13px;
+}
+.lib-facet:hover {
+  background: var(--oad-bg-2);
+  color: var(--oad-fg);
+}
+.lib-facet.is-on {
+  border-color: color-mix(in srgb, var(--oad-accent) 50%, var(--oad-line));
+  background: color-mix(in srgb, var(--oad-accent) 9%, var(--oad-bg));
+  color: var(--oad-fg);
+}
+.lib-facet .type-icon {
+  width: 15px;
+  height: 15px;
+  margin-left: -3px;
+}
+.lib-facet .type-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.lib-facet-n {
+  color: var(--oad-fg-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lib-partial {
+  margin: -4px 0 12px;
+  font-size: 13px;
+}
+.lib-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.lib-list .sk {
+  height: 52px;
+  border-radius: 10px;
+}
+.lib-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--oad-line);
+  background: var(--oad-bg);
+  text-align: left;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.lib-item:hover {
+  background: var(--oad-bg-2);
+  border-color: var(--oad-line-2);
+}
+.lib-item-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--oad-bg-2);
+  border: 1px solid var(--oad-line);
+}
+.lib-item-icon.is-letter {
+  font-size: 13px;
+}
+.lib-item-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.lib-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--oad-fg);
+  font-weight: 550;
+}
+.lib-item-meta {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.lib-item-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-item-author::before {
+  content: '·';
+  margin-right: 8px;
+}
+.lib-item-ver {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--oad-bg-3);
+  color: var(--oad-fg-2);
+  font: 11.5px/18px var(--oad-mono);
+}
+.lib-item-when {
+  flex: none;
+  min-width: 72px;
+  text-align: right;
+  font-size: 12.5px;
+}
+@media (max-width: 640px) {
+  .lib-item-when {
+    display: none;
+  }
+}

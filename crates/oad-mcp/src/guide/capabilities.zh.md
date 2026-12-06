@@ -16,9 +16,12 @@
 - `databases`：用看页面的人自己的权限读写工作区里的数据库（应用里的表格、看板），做看板、报表、录入表单。只能访问声明里列出的库。
 - `agent`：页面把请求交给作品背后的 agent（比如“加一列电话”），agent 收到通知、处理、在请求里回复。
 - `sample`：让服务器配置的模型写一段文字（摘要、草稿、分类……），可以流式拿到。
+- `content`：页面读写作品自己的文件，每次保存生成一个新版本（作者是看页面的人）。类型作品用它读写内容文件
+  （从类型建的作品自动带上）；自由作品也能声明，改自己的文件。
 
 声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。`state`（写入规则）、`db`、`databases` 要带设置时只能用对象的写法（见各节）。
-公开链接的访客只有 `user`（匿名访客）、只读的 `state`，和只读的 `db`（只有 `read: "all"` 的集合）。
+公开链接的访客只有 `user`（匿名访客）、只读的 `state`，和只读的 `db`（只有 `read: "all"` 的集合）；拿不到 `content`，
+要在公开链接里显示内容的页面，`use('content')` 是 `null` 时用 `fetch('content/…')`（相对路径）读当前这一版的文件。
 
 ## user
 
@@ -385,6 +388,59 @@ interface SampleCap {
 - 模型出错时抛 `failed`；太频繁抛 `rate_limited`；图片太大抛 `too_large`。
 - 用的是哪个模型由服务器决定，页面选不了；别让页面依赖某个模型的特定行为。
 
+## content
+
+页面读写作品自己的文件。类型作品（看板、清单这种从类型建的作品）的页面是类型给的，作品只存内容文件，页面用 `content`
+读内容、把人在页面上的改动存成新版本；自由作品也能声明 `{ "content": {} }`，让页面改自己的文件（包括 `index.html`）。
+从类型建的作品自动带上类型声明的能力，不用再声明。
+
+- 路径一律是作品里的完整路径，不带开头的 `/`：类型作品的文件都在类型的 `content.root` 下（比如 `content/board.json`），
+  写到外面抛 `invalid`；自由作品没有这个限制。
+- `read()` 不给路径：类型作品读主内容文件（类型的 `content.index`），自由作品读 `index.html`。读的是最新版（看旧版本时读那一版）。
+- `save(files, { remove?, label? })` 在页面手里的那一版（`content.version`）上发一个新版本，没提到的文件保留，作者是看页面的人。
+  有人先发了新版本时抛 `conflict`，`e.current` 是最新版本号：重新 `read()`、合并、再存。类型有 schema 时，主内容文件不符合抛 `invalid`。
+- `editable`：看的人能不能保存（对作品有编辑权限，而且看的是最新版）。只读成员 `save` 抛 `not_granted`，公开链接里没有 `content`。
+- `onVersion(cb)`：作品有了新版本就回调（别人存的、agent 发的、这个页面自己存的都算），`by` 是谁发的。收到后重新 `read()`。
+- 你（agent）改内容：`publish_artifact` / `edit_artifact` 带 `base_version` 改内容文件，打开着的页面会收到 `onVersion`。
+
+```js
+const content = await oaa.use('content')
+let board = JSON.parse(content ? await content.read() : await (await fetch('content/board.json')).text())
+render(board)
+if (content) {
+  content.onVersion(async ({ version, by }) => {
+    if (version === content.version) return            // 自己刚存的，不用重读
+    board = JSON.parse(await content.read())
+    render(board)
+  })
+  addButton.hidden = !content.editable
+  async function save(next) {
+    try {
+      await content.save([{ path: 'content/board.json', content: JSON.stringify(next, null, 2) }], { label: '加了一张卡片' })
+      board = next
+    } catch (e) {
+      if (e instanceof oaa.OaaError && e.code === 'conflict') {
+        board = JSON.parse(await content.read())           // 别人先存了：读最新的，重新合并后再存
+        render(board)
+      } else throw e
+    }
+  }
+  const files = await content.list()                       // [{ path, size, mime }]，只有作品自己的文件
+}
+```
+
+```ts
+interface ContentFile { path: string; size: number; mime: string }
+interface ContentCap {
+  readonly version: number                                 // 页面手里内容的版本：正在看的那一版，之后是最近一次 read / save 的
+  readonly editable: boolean                               // 有编辑权限，而且看的是最新版
+  read(path?: string): Promise<string>                     // 默认 content.index（类型作品）或 index.html（自由作品）
+  list(): Promise<ContentFile[]>
+  save(files: { path: string; content: string }[], opts?: { remove?: string[]; label?: string }): Promise<{ version: number }>
+  onVersion(cb: (v: { version: number; by: Person | null }) => void): () => void
+}
+```
+
 ## oaa.d.ts
 
 ```ts
@@ -402,6 +458,7 @@ interface Oaa {
   use(name: 'databases'): Promise<DatabasesCap | null>
   use(name: 'agent'): Promise<AgentCap | null>
   use(name: 'sample'): Promise<SampleCap | null>
+  use(name: 'content'): Promise<ContentCap | null>
   use(name: string): Promise<unknown | null>          // 没声明、不认识、当前环境不提供 → null
   on(event: 'theme', cb: (theme: 'light' | 'dark') => void): () => void
   readonly OaaError: { new (code: OaaError['code'], message?: string, current?: unknown): OaaError }
@@ -473,6 +530,18 @@ interface SampleCap {
   sample(prompt: string | SampleInput, opts?: { maxTokens?: number; onToken?: (text: string) => void }): Promise<string>
 }
 interface SampleInput { messages: { role: 'user' | 'assistant'; content: string }[]; system?: string; images?: string[] }
+interface ContentFile { path: string; size: number; mime: string }
+interface ContentCap {
+  /** 页面手里内容的版本（save 在它上面存）；editable：有编辑权限、看的是最新版 */
+  readonly version: number
+  readonly editable: boolean
+  /** 不给路径：类型的 content.index，自由作品是 index.html */
+  read(path?: string): Promise<string>
+  list(): Promise<ContentFile[]>
+  /** 发新版本（patch）；有更新的版本时 conflict，current 是最新版本号 */
+  save(files: { path: string; content: string }[], opts?: { remove?: string[]; label?: string }): Promise<{ version: number }>
+  onVersion(cb: (v: { version: number; by: Person | null }) => void): () => void
+}
 interface OaaError extends Error {
   readonly name: 'OaaError'
   readonly code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'

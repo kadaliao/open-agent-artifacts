@@ -5,6 +5,7 @@ import { ArtifactIcon, Logo, SidebarIcon, UploadIcon } from './icons'
 import { applyTheme, colorFor, initials, navigate, onCommand, pagePath, runCommand, storageGet, storageSet, useTheme, type Theme } from './lib'
 import { buildTree, createAndOpen, uploadAndOpen, usePages, type PageStore, type TreeNode } from './store'
 import { importAndOpen, importErrorText } from './docs/importDoc'
+import { NewMenu } from './types/NewMenu'
 import { useLocale } from './i18n'
 import { t } from './strings'
 
@@ -220,6 +221,8 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
           if (f) importDoc(f)
         }}
       />
+      {/* 新建菜单：上面几样再加上工作区里的类型（docs/m3-contract.md §7） */}
+      {canWrite && <NewMenu store={store} onPage={() => create(null)} onDatabase={() => create(null, 'database')} onUpload={() => pickUpload(null)} onImport={() => pickImport(null)} />}
 
       <div className="side-label">{t('pages')}</div>
       <nav className="tree" aria-label={t('pages')} onDragEnd={() => setDrag(null)}>
@@ -255,6 +258,12 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
         )}
       </nav>
 
+      <button className={'side-link' + (location.pathname.startsWith('/library') ? ' is-active' : '')} onClick={() => navigate('/library')} data-action="library">
+        <span className="side-new-plus" aria-hidden>
+          <LibraryIcon />
+        </span>
+        {t('library')}
+      </button>
       <button className={'side-link' + (location.pathname.startsWith('/settings/agents') ? ' is-active' : '')} onClick={() => navigate('/settings/agents')}>
         <span className="side-new-plus" aria-hidden>
           ✦
@@ -527,6 +536,16 @@ function TrashIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
       <path d="M2.8 4.2h10.4M6.2 4V2.7h3.6V4M4 4.2l.7 9.1h6.6l.7-9.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function LibraryIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <rect x="1.75" y="2.25" width="3" height="11.5" rx="0.8" stroke="currentColor" strokeWidth="1.2" />
+      <rect x="6.25" y="2.25" width="3" height="11.5" rx="0.8" stroke="currentColor" strokeWidth="1.2" />
+      <path d="m10.25 3.35 2.6-.7 2.4 10.4-2.6.7z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
     </svg>
   )
 }

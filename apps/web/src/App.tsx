@@ -85,6 +85,8 @@ function usePageView() {
 const SettingsPage = lazy(() => import('./settings/Settings'))
 const TrashPage = lazy(() => import('./settings/Trash'))
 const InvitePage = lazy(() => import('./settings/Invite'))
+// 作品库（/library，docs/m3-contract.md §7）
+const LibraryPage = lazy(() => import('./library/Library'))
 // 文档的打印视图（/p/{id}/print）：导出 PDF 时打开
 const PrintPage = lazy(() => import('./docs/Print'))
 
@@ -317,6 +319,10 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
         ) : path.startsWith('/settings') ? (
           <Suspense fallback={<div className="page-skeleton" />}>
             <SettingsPage store={store} me={me} onMe={onMe} sidebarCollapsed={collapsed} onExpandSidebar={expand} />
+          </Suspense>
+        ) : path.startsWith('/library') ? (
+          <Suspense fallback={<div className="page-skeleton" />}>
+            <LibraryPage store={store} sidebarCollapsed={collapsed} onExpandSidebar={expand} />
           </Suspense>
         ) : path.startsWith('/trash') ? (
           <Suspense fallback={<div className="page-skeleton" />}>

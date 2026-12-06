@@ -1,0 +1,288 @@
+/* 类型（docs/m3-contract.md §7）：设置 → 类型、作品页顶栏的类型名和类型说明、类型不可用的提示（跟着设置页、作品页的包） */
+
+/* ---------- 设置 → 类型 ---------- */
+.types-hint {
+  margin: 0;
+}
+.types-install-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 6px;
+}
+.types-url {
+  flex: 1;
+  min-width: 260px;
+  display: flex;
+  gap: 8px;
+}
+.types-url .set-input {
+  max-width: none;
+}
+.types-flash {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+.types-flash.is-ok {
+  background: color-mix(in srgb, var(--ok) 10%, var(--oad-bg));
+  color: var(--ok);
+}
+.types-flash.is-bad {
+  background: color-mix(in srgb, var(--bad) 9%, var(--oad-bg));
+  color: var(--bad);
+}
+.types-list {
+  display: grid;
+}
+.types-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--oad-line);
+}
+.types-item > .btn {
+  align-self: center;
+}
+.types-item-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--oad-bg-2);
+  border: 1px solid var(--oad-line);
+}
+.types-item-icon.is-letter {
+  font-size: 13px;
+}
+.types-item-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.types-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.types-item-name {
+  font-weight: 600;
+}
+.types-item-id {
+  color: var(--oad-fg-3);
+  font: 12px var(--oad-mono);
+}
+.types-badge {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--oad-bg-3);
+  color: var(--oad-fg-2);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+.types-badge.is-builtin {
+  background: color-mix(in srgb, var(--oad-accent) 12%, var(--oad-bg));
+  color: var(--oad-accent);
+}
+.types-item-desc {
+  color: var(--oad-fg-2);
+  font-size: 13.5px;
+}
+.types-item-meta {
+  font-size: 12px;
+}
+
+/* ---------- 作品页：顶栏的类型名 ---------- */
+.type-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 180px;
+  height: 24px;
+  padding: 0 8px 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--oad-line);
+  color: var(--oad-fg-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.type-badge:hover,
+.type-badge.is-on {
+  background: var(--oad-bg-3);
+  color: var(--oad-fg);
+}
+.type-badge .type-icon {
+  width: 16px;
+  height: 16px;
+}
+.type-badge-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 更多 → 类型说明 ---------- */
+.type-info {
+  width: min(520px, calc(100vw - 16px));
+  max-height: min(70vh, 640px);
+  display: flex;
+  flex-direction: column;
+}
+.type-info-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.type-info-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--oad-bg-2);
+  border: 1px solid var(--oad-line);
+}
+.type-info-title {
+  min-width: 0;
+  display: grid;
+}
+.type-info-title code {
+  font: 12px var(--oad-mono);
+}
+.type-info-desc {
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--oad-fg-2);
+  font-size: 13.5px;
+}
+.type-info-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 14px 14px;
+  border-top: 1px solid var(--oad-line);
+}
+.type-doc-raw {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 12.5px/1.55 var(--oad-mono);
+}
+/* SKILL.md 渲染出来的 HTML（oad-markdown 的 toHtml：.oad-content 里的标题、段落、列表、代码、表格） */
+.type-doc {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--oad-fg);
+  word-break: break-word;
+}
+.type-doc h1,
+.type-doc h2,
+.type-doc h3,
+.type-doc h4 {
+  margin: 16px 0 6px;
+  line-height: 1.3;
+  font-weight: 650;
+}
+.type-doc h1 {
+  font-size: 17px;
+}
+.type-doc h2 {
+  font-size: 15px;
+}
+.type-doc h3,
+.type-doc h4 {
+  font-size: 14px;
+}
+.type-doc p {
+  margin: 6px 0;
+}
+.type-doc ul,
+.type-doc ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.type-doc li > p {
+  margin: 2px 0;
+}
+.type-doc a {
+  color: var(--oad-link, var(--oad-accent));
+}
+.type-doc code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--oad-code-bg, var(--oad-bg-3));
+  font: 12.5px var(--oad-mono);
+}
+.type-doc pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--oad-code-bg, var(--oad-bg-2));
+  overflow-x: auto;
+}
+.type-doc pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.type-doc blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--oad-line-2);
+  color: var(--oad-fg-2);
+}
+.type-doc table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.type-doc th,
+.type-doc td {
+  padding: 4px 8px;
+  border: 1px solid var(--oad-line);
+  text-align: left;
+}
+.type-doc th p,
+.type-doc td p {
+  margin: 0;
+}
+.type-doc .oad-table {
+  overflow-x: auto;
+}
+.type-doc hr {
+  border: 0;
+  border-top: 1px solid var(--oad-line);
+  margin: 12px 0;
+}
+.type-doc img {
+  max-width: 100%;
+}
+
+/* ---------- 类型不可用 ---------- */
+.type-unavailable {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px;
+  text-align: center;
+}
+.type-unavailable h2 {
+  margin: 4px 0 0;
+  font-size: 17px;
+}
+.type-unavailable p {
+  max-width: 420px;
+  margin: 0 0 8px;
+}
+.type-unavailable-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--oad-bg-2);
+  border: 1px solid var(--oad-line);
+  opacity: 0.7;
+}

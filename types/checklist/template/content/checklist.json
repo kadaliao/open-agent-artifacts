@@ -1,0 +1,9 @@
+{
+  "title": "上线前检查",
+  "items": [
+    { "id": "notes", "text": "写好更新说明" },
+    { "id": "tests", "text": "所有测试都通过" },
+    { "id": "backup", "text": "备份数据库" },
+    { "id": "announce", "text": "通知团队上线时间" }
+  ]
+}

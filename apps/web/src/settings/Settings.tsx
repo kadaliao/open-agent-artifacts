@@ -8,13 +8,15 @@ import { uploader } from '../media'
 import type { PageStore } from '../store'
 import { t, type AppStrings } from '../strings'
 import { Shell } from './Shell'
+import TypesSettings from '../types/TypesSettings'
 import './settings.css'
 
-type Tab = 'profile' | 'workspace' | 'agents'
+type Tab = 'profile' | 'workspace' | 'agents' | 'types'
 const TABS: { id: Tab; label: keyof AppStrings }[] = [
   { id: 'profile', label: 'settingsProfile' },
   { id: 'workspace', label: 'settingsWorkspace' },
   { id: 'agents', label: 'agents' },
+  { id: 'types', label: 'typesTab' },
 ]
 
 const errText = (e: unknown) => (e instanceof ApiError && e.status === 404 ? t('error') + '（404）' : e instanceof Error ? e.message : String(e))
@@ -37,6 +39,7 @@ export default function SettingsPage({ store, me, onMe, sidebarCollapsed, onExpa
         </nav>
         {tab === 'profile' && <Profile store={store} me={me} onMe={onMe} />}
         {tab === 'workspace' && <WorkspaceSettings store={store} me={me} onMe={onMe} isAdmin={isAdmin} />}
+        {tab === 'types' && <TypesSettings store={store} isAdmin={isAdmin} />}
       </div>
       {tab === 'agents' && <AgentsPage store={store} canManage={ws?.role !== 'viewer'} />}
     </Shell>

@@ -1,9 +1,11 @@
-// 现成的适配器：网页用 createHttpAdapter（用看页面的人的会话调 /api/v1，docs/m1-contract.md §3、docs/m2-contract.md），
+// 现成的适配器：网页用 createHttpAdapter（用看页面的人的会话调 /api/v1，docs/m1-contract.md §3、docs/m2-contract.md、
+// docs/m3-contract.md §3 的 content），
 // 公开链接页面用 createShareAdapter（只读，匿名访客，§4「公开链接」）。
 // 服务器的形状见 crates/oad-server/src/{api,collab,artifacts,dbs}.rs、crates/oad-core/src/comments.rs。
 // 给页面的人不带邮箱：页面是 agent 写的、不可信的代码。
 import type {
   AgentRequest,
+  ContentFile,
   DatabaseSchema,
   DbRow,
   Peer,
@@ -16,7 +18,7 @@ import type {
   UploadedAsset,
 } from '../types.ts'
 import { AdapterError } from './errors.ts'
-import type { HostAdapter, PushedDbChange, PushedStateChange, RoomConnection, RoomEvent } from './host.ts'
+import type { HostAdapter, PushedDbChange, PushedStateChange, PushedVersion, RoomConnection, RoomEvent } from './host.ts'
 
 type Fetch = typeof fetch
 type Json = any // 服务器的 JSON，逐个字段转换
@@ -150,6 +152,11 @@ export function dbChangeFromEvent(e: Json): PushedDbChange {
   return c
 }
 
+/** 工作区 SSE 的 `artifact.version`（`{ page_id, seq, author }`）→ `host.pushVersion` 的参数 */
+export function versionChangeFromEvent(e: Json): PushedVersion {
+  return { version: Number(e?.seq ?? e?.version), by: toPerson(e?.author ?? e?.by) }
+}
+
 interface ReqOpts {
   /** 请求体是这个文件本身 */
   raw?: Blob
@@ -167,9 +174,11 @@ function failure(r: Response, text: string, current: (x: Json) => unknown = toEn
     j = null
   }
   const e = j?.error ?? j ?? {}
+  const obj = e && typeof e === 'object'
   return new AdapterError(String(e.code ?? ''), String(e.message ?? `HTTP ${r.status}`), {
     status: r.status,
-    current: e && typeof e === 'object' && 'current' in e ? (e.current ? current(e.current) : null) : undefined,
+    // 版本冲突（发新版本时 base_version 不是最新版）：current 是最新版本号
+    current: obj && 'current' in e ? (e.current ? current(e.current) : null) : obj && e.live_version != null ? Number(e.live_version) : undefined,
   })
 }
 
@@ -386,6 +395,8 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
   const row = (col: string, id: string) => `${rows(col)}/${enc(id)}`
   const withRev = (data: Record<string, unknown>, ifRev?: number) => (ifRev === undefined ? { data } : { data, if_rev: ifRev })
   const cur = { current: toRow }
+  // 作品里的路径：每一段单独编码（服务器的路由是 /files/{*path}）
+  const fileUrl = (path: string, version: number) => `${art}/files/${path.split('/').map(enc).join('/')}?version=${version}`
 
   // 工作区的数据库：标题属性的 key（查询结果里没有表结构，按库记着；取表结构时更新）
   const titleKeys = new Map<string, Promise<string | null>>()
@@ -579,6 +590,27 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
         .sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0))
         .slice(0, 50)
         .map(toRequest)
+    },
+
+    // ---- content（docs/m3-contract.md §3）：现有的读文件、文件清单、发新版本接口 ----
+    async contentRead(path, version) {
+      const r = await go(opts.fetch, api + fileUrl(path, version), { method: 'GET', credentials: 'include', headers: { accept: '*/*' } })
+      const text = await r.text()
+      if (!r.ok) throw failure(r, text)
+      return text
+    },
+    async contentList(version): Promise<ContentFile[]> {
+      const j = await req('GET', `${art}/files?version=${version}`)
+      return (j?.files ?? [])
+        .map((f: Json) => ({ path: String(f.path), size: Number(f.size ?? 0), mime: String(f.mime ?? '') }))
+        .sort((a: ContentFile, b: ContentFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    },
+    async contentSave(files, o) {
+      const body: Record<string, unknown> = { base_version: o.base, mode: 'patch', files: files.map((f) => ({ path: f.path, content: f.content })) }
+      if (o.remove?.length) body.remove = o.remove
+      if (o.label) body.label = o.label
+      const v = await req('POST', `${art}/versions`, body)
+      return { version: Number(v?.seq ?? v?.version) }
     },
 
     // ---- sample（§5） ----

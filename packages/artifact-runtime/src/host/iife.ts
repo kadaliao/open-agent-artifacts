@@ -3,7 +3,7 @@
 //   OaaHost.createArtifactHost({ iframe, channel, info, adapter: OaaHost.createShareAdapter({ shareToken }) })
 import { AdapterError } from './errors.ts'
 import { capabilityInfo, createArtifactHost, sanitizeFilename } from './host.ts'
-import { createHttpAdapter, createShareAdapter, dbChangeFromEvent, stateChangeFromEvent } from './http.ts'
+import { createHttpAdapter, createShareAdapter, dbChangeFromEvent, stateChangeFromEvent, versionChangeFromEvent } from './http.ts'
 
 ;(window as Window & { OaaHost?: unknown }).OaaHost = {
   createArtifactHost,
@@ -12,6 +12,7 @@ import { createHttpAdapter, createShareAdapter, dbChangeFromEvent, stateChangeFr
   capabilityInfo,
   stateChangeFromEvent,
   dbChangeFromEvent,
+  versionChangeFromEvent,
   sanitizeFilename,
   AdapterError,
 }
