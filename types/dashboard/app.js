@@ -106,9 +106,11 @@ async function main() {
     renderAll()
   })
   renderAll()
+  performance.mark?.('dash-shell') // 骨架画出来、能编辑了（数还在取）
   await refresh()
   app.removeAttribute('aria-busy')
   document.documentElement.dataset.dash = 'ready'
+  performance.mark?.('dash-ready') // 所有部件都算完
 }
 
 /** 公开链接：只读的内容 */

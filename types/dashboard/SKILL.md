@@ -129,8 +129,9 @@ Kind-specific fields:
   - `target`: `{ "value": 1200000, "label": "Monthly target" }`: a progress bar under the number.
   - `trend`: `{ "groupBy": "Close date", "bucket": "week", "points": 8 }`: sparkline of the same value per period.
 - `table`: without `groupBy`, the first `limit` rows (default 10) of the source, `columns`: property names (default:
-  the first 5 properties); the first column links to the row. With `groupBy`, one row per group with the value and
-  its share.
+  the first 5 properties); the first column links to the row. Put the order in `source.sort`
+  (`[{ "prop": "Close date", "dir": "desc" }]`). `format` applies to every number column, so give a money table
+  `{ "style": "currency", "currency": "CNY" }`. With `groupBy`, one row per group with the value and its share.
 - `text`: `text` (required, ≤ 10000), light Markdown: paragraphs, `- ` lists, `**bold**`, `*italic*`, `` `code` ``,
   `[links](https://…)`, `### headings`. For definitions, context and next steps; no `source`.
 

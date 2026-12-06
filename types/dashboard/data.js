@@ -218,8 +218,14 @@ export async function loadSource(srcs, source) {
     await s.open()
     if (s.state !== 'ready') return { state: s.state, info: { kind: 'database', id: s.id, name: s.title || '' }, error: s.error }
     const getterOf = (ref) => A.getter(s.schema, ref, { people: srcs.people })
-    const q = { view: source.view, filter: source.filter, sort: source.sort }
-    const { rows, truncated } = await s.rows(q)
+    // 按数字、日期排序的（表格“最大的 10 单”“最近成交”）在页面里排：和不排序的部件共用一次查询，
+    // 大库少翻一遍页。按文字、选项排的交给服务器（选项顺序、文字排序规则以服务器为准）。
+    const sorts = (Array.isArray(source.sort) ? source.sort : source.sort ? [source.sort] : []).filter(Boolean)
+    const local = sorts.length > 0 && sorts.every((x) => ['number', 'date'].includes(getterOf(x.prop)?.type))
+    const q = { view: source.view, filter: source.filter, sort: local ? undefined : source.sort }
+    let { rows, truncated } = await s.rows(q)
+    if (local && truncated) ({ rows, truncated } = await s.rows({ ...q, sort: source.sort })) // 没取全：排在前面的可能不在里面，还是让服务器排
+    else if (local) rows = A.sortRows(rows, sorts, getterOf)
     return {
       state: 'ready',
       rows,
