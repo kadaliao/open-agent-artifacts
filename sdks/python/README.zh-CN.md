@@ -79,6 +79,45 @@ async with oad.AsyncClient() as client:
         ...
 ```
 
+## 作品
+
+作品是一组文件（HTML、JS、图片……），有版本；里面的页面用 `window.oaa` 读写共享状态、数据行、看是谁在看等等（见 docs/zh/artifacts.md）。
+
+```python
+a = client.artifacts.create(ws, title="午饭投票", files=[{"path": "index.html", "content": "<h1>投票</h1>"}],
+                            capabilities={"state": {}})
+client.artifacts.edit(a.id, base_version=a.live_version, edits=[{"old_text": "投票", "new_text": "午饭投票"}])
+html = client.artifacts.files.get(a.id, "index.html")          # bytes
+for v in client.artifacts.versions.list(a.id):
+    print(v.seq, v.label)
+
+# 共享状态：if_rev=0 是“必须还不存在”；修订号对不上抛 ConflictError，带着现在的那条
+client.artifacts.state.set(a.id, "votes/alice", value={"choice": "面条"}, if_rev=0)
+try:
+    client.artifacts.state.set(a.id, "votes/alice", value={"choice": "米饭"}, if_rev=0)
+except oad.ConflictError as e:
+    print(e.details["current"]["rev"])                           # 1
+client.artifacts.state.get(a.id, "nope")                         # 键不存在时是 None
+
+# 从类型建：类型的模板加上你的内容
+c = client.artifacts.create(ws, type="checklist", title="上线清单")
+client.artifacts.import_(ws, pathlib.Path("site.zip"))           # zip，或者单个 HTML 文件
+```
+
+### 发布一个目录（CI）
+
+```python
+art = oad.publish_dir(client, "dist", title="周报")             # 新建（还可以给 type=、parent_id=、workspace=）
+art = oad.publish_dir(client, "dist", artifact_id=art.id, base_version=art.live_version, label=os.environ["GIT_SHA"])
+```
+
+- `.` 开头的文件和目录（`.git`、`.env`……）和符号链接不发。
+- html、css、js、json、svg、md……按 UTF-8 文本发，别的按 base64 发。
+- 单个文件超过 `max_file_size`（默认 100 MB）时抛 `oad.FileTooLargeError`（`e.path`、`e.size`、`e.limit`），什么都不发。
+- 更新要给 `base_version`；中间有人发过新版本时抛 `oad.ConflictError`，`e.details["live_version"]` 是最新版本号。
+- `mode="replace"`（默认）：目录就是作品的全部；`mode="patch"`：只加、只换文件。
+- `AsyncClient` 用 `oad.publish_dir_async(async_client, ...)`。
+
 ## 替用户调（宿主后端）
 
 宿主自己做登录，后端以当前用户的身份调 Open Agent Docs。服务器配 `OAD_AUTH=header` + `OAD_HEADER_SECRET`，或者 `OAD_AUTH=jwt` + `OAD_JWT_SECRET`：
@@ -214,7 +253,7 @@ except oad.NotFoundError as e:
 except oad.RateLimitError as e:
     time.sleep(e.retry_after or 1)
 except oad.APIError as e:                    # 服务器回的别的错误：e.status、e.code、e.message、e.request_id
-    ...
+    ...                                      # e.details：整个 `error` 对象（比如 version_conflict 的 live_version）
 except oad.APIConnectionError:               # 连不上（oad.APITimeoutError 是超时）
     ...
 ```
@@ -241,7 +280,7 @@ cd sdks/python
 uv venv .venv && uv pip install --python .venv/bin/python -e . pytest pytest-asyncio pyright
 python codegen/generate.py            # 改了 docs/openapi.json 或 sdks/operations.json 后重新生成（src/open_agent_docs/_generated/）
 python codegen/generate.py --check    # 生成的是不是最新的（tests/test_codegen.py 也会查）
-.venv/bin/python -m pytest            # 单元测试；设了 OAD_BINARY 还跑场景测试（tests/conformance，S1–S15）
+.venv/bin/python -m pytest            # 单元测试；设了 OAD_BINARY 还跑场景测试（tests/conformance，S1–S19）
 .venv/bin/pyright                     # 类型检查（strict）
 ```
 

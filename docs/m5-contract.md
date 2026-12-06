@@ -277,3 +277,37 @@ HTTP（新加的都进 OpenAPI）：
 ## 9. 实现时的调整
 
 （开发中填）
+
+### D-embed-sdk
+
+**运行时、宿主桥（`packages/artifact-runtime`）**
+
+- `resize` 照 §6：`ConnectInfo.autoHeight`，页面发 `{ event: 'resize', data: { height } }`（ResizeObserver 看 `<html>`，节流 100 ms，高度没变不发），运行时大版本仍是 `"1"`。宿主桥多了两个选项：`onResize(height)`（高度上限 1e6 px）、`onDownload({ blob, filename, mime })`（返回 `false` 表示宿主自己处理了，不再在宿主页面里下载）。网页的作品页不用这两个。
+- room 的关闭码：服务器用 4400–4499 关掉 room 时不再重连（和 y-websocket 一样；1006、4000、4500 之类照旧退避重连），给页面一条 room `error`（4404 → `not_found`、4403 → `forbidden`、4401 → `unauthorized`、4400 → `bad_request`，别的用 reason），再调适配器的新选项 `HttpAdapterOptions.onRoomClosed({ code, closeCode, reason })`。`roomClosedFor(closeCode, reason)` 也导出了。网页 `frame.tsx` 里临时包的 WebSocket 可以换成 `onRoomClosed`。**只用假 WebSocket 测过**（`test/http-m2.test.ts`），没对真服务器的 4404 测（共享调试版里不确定有没有 A 的改动）。
+- 宿主共用的代码放在 `src/host/embed.ts`，从 `@open-agent-docs/artifact-runtime/host` 导出：`ARTIFACT_SANDBOX`、`ARTIFACT_ALLOW`（iframe 的 sandbox、allow）、`hostInfoFromArtifact(artifact, { version, viewer, theme, lang })`（`GET /artifacts/{id}` 的结果 → 宿主桥的 `info`）、`pushWorkspaceEvent(host, artifactId, name, data)`（工作区 SSE 里这个作品的 state / db / 评论 / resync 推给宿主桥）。`<oaa-artifact>` 用它们；网页的 `frame.tsx` 没改成用它们（不是嵌入模式的改动），以后可以换。
+
+**`<oaa-artifact>`（`packages/elements`）**
+
+- 照 §6 做了。和约定不一样、多出来的：
+  - 事件的 detail：`oaa-ready { artifact, version, title }`、`oaa-version { artifact, version, by, followed }`（没跟着换也发）、`oaa-error { code, message, status?, error }`、`oaa-download { artifact, filename, mime, size, blob }`（可以 `preventDefault` 自己处理）。
+  - `follow="live"`：页面自己 `content.save` 出来的版本不换 iframe（页面里已经是新的）。
+  - 权限收回：SSE 的 `resync` 以后重新拉作品，404 就拆掉 iframe、报 `oaa-error`；room 被 4404 关掉也一样（`code: not_found`），两者前后脚到时只报一次。
+  - `lang` 不给时用编辑器的 `getLocale()`，不看 `<html lang>`（编辑器的 i18n 模块加载时会改 `<html lang>`）。
+  - `server` 也认 `base-url`（和别的元素一样）。
+- 体积（gzip）：元素入口 14.1 → 16.2 KB（+2.1 KB，大头是 client 里新加的作品方法），`<oaa-artifact>` 按需加载的块 12.9 KB；`runtime.js` 3.7 KB。
+- `base.ts` 公共的改动：`authFetch`、`errorBox` 改成 protected；加了三个可覆盖的钩子 `errorEvent`（默认 `oad-error`）、`errorCode`、`errorText`。现有元素的行为不变。
+- `?embed=1` 打开作品（真服务器测过：显示、投票、token 在 `#token=`）：`frame.tsx` 加了嵌入模式下 iframe 加载完发 `oad:ready`，宿主桥的请求 401 时也向宿主要 token（`oad:auth-required`）。没修、不只是嵌入模式的问题：
+  - 第一次打开作品（浏览器没缓存过页面种类）时先按文档预连了同步 WebSocket，服务器回 409、关闭原因 `not_a_document`，之后才按作品显示；
+  - `oad:navigate` 一开始的 title 是空的；
+  - `embed.ts` 的高度监听找的是 `.doc` / `.oad-db-page`，作品页不发 `oad:height`（§6 说网页的作品页不用 resize；要自适应高度用 `<oaa-artifact>`）。
+
+**SDK（`sdks/**`、`packages/client`）**
+
+- `operations.json` 照 §7 登记了 36 个接口（`handler`、`artifact_room`、`sample_artifact` 留在 skip）。命名表多了两样：
+  - `next_cursor`：翻页时下一页游标的字段名。`ArtifactList`、`RowList` 用的是 `cursor`，不是 `next_cursor`；
+  - `upload: "body"`：请求体就是文件（作品 import 的 zip / HTML、assets、`pages.import`）。
+  - 顶层 `any_json.fields`：`StateEntry.value`、`PutStateBody.value` 文档里是 `object`，其实是任意 JSON（数字、数组都行），生成器当任意 JSON。`Anchor.data`、`AgentNotification.anchor` 也是这种情况，没动（改了会变现有的生成类型）。
+- **openapi.json 的问题（给服务器那两路）**：`IntoParams` 的结构体没写 `#[into_params(parameter_in = Query)]`，一批查询参数被标成了 `in: path`：`artifacts.list` 的 sort / type / q / cursor / limit，`artifacts.import` 的 title / parent_id / type，`artifact_archive`、`artifact_ticket`、`list_artifact_files`、`get_artifact_file` 的 version，`upload_artifact_asset` 的 name，`list_artifact_rows` 的 where / order / limit / cursor，`delete_artifact_row`、`delete_artifact_state` 的 if_rev，`list_artifact_state` 的 prefix，`get_type`、`get_type_file`、`uninstall_type` 的 version。三个生成器把“路径模板里没有的 path 参数”当可选的查询参数，服务器改对以后生成结果不变。
+- 错误带上整个 `error` 对象：JS `ApiError.details`、Python `APIError.details`、Go `APIError.Details` + `Detail(key, &v)`、Rust `ApiError.details` + `detail::<T>(key)`（Rust 的是 `Box<Map>`：不然 `Error` 太大，clippy 报 `result_large_err`）。
+- `publish_dir` 四种语言：JS `publishDir(client, dir, o)`（`@open-agent-docs/client` 的 Node 入口）、Python `oad.publish_dir` / `publish_dir_async`、Go `client.PublishDir`、Rust `client.publish_dir(dir, PublishDirOptions)`。按扩展名分文本 / base64（扩展名表四份一样），单个文件默认上限 100 MB（和 `OAD_MAX_UPLOAD_MB` 默认一样），发新版本默认 `mode: replace`；发完再 `GET /artifacts/{id}` 返回作品（`publish` 只回版本）。超限的错误：JS `FileTooLargeError`、Python `oad.FileTooLargeError`、Go `*oad.FileTooLargeError`、Rust `Error::FileTooLarge`（Rust 另加了 `Error::Io`）。
+- 其它：`types.install` 只有 JS 能直接传 zip，Python / Go / Rust 走 `{ url }`（文档里请求体只声明了 JSON）；Python 的 `artifacts.import` 叫 `import_`，`artifacts.rows.insert` 的路径参数叫 `artifact_id`（和请求体的 `id` 撞名）；Go 生成器支持了字符串枚举的查询参数（`pages.export` 的 `format`）；Rust 的请求体类型可以是运行时的字符串（`Spec::raw` 收 `Cow`）。

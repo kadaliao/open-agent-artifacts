@@ -2,13 +2,26 @@
 // 服务器从哪来：设了 OAD_BINARY 就用它起子进程（S1 优先进程内的 @open-agent-docs/server）；没设就用进程内的；都没有就跳过（S10、S11、S14 不要服务器，照常跑）。
 //   OAD_BINARY=target/debug/open-agent-docs pnpm --filter @open-agent-docs/client test conformance
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createClient, embedUrl, isNotFound, isRateLimited, isUnauthorized, signJwt, verifyWebhook, WebhookVerificationError, type OadClient } from '../src/node.ts'
+import {
+  createClient,
+  embedUrl,
+  FileTooLargeError,
+  isConflict,
+  isNotFound,
+  isRateLimited,
+  isUnauthorized,
+  publishDir,
+  signJwt,
+  verifyWebhook,
+  WebhookVerificationError,
+  type OadClient,
+} from '../src/node.ts'
 
 const vectors = JSON.parse(readFileSync(new URL('../../../sdks/conformance/vectors.json', import.meta.url), 'utf8'))
 const BINARY = process.env.OAD_BINARY
@@ -263,6 +276,99 @@ describe.skipIf(!HAVE_SERVER)('统一测试：要服务器的场景', () => {
       if (typeof r?.html !== 'string') return ctx.skip('服务器还不支持 format=html（W-WEB 加上以后这条会跑）')
       expect(r.html).toContain('<h1')
       expect(r.html).not.toContain('<script')
+    }))
+
+  it('S16 作品：发布，按 old_text 改出 v2；用旧的 base_version 再改是 409，带 live_version', () =>
+    withServer(header, async (s) => {
+      const u = userClient(s)
+      const ws = await u.defaultWorkspace()
+      const a = await u.createArtifact(ws, { title: '投票', files: [{ path: 'index.html', content: '<!doctype html><h1>第一版</h1>' }] })
+      expect(a.live_version).toBe(1)
+      const v2 = await u.editArtifact(a.id, { base_version: 1, edits: [{ old_text: '第一版', new_text: '第二版' }] })
+      expect(v2.seq).toBe(2)
+      expect(await (await u.artifactFile(a.id, 'index.html')).text()).toContain('第二版')
+      expect((await u.artifactVersions(a.id)).map((v) => v.seq)).toEqual([2, 1])
+      const e = await u.editArtifact(a.id, { base_version: 1, edits: [{ old_text: '第二版', new_text: '第三版' }] }).catch((x) => x)
+      expect(isConflict(e)).toBe(true)
+      expect(e.code).toBe('version_conflict')
+      expect(e.details.live_version).toBe(2)
+    }))
+
+  it('S17 共享状态：带 rev 写；对不上是 409，拿到现在的那条（current）', () =>
+    withServer(header, async (s) => {
+      const u = userClient(s)
+      const ws = await u.defaultWorkspace()
+      const a = await u.createArtifact(ws, { title: '状态', files: [{ path: 'index.html', content: '<p>x</p>' }], capabilities: { state: {} } })
+      const e1 = await u.setArtifactState(a.id, 'votes/alice', { value: { choice: 'A' }, if_rev: 0 })
+      expect(e1.rev).toBe(1)
+      const c = await u.setArtifactState(a.id, 'votes/alice', { value: { choice: 'B' }, if_rev: 0 }).catch((x) => x)
+      expect(isConflict(c)).toBe(true)
+      expect(c.code).toBe('rev_conflict')
+      expect((c.details.current as { rev: number; value: unknown }).rev).toBe(1)
+      expect((c.details.current as { value: unknown }).value).toEqual({ choice: 'A' })
+      expect((await u.setArtifactState(a.id, 'votes/alice', { value: { choice: 'B' }, if_rev: 1 })).rev).toBe(2)
+      await u.setArtifactState(a.id, 'count', { value: 3 })
+      expect((await u.getArtifactState(a.id, 'count'))?.value).toBe(3)
+      expect(await u.getArtifactState(a.id, 'nope')).toBeNull()
+      expect((await u.artifactState(a.id, 'votes/')).map((x) => [x.key, x.value])).toEqual([['votes/alice', { choice: 'B' }]])
+    }))
+
+  it('S18 从类型建作品：内置的 checklist，作品带类型、内容文件在 content/ 下', () =>
+    withServer(header, async (s) => {
+      const u = userClient(s)
+      const ws = await u.defaultWorkspace()
+      const types = await u.types(ws)
+      expect(types.some((t) => t.id === 'checklist')).toBe(true)
+      const a = await u.createArtifact(ws, { type: 'checklist', title: '上线清单' })
+      expect(a.type_id).toBe('checklist')
+      expect(a.title).toBe('上线清单')
+      const files = await u.artifactFiles(a.id)
+      expect(files.files.length).toBeGreaterThan(0)
+      expect(files.files.every((f) => f.path.startsWith('content/'))).toBe(true)
+    }))
+
+  it('S19 publishDir：跳过 . 开头的，文本和二进制都对；带 base_version 发新版本（replace），冲突时带 live_version；太大的文件不发', () =>
+    withServer(header, async (s) => {
+      const u = userClient(s)
+      const dir = mkdtempSync(join(tmpdir(), 'oad-conf-dir-'))
+      try {
+        const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe])
+        mkdirSync(join(dir, 'js'))
+        mkdirSync(join(dir, '.git'))
+        writeFileSync(join(dir, 'index.html'), '<!doctype html><title>目录发布</title><h1>第一版</h1>')
+        writeFileSync(join(dir, 'js/app.js'), 'console.log("你好")')
+        writeFileSync(join(dir, 'logo.png'), png)
+        writeFileSync(join(dir, '.env'), 'SECRET=1')
+        writeFileSync(join(dir, '.git/config'), 'x')
+        const a = await publishDir(u, dir, { label: 'ci' })
+        expect(a.title).toBe('目录发布')
+        expect(a.live_version).toBe(1)
+        expect((await u.artifactFiles(a.id)).files.map((f) => f.path)).toEqual(['index.html', 'js/app.js', 'logo.png'])
+        expect(Buffer.from(await (await u.artifactFile(a.id, 'logo.png')).arrayBuffer()).equals(png)).toBe(true)
+        expect(await (await u.artifactFile(a.id, 'js/app.js')).text()).toBe('console.log("你好")')
+        // 改一个、删一个，发新版本
+        writeFileSync(join(dir, 'index.html'), '<!doctype html><title>目录发布</title><h1>第二版</h1>')
+        rmSync(join(dir, 'js'), { recursive: true })
+        const b = await publishDir(u, dir, { artifactId: a.id, baseVersion: 1 })
+        expect(b.live_version).toBe(2)
+        expect((await u.artifactFiles(a.id)).files.map((f) => f.path)).toEqual(['index.html', 'logo.png'])
+        const e = await publishDir(u, dir, { artifactId: a.id, baseVersion: 1 }).catch((x) => x)
+        expect(isConflict(e)).toBe(true)
+        expect(e.details.live_version).toBe(2)
+        // 新建时给类型、标题：目录里只有类型的内容文件
+        const tdir = join(dir, '.typed')
+        mkdirSync(join(tdir, 'content'), { recursive: true })
+        writeFileSync(join(tdir, 'content/checklist.json'), JSON.stringify({ title: '发布', items: [{ id: 'a', text: '打标签' }] }))
+        const t = await publishDir(u, tdir, { type: 'checklist', title: 'CI 清单' })
+        expect([t.type_id, t.title]).toEqual(['checklist', 'CI 清单'])
+        expect(JSON.parse(await (await u.artifactFile(t.id, 'content/checklist.json')).text()).items[0].text).toBe('打标签')
+        // 太大的文件：不发请求
+        const big = await publishDir(u, dir, { maxFileSize: 10 }).catch((x) => x)
+        expect(big).toBeInstanceOf(FileTooLargeError)
+        expect(big.path).toBe('index.html')
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
     }))
 
   it('S15 文件：上传 hello，下载回来字节一样', () =>

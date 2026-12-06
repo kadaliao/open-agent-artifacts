@@ -16,5 +16,24 @@ if (!w.oaa) {
     dark: window.matchMedia?.('(prefers-color-scheme: dark)'),
     language: navigator.language,
     base: root ? root[1] : document.baseURI,
+    // 宿主要 autoHeight 时才开始看（M5）
+    size:
+      typeof ResizeObserver === 'function'
+        ? {
+            // 看 <html>；页面写了 html { height: 100% } 时 <html> 不变，内容长了要看 <body>
+            observe(cb) {
+              const ro = new ResizeObserver(cb)
+              ro.observe(document.documentElement)
+              const body = () => document.body && ro.observe(document.body)
+              if (document.body) body()
+              else document.addEventListener('DOMContentLoaded', body)
+            },
+            // 内容比 iframe 高：scrollHeight；矮：<html> 自己的高度（scrollHeight 不会小于 iframe，缩不回去）
+            height() {
+              const d = document.documentElement
+              return d.scrollHeight > d.clientHeight ? d.scrollHeight : d.getBoundingClientRect().height
+            },
+          }
+        : null,
   })
 }

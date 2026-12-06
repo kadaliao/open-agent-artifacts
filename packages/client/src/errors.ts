@@ -6,16 +6,22 @@ export class ApiError extends Error {
   retryAfter?: number
   /** 服务器给的请求 id（X-Request-Id），报问题时带上 */
   requestId?: string
+  /**
+   * 响应里整个 `error` 对象（code、message 之外的字段也在）：作品发版本冲突时 `details.live_version` 是最新版本号，
+   * 共享状态的修订号对不上时 `details.current` 是现在的那条。不是 JSON 时是空对象。
+   */
+  details: Record<string, unknown> = {}
   constructor(
     public status: number,
     public code: string,
     message: string,
-    extra: { retryAfter?: number; requestId?: string } = {},
+    extra: { retryAfter?: number; requestId?: string; details?: Record<string, unknown> } = {},
   ) {
     super(message)
     this.name = 'ApiError'
     if (extra.retryAfter !== undefined) this.retryAfter = extra.retryAfter
     if (extra.requestId !== undefined) this.requestId = extra.requestId
+    if (extra.details) this.details = extra.details
   }
 }
 
@@ -65,15 +71,18 @@ export function parseRetryAfter(v: string | null | undefined, now = Date.now()):
 export async function errorFrom(r: Response): Promise<ApiError> {
   let code = 'http_' + r.status
   let message = r.statusText
+  let details: Record<string, unknown> | undefined
   try {
     const j = await r.json()
     code = j?.error?.code ?? code
     message = j?.error?.message ?? message
+    if (j?.error && typeof j.error === 'object' && !Array.isArray(j.error)) details = j.error
   } catch {
     /* 不是 JSON */
   }
   return new ApiError(r.status, code, message, {
     retryAfter: parseRetryAfter(r.headers.get('retry-after')),
     requestId: r.headers.get('x-request-id') ?? undefined,
+    details,
   })
 }

@@ -1,6 +1,6 @@
 package oad
 
-// 统一测试的场景 S1–S15（docs/sdk-contract.md §14）。要服务器二进制：设 OAD_BINARY，没设就跳过（S10、S11、S14 不用二进制，照常跑）。
+// 统一测试的场景 S1–S19（docs/sdk-contract.md §14）。要服务器二进制：设 OAD_BINARY，没设就跳过（S10、S11、S14 不用二进制，照常跑）。
 //
 //	OAD_BINARY=/path/to/open-agent-docs go test ./... -run Conformance
 
@@ -12,6 +12,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -414,5 +416,212 @@ func TestConformanceS15Files(t *testing.T) {
 	got := must(io.ReadAll(rc))
 	if string(got) != "hello" {
 		t.Fatalf("下载的 = %q", got)
+	}
+}
+
+// readAll 下载的正文读成字符串。
+func readAll(t *testing.T, rc io.ReadCloser, err error) string {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func filePaths(l *ArtifactFileList) []string {
+	var out []string
+	for _, f := range l.Files {
+		out = append(out, f.Path)
+	}
+	return out
+}
+
+func TestConformanceS16ArtifactEdit(t *testing.T) {
+	t.Parallel()
+	defer catch(t)
+	_, u := headerUser(t, "u16")
+	ctx := ctxT(t)
+	ws := must(u.DefaultWorkspace(ctx))
+	a := must(u.Artifacts.Create(ctx, ws, ArtifactsCreateParams{
+		Title: Some("投票"),
+		Files: Some([]FileInput{{Path: "index.html", Content: Some("<!doctype html><h1>第一版</h1>")}}),
+	}))
+	if a.LiveVersion != 1 {
+		t.Fatalf("live_version = %d", a.LiveVersion)
+	}
+	v2 := must(u.Artifacts.Edit(ctx, a.ID, ArtifactsEditParams{BaseVersion: 1, Edits: []TextEdit{{OldText: "第一版", NewText: "第二版"}}}))
+	if v2.Seq != 2 {
+		t.Fatalf("seq = %d", v2.Seq)
+	}
+	rc, err := u.Artifacts.Files.Get(ctx, a.ID, "index.html", ArtifactsFilesGetParams{})
+	if got := readAll(t, rc, err); !strings.Contains(got, "第二版") {
+		t.Fatalf("index.html = %q", got)
+	}
+	var seqs []int64
+	for _, v := range must(u.Artifacts.Versions.List(ctx, a.ID)) {
+		seqs = append(seqs, v.Seq)
+	}
+	if !reflect.DeepEqual(seqs, []int64{2, 1}) {
+		t.Fatalf("versions = %v", seqs)
+	}
+	_, err = u.Artifacts.Edit(ctx, a.ID, ArtifactsEditParams{BaseVersion: 1, Edits: []TextEdit{{OldText: "第二版", NewText: "第三版"}}})
+	var ae *APIError
+	if !errors.As(err, &ae) || !errors.Is(err, ErrConflict) || ae.Code != "version_conflict" {
+		t.Fatalf("err = %v", err)
+	}
+	var live int64
+	if !ae.Detail("live_version", &live) || live != 2 {
+		t.Fatalf("live_version = %d", live)
+	}
+}
+
+func TestConformanceS17ArtifactState(t *testing.T) {
+	t.Parallel()
+	defer catch(t)
+	_, u := headerUser(t, "u17")
+	ctx := ctxT(t)
+	ws := must(u.DefaultWorkspace(ctx))
+	a := must(u.Artifacts.Create(ctx, ws, ArtifactsCreateParams{
+		Title:        Some("状态"),
+		Files:        Some([]FileInput{{Path: "index.html", Content: Some("<p>x</p>")}}),
+		Capabilities: Some(map[string]any{"state": map[string]any{}}),
+	}))
+	e := must(u.Artifacts.State.Set(ctx, a.ID, "votes/alice", ArtifactsStateSetParams{Value: map[string]any{"choice": "A"}, IfRev: Some[int64](0)}))
+	if e.Rev != 1 {
+		t.Fatalf("rev = %d", e.Rev)
+	}
+	_, err := u.Artifacts.State.Set(ctx, a.ID, "votes/alice", ArtifactsStateSetParams{Value: map[string]any{"choice": "B"}, IfRev: Some[int64](0)})
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Code != "rev_conflict" {
+		t.Fatalf("err = %v", err)
+	}
+	var cur StateEntry
+	if !ae.Detail("current", &cur) || cur.Rev != 1 || !reflect.DeepEqual(cur.Value, map[string]any{"choice": "A"}) {
+		t.Fatalf("current = %+v", cur)
+	}
+	if e := must(u.Artifacts.State.Set(ctx, a.ID, "votes/alice", ArtifactsStateSetParams{Value: map[string]any{"choice": "B"}, IfRev: Some[int64](1)})); e.Rev != 2 {
+		t.Fatalf("rev = %d", e.Rev)
+	}
+	must(u.Artifacts.State.Set(ctx, a.ID, "count", ArtifactsStateSetParams{Value: 3}))
+	if got := must(u.Artifacts.State.Get(ctx, a.ID, "count")); got == nil || got.Value != float64(3) {
+		t.Fatalf("count = %+v", got)
+	}
+	if got := must(u.Artifacts.State.Get(ctx, a.ID, "nope")); got != nil {
+		t.Fatalf("nope = %+v", got)
+	}
+	list := must(u.Artifacts.State.List(ctx, a.ID, ArtifactsStateListParams{Prefix: "votes/"}))
+	if len(list) != 1 || list[0].Key != "votes/alice" || !reflect.DeepEqual(list[0].Value, map[string]any{"choice": "B"}) {
+		t.Fatalf("list = %+v", list)
+	}
+}
+
+func TestConformanceS18ArtifactFromType(t *testing.T) {
+	t.Parallel()
+	defer catch(t)
+	_, u := headerUser(t, "u18")
+	ctx := ctxT(t)
+	ws := must(u.DefaultWorkspace(ctx))
+	found := false
+	for _, ty := range must(u.Types.List(ctx, ws)) {
+		found = found || ty.ID == "checklist"
+	}
+	if !found {
+		t.Fatal("没有 checklist 类型")
+	}
+	a := must(u.Artifacts.Create(ctx, ws, ArtifactsCreateParams{Type: Some("checklist"), Title: Some("上线清单")}))
+	if a.TypeID.Value() != "checklist" || a.Title != "上线清单" {
+		t.Fatalf("type_id = %v, title = %q", a.TypeID, a.Title)
+	}
+	paths := filePaths(must(u.Artifacts.Files.List(ctx, a.ID, ArtifactsFilesListParams{})))
+	if len(paths) == 0 {
+		t.Fatal("没有文件")
+	}
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "content/") {
+			t.Fatalf("文件 %s 不在 content/ 下", p)
+		}
+	}
+}
+
+func TestConformanceS19PublishDir(t *testing.T) {
+	t.Parallel()
+	defer catch(t)
+	_, u := headerUser(t, "u19")
+	ctx := ctxT(t)
+	d := filepath.Join(t.TempDir(), "site")
+	png := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF, 0xFE}
+	write := func(p string, b []byte) {
+		full := filepath.Join(d, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("index.html", []byte("<!doctype html><title>目录发布</title><h1>第一版</h1>"))
+	write("js/app.js", []byte(`console.log("你好")`))
+	write("logo.png", png)
+	write(".env", []byte("SECRET=1"))
+	write(".git/config", []byte("x"))
+	a := must(u.PublishDir(ctx, d, PublishDirParams{Label: "ci"}))
+	if a.Title != "目录发布" || a.LiveVersion != 1 {
+		t.Fatalf("title = %q, live_version = %d", a.Title, a.LiveVersion)
+	}
+	if got := filePaths(must(u.Artifacts.Files.List(ctx, a.ID, ArtifactsFilesListParams{}))); !reflect.DeepEqual(got, []string{"index.html", "js/app.js", "logo.png"}) {
+		t.Fatalf("files = %v", got)
+	}
+	rc, err := u.Artifacts.Files.Get(ctx, a.ID, "logo.png", ArtifactsFilesGetParams{})
+	if got := readAll(t, rc, err); got != string(png) {
+		t.Fatalf("logo.png = %x", got)
+	}
+	rc, err = u.Artifacts.Files.Get(ctx, a.ID, "js/app.js", ArtifactsFilesGetParams{})
+	if got := readAll(t, rc, err); got != `console.log("你好")` {
+		t.Fatalf("app.js = %q", got)
+	}
+	// 改一个、删一个，发新版本（replace）
+	write("index.html", []byte("<!doctype html><title>目录发布</title><h1>第二版</h1>"))
+	if err := os.RemoveAll(filepath.Join(d, "js")); err != nil {
+		t.Fatal(err)
+	}
+	b := must(u.PublishDir(ctx, d, PublishDirParams{ArtifactID: a.ID, BaseVersion: 1}))
+	if b.LiveVersion != 2 {
+		t.Fatalf("live_version = %d", b.LiveVersion)
+	}
+	if got := filePaths(must(u.Artifacts.Files.List(ctx, a.ID, ArtifactsFilesListParams{}))); !reflect.DeepEqual(got, []string{"index.html", "logo.png"}) {
+		t.Fatalf("files = %v", got)
+	}
+	_, err = u.PublishDir(ctx, d, PublishDirParams{ArtifactID: a.ID, BaseVersion: 1})
+	var ae *APIError
+	var live int64
+	if !errors.As(err, &ae) || !ae.Detail("live_version", &live) || live != 2 {
+		t.Fatalf("err = %v", err)
+	}
+	// 新建时给类型、标题：目录里只有类型的内容文件
+	typed := filepath.Join(t.TempDir(), "typed")
+	if err := os.MkdirAll(filepath.Join(typed, "content"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(typed, "content", "checklist.json"), []byte(`{"title":"发布","items":[{"id":"a","text":"打标签"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := must(u.PublishDir(ctx, typed, PublishDirParams{Type: "checklist", Title: "CI 清单"}))
+	if c.TypeID.Value() != "checklist" || c.Title != "CI 清单" {
+		t.Fatalf("type_id = %v, title = %q", c.TypeID, c.Title)
+	}
+	rc, err = u.Artifacts.Files.Get(ctx, c.ID, "content/checklist.json", ArtifactsFilesGetParams{})
+	if got := readAll(t, rc, err); !strings.Contains(got, "打标签") {
+		t.Fatalf("checklist.json = %q", got)
+	}
+	// 太大的文件：不发请求
+	_, err = u.PublishDir(ctx, d, PublishDirParams{MaxFileSize: 10})
+	var big *FileTooLargeError
+	if !errors.As(err, &big) || big.Path != "index.html" {
+		t.Fatalf("err = %v", err)
 	}
 }

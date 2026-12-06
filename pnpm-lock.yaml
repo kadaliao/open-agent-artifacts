@@ -340,6 +340,9 @@ importers:
 
   packages/elements:
     devDependencies:
+      '@open-agent-docs/artifact-runtime':
+        specifier: workspace:*
+        version: link:../artifact-runtime
       '@open-agent-docs/client':
         specifier: workspace:*
         version: link:../client

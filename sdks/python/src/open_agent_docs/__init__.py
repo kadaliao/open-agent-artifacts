@@ -13,6 +13,7 @@ page = client.pages.create(ws, title="周报", markdown="# 本周\\n\\n正文")
 - workspaces.events、agent.notifications.stream：事件流
 - verify_webhook、sign_jwt、embed_url：webhook 验签、签 JWT、嵌入地址
 - start：本地起服务器
+- publish_dir：把一个目录发布成作品（CI 用）
 - 模型（Page、Content……）都在这里，也在 open_agent_docs.types
 """
 from ._base_client import SyncAPIClient, AsyncAPIClient
@@ -40,6 +41,7 @@ from ._generated.models import *  # noqa: F403
 from ._generated import models as _models
 from ._models import BaseModel
 from ._pagination import AsyncCursorPage, AsyncPaginator, CursorPage
+from ._publish import FileTooLargeError, publish_dir, publish_dir_async, read_artifact_dir
 from ._server import Server, start
 from ._sse import AsyncEventStream, Event, EventStream
 from ._types import NOT_GIVEN, NotGiven
@@ -66,6 +68,10 @@ __all__ = [
     "sign_jwt",
     "embed_url",
     "verify_webhook",
+    "publish_dir",
+    "publish_dir_async",
+    "read_artifact_dir",
+    "FileTooLargeError",
     "OADError",
     "ConfigurationError",
     "WebhookVerificationError",

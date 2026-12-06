@@ -3,7 +3,9 @@
 //   const admin = createClient({ baseUrl, headerSecret: process.env.OAD_HEADER_SECRET })   // 或 jwtSecret
 //   const u = admin.withUser('u-42', { name: '王小明' })                                  // 替这个用户调
 //   const note = verifyWebhook(secret, req.headers, rawBody)                              // Agent 的 webhook 验签
+//   const art = await publishDir(client, './dist', { title: '周报' })                       // 把目录发布成作品（CI 用）
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { createClient as createCore, type ClientOptions, type ClientPlugins, type OadClient } from './core.ts'
 import type { AgentNotification } from './types.ts'
 
@@ -92,6 +94,112 @@ export function verifyWebhook(secret: string, headers: HeaderBag, body: string |
   } catch {
     throw new WebhookVerificationError('malformed', '正文不是 JSON')
   }
+}
+
+// ---------- 把一个目录发布成作品（CI 用，docs/m5-contract.md §7） ----------
+
+/** 按扩展名算文本的类型：这些按 UTF-8 发 content，别的按 base64 发 content_base64（服务器也按扩展名定 mime） */
+export const TEXT_EXTENSIONS = new Set([
+  'html', 'htm', 'css', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'json', 'map', 'webmanifest',
+  'txt', 'md', 'csv', 'tsv', 'svg', 'xml', 'yaml', 'yml', 'toml',
+])
+
+/** 单个文件默认最多多大（字节）：和服务器的 OAD_MAX_UPLOAD_MB 默认值一样，100 MB */
+export const DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
+
+/** publishDir 时有个文件太大（没发请求） */
+export class FileTooLargeError extends Error {
+  constructor(
+    public path: string,
+    public size: number,
+    public limit: number,
+  ) {
+    super(`${path} 有 ${(size / 1048576).toFixed(1)} MB，超过了单个文件的上限 ${(limit / 1048576).toFixed(1)} MB（maxFileSize）`)
+    this.name = 'FileTooLargeError'
+  }
+}
+
+export interface PublishDirOptions {
+  /** 发新版本到这个作品；不给就新建 */
+  artifactId?: string
+  /** 发新版本时必填：基于哪一版（要是最新版，不然 409 version_conflict，ApiError.details.live_version 是最新版本号） */
+  baseVersion?: number
+  /** 新建时：建在哪个工作区（不给用 defaultWorkspace()） */
+  workspace?: string
+  /** 新建时：从这个类型建（目录里的文件盖在类型的模板上，要在类型的 content.root 下） */
+  type?: string
+  /** 新建时的标题；不给用 index.html 的 <title>（类型作品用类型的名字） */
+  title?: string
+  /** 新建时放在哪个页面下 */
+  parentId?: string
+  /** 版本标签 */
+  label?: string
+  /** 同时换掉能力声明 */
+  capabilities?: Record<string, unknown> | string[]
+  /** 发新版本时：replace（默认，目录里没有的文件删掉）或 patch（只加、改，不删） */
+  mode?: 'replace' | 'patch'
+  /** 单个文件最多多大（字节，默认 100 MB）；超了抛 FileTooLargeError，不发请求 */
+  maxFileSize?: number
+}
+
+/** 目录里要发的文件：跳过 . 开头的文件和目录、符号链接；路径用 /，按路径排 */
+export function readArtifactDir(dir: string, maxFileSize = DEFAULT_MAX_FILE_SIZE): { path: string; content?: string; content_base64?: string }[] {
+  const out: { path: string; content?: string; content_base64?: string }[] = []
+  const walk = (abs: string, rel: string) => {
+    for (const e of readdirSync(abs, { withFileTypes: true })) {
+      if (e.name.startsWith('.')) continue
+      const a = abs + '/' + e.name
+      const r = rel ? rel + '/' + e.name : e.name
+      if (e.isDirectory()) walk(a, r)
+      else if (e.isFile()) {
+        const size = statSync(a).size
+        if (size > maxFileSize) throw new FileTooLargeError(r, size, maxFileSize)
+        const data = readFileSync(a)
+        const ext = e.name.includes('.') ? e.name.slice(e.name.lastIndexOf('.') + 1).toLowerCase() : ''
+        let text: string | null = null
+        if (TEXT_EXTENSIONS.has(ext)) {
+          try {
+            text = new TextDecoder('utf-8', { fatal: true }).decode(data)
+          } catch {
+            text = null // 扩展名像文本、内容不是 UTF-8：按二进制发
+          }
+        }
+        out.push(text !== null ? { path: r, content: text } : { path: r, content_base64: data.toString('base64') })
+      }
+    }
+  }
+  walk(dir.replace(/\/+$/, '') || '/', '')
+  return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
+}
+
+/**
+ * 把一个目录发布成作品（给 CI 用）：不给 artifactId 就新建，给了就带 baseVersion 发新版本（默认 replace：目录就是作品的全部）。
+ * 跳过 . 开头的文件和目录；按扩展名分文本和二进制；单个文件超过 maxFileSize 抛 FileTooLargeError。返回发布后的作品（version 是新的那一版）。
+ */
+export async function publishDir(client: OadClient, dir: string, o: PublishDirOptions = {}): Promise<import('./types.ts').Artifact> {
+  const files = readArtifactDir(dir, o.maxFileSize)
+  if (!files.length) throw new Error(`${dir} 里没有要发布的文件（. 开头的不算）`)
+  const caps = o.capabilities as Record<string, never> | undefined
+  if (!o.artifactId) {
+    const ws = o.workspace ?? (await client.defaultWorkspace())
+    return client.createArtifact(ws, {
+      files,
+      ...(o.type !== undefined ? { type: o.type } : {}),
+      ...(o.title !== undefined ? { title: o.title } : {}),
+      ...(o.parentId !== undefined ? { parent_id: o.parentId } : {}),
+      ...(o.label !== undefined ? { label: o.label } : {}),
+      ...(caps !== undefined ? { capabilities: caps } : {}),
+    })
+  }
+  if (o.baseVersion === undefined) throw new Error('publishDir 发新版本要给 baseVersion（作品现在的 live_version）')
+  await client.publishArtifact(o.artifactId, {
+    base_version: o.baseVersion,
+    files,
+    mode: o.mode ?? 'replace',
+    ...(o.label !== undefined ? { label: o.label } : {}),
+    ...(caps !== undefined ? { capabilities: caps } : {}),
+  })
+  return client.artifact(o.artifactId)
 }
 
 // ---------- 替用户调 ----------

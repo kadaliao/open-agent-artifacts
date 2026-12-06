@@ -18,7 +18,7 @@ for (const [path, item] of Object.entries(spec.paths)) {
   }
 }
 
-const KEYS = new Set(['name', 'unwrap', 'paginate', 'null_on_404', 'sse', 'upload', 'download', 'js'])
+const KEYS = new Set(['name', 'unwrap', 'paginate', 'next_cursor', 'null_on_404', 'sse', 'upload', 'download', 'js'])
 const names = new Map()
 const jsNames = new Map()
 for (const [id, e] of Object.entries(table.operations)) {
@@ -44,14 +44,28 @@ for (const [id, e] of Object.entries(table.operations)) {
   for (const k of ['unwrap', 'paginate']) {
     if (e[k] && !(e[k] in props)) errors.push(`${id}：${k} 的字段 ${e[k]} 不在响应里（有 ${Object.keys(props).join(', ')}）`)
   }
-  if (e.paginate && !('next_cursor' in props)) errors.push(`${id}：paginate 但响应里没有 next_cursor`)
+  // 下一页的游标默认在 next_cursor；作品列表这些叫 cursor 的用 "next_cursor": "cursor" 说明
+  const next = e.next_cursor ?? 'next_cursor'
+  if (e.next_cursor !== undefined && !e.paginate) errors.push(`${id}：next_cursor 只能和 paginate 一起用`)
+  if (e.paginate && !(next in props)) errors.push(`${id}：paginate 但响应里没有 ${next}`)
   if (e.paginate && !(o.op.parameters ?? []).some((p) => p.name === 'cursor')) errors.push(`${id}：paginate 但没有 cursor 参数`)
   if (e.sse && !resp[ok]?.content?.['text/event-stream']) errors.push(`${id}：sse 但响应不是 text/event-stream`)
   if (e.sse && !['workspace', 'agent'].includes(e.sse)) errors.push(`${id}：sse 只能是 workspace / agent`)
-  if (e.upload && !['file', 'csv'].includes(e.upload)) errors.push(`${id}：upload 只能是 file / csv`)
+  // file：文件（multipart 的 file 字段或原始正文加 X-Filename）；csv：text/csv 正文；body：原始正文，Content-Type 由调用的人给
+  if (e.upload && !['file', 'csv', 'body'].includes(e.upload)) errors.push(`${id}：upload 只能是 file / csv / body`)
+  if (e.upload === 'body' && !Object.keys(o.op.requestBody?.content ?? {}).some((t) => t !== 'application/json'))
+    errors.push(`${id}：upload body 但请求体只收 JSON`)
+  if (e.download && ok && resp[ok].content?.['application/json']) errors.push(`${id}：download 但响应是 JSON`)
 }
 for (const n of names.keys()) {
   for (const m of names.keys()) if (m.startsWith(n + '.')) errors.push(`${n} 是方法，又是 ${m} 的前缀`)
+}
+// any_json：文档写成 object、其实是任意 JSON 的字段（模型.字段）
+for (const f of table.any_json?.fields ?? []) {
+  const [m, k] = f.split('.')
+  const p = spec.components.schemas[m]?.properties?.[k]
+  if (!p) errors.push(`any_json 的 ${f} 在 openapi.json 里没有`)
+  else if (p.$ref || p.properties) errors.push(`any_json 的 ${f} 有具体的结构，不是任意 JSON`)
 }
 for (const id of Object.keys(table.skip)) if (!ids.has(id)) errors.push(`skip 里的 ${id} 在 openapi.json 里没有`)
 for (const id of ids.keys()) if (!(id in table.operations) && !(id in table.skip)) errors.push(`openapi.json 的 ${id} 没在 sdks/operations.json 里起名字`)

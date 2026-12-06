@@ -61,7 +61,8 @@ const client = createClient({ baseUrl, token, maxRetries: 2, timeout: 60_000 }) 
   (GET, PUT, DELETE, or when the request certainly wasn't sent). With a `Retry-After` header it waits that long (at most 60 s); otherwise 0.5 s, 1 s, 2 s…
   up to 8 s, with a little jitter.
 - `timeout` is per request, in milliseconds, up to the end of the response body; event streams only limit the connection, not the total time.
-- A server error throws `ApiError { status, code, message, retryAfter?, requestId? }`; a failed connection throws `ApiConnectionError`, and a timeout
+- A server error throws `ApiError { status, code, message, details, retryAfter?, requestId? }` (`details` is the whole `error` object of the response,
+  e.g. `details.live_version` on a version conflict); a failed connection throws `ApiConnectionError`, and a timeout
   `ApiTimeoutError` (its subclass). Use the helpers instead of remembering status codes: `isNotFound(e)`, `isUnauthorized`, `isForbidden`, `isConflict`,
   `isGone`, `isBadRequest`, `isTooLarge`, `isRateLimited`, `isServerError`, `isConnectionError`, `isTimeout`.
 
@@ -79,6 +80,55 @@ const { html, version } = await client.content(pageId, 'html') // <div class="oa
 import { embedUrl } from '@open-agent-docs/client'
 iframe.src = embedUrl('https://docs.example.com', pageId, { theme: 'dark', lang: 'en', token: jwt }) // the token goes after the #
 ```
+
+## Artifacts
+
+An artifact is a set of files (one version after another) that the server shows in a sandbox; pages use `window.oaa` for shared state, comments and so on.
+
+```ts
+const ws = await client.defaultWorkspace()
+const a = await client.createArtifact(ws, {
+  title: 'Lunch vote',
+  files: [{ path: 'index.html', content: '<!doctype html><h1>Vote</h1>' }], // binary files: { path, content_base64 }
+  capabilities: { state: { rules: { 'votes/': 'own' } }, user: {} },
+})
+// Small change: each old_text must appear exactly once
+await client.editArtifact(a.id, { base_version: a.live_version, edits: [{ old_text: 'Vote', new_text: 'Where to eat?' }] })
+// A new version: base_version must be the latest, otherwise 409 version_conflict
+try {
+  await client.publishArtifact(a.id, { base_version: 1, files: [{ path: 'app.js', content: '…' }] })
+} catch (e) {
+  if (isConflict(e)) console.log('latest is v' + e.details.live_version)
+}
+// Shared state: if_rev 0 = must not exist yet; on 409 rev_conflict, e.details.current is the entry as it is now
+await client.setArtifactState(a.id, 'votes/alice', { value: { choice: 'noodles' }, if_rev: 0 })
+const votes = await client.artifactState(a.id, 'votes/') // [{ key, value, rev, … }]
+// From a type (built-in checklist, installed types): the type's template, or your own files under content.root
+const list = await client.createArtifact(ws, { type: 'checklist', title: 'Release checklist' })
+const html = await (await client.artifactFile(a.id, 'index.html')).text() // files, archive.zip and type files come back as Blob
+```
+
+The other artifact methods: `artifacts(ws, { type, q, cursor, limit })` / `eachArtifact(ws)`, `artifact(id)`, `importArtifact(ws, zipOrHtml, { title })`,
+`artifactVersions`, `artifactVersion`, `restoreArtifactVersion`, `artifactFiles`, `artifactArchive`, `declareCapabilities`, `artifactTicket`,
+`getArtifactState` (null when the key doesn't exist), `deleteArtifactState`, `uploadArtifactAsset`, `artifactRows` / `eachArtifactRow`, `artifactRow`,
+`insertArtifactRow`, `updateArtifactRow`, `replaceArtifactRow`, `deleteArtifactRow`; types: `types`, `getType`, `typeFile`, `installType({ url } | zip)`,
+`uninstallType`; suggestions: `suggestions`, `acceptSuggestion`, `rejectSuggestion`, `resolveSuggestions`; `exportPage(id, 'md' | 'html' | 'docx')`,
+`importPage(ws, markdownOrDocx, { filename })`. To show an artifact in your own page, use `<oaa-artifact>` from `@open-agent-docs/elements`.
+
+**Publishing a directory from CI** (`@open-agent-docs/client/node`):
+
+```ts
+import { createClient, publishDir } from '@open-agent-docs/client/node'
+const client = createClient() // OAD_BASE_URL, OAD_TOKEN (an agent token with write scope)
+const a = await publishDir(client, './dist', { title: 'Weekly report' }) // new artifact
+const next = await publishDir(client, './dist', { artifactId: a.id, baseVersion: a.live_version, label: process.env.GIT_SHA }) // new version
+```
+
+- Skips files and directories whose names start with `.` (and symlinks); `html`, `css`, `js`, `json`, `svg`, `md`… (by extension) go as UTF-8 text, everything else as base64.
+- A file bigger than `maxFileSize` (default 100 MB, the server's default `OAD_MAX_UPLOAD_MB`) throws `FileTooLargeError { path, size, limit }` before any request.
+- New artifacts can take `type`, `title`, `parentId`, `workspace`, `label`, `capabilities`. New versions need `baseVersion`; the default `mode` is `replace`
+  (files no longer in the directory are removed). If someone published in between, the `ApiError` (409 `version_conflict`) carries `details.live_version`.
+- Returns the artifact after publishing (`live_version`, `version`).
 
 ## Server side: `@open-agent-docs/client/node`
 

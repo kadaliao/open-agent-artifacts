@@ -36,6 +36,19 @@ export interface HttpAdapterOptions {
   token?: () => string | null | undefined
   /** 网页的地址，拼数据库行的 `url`（`{appUrl}/p/{行}`）；不给用 baseUrl，再不给用当前页面的源 */
   appUrl?: string
+  /**
+   * room 被服务器用 4400–4499 的关闭码关掉了（不再重连）。4404（`not_found`）是作品没了、或者看的人已经没有权限
+   * （docs/m5-contract.md §1.2）：宿主据此提示、拆掉作品（`<oaa-artifact>` 发 `oaa-error`）。
+   */
+  onRoomClosed?: (e: RoomClosed) => void
+}
+
+/** room 被服务器关掉、不再重连时给宿主的：`code` 是 `not_found`（4404）、`forbidden`（4403）、`unauthorized`（4401）…… */
+export interface RoomClosed {
+  code: string
+  /** WebSocket 的关闭码（4400–4499） */
+  closeCode: number
+  reason: string
 }
 
 export interface ShareAdapterOptions {
@@ -244,11 +257,24 @@ function roomEvents(m: Json, last: { self?: string }): RoomEvent[] {
 /** 断线后第 n 次重连前等多久：1、2、4…30 秒 */
 export const roomBackoff = (n: number) => Math.min(1000 * 2 ** n, 30_000)
 
+const CLOSE_CODES: Record<number, string> = { 4400: 'bad_request', 4401: 'unauthorized', 4403: 'forbidden', 4404: 'not_found' }
+/** 4400–4499：服务器不让连（和 y-websocket 一样不重连）。code 按关闭码定，没列出的用 reason（像个错误码时）。 */
+export function roomClosedFor(closeCode: number, reason = ''): RoomClosed | null {
+  if (!(closeCode >= 4400 && closeCode <= 4499)) return null
+  const code = CLOSE_CODES[closeCode] ?? (/^[a-z][a-z_]*$/.test(reason) ? reason : 'closed')
+  return { code, closeCode, reason }
+}
+
 /**
  * room 的 WebSocket（`/api/v1/artifacts/{id}/room`）：断线按 1、2、4…30 秒退避重连（收到 peers 才算连好，退避从头算），
- * 连上后重发最后一次 presence。
+ * 连上后重发最后一次 presence。服务器用 4400–4499 关掉时不再重连：给页面一条 `error`，再告诉宿主（onClosed）。
  */
-function openRoom(url: string, WS: typeof WebSocket, token?: () => string | null | undefined): RoomConnection {
+function openRoom(
+  url: string,
+  WS: typeof WebSocket,
+  token?: () => string | null | undefined,
+  onClosed?: (e: RoomClosed) => void,
+): RoomConnection {
   const cbs = new Set<(e: RoomEvent) => void>()
   let ws: WebSocket | null = null
   let closed = false
@@ -291,10 +317,16 @@ function openRoom(url: string, WS: typeof WebSocket, token?: () => string | null
         for (const cb of cbs) cb(e)
       }
     }
-    s.onclose = () => {
+    s.onclose = (ev?: CloseEvent) => {
       if (ws !== s) return
       ws = null
-      retry()
+      const end = roomClosedFor(Number(ev?.code), String(ev?.reason ?? ''))
+      if (!end) return retry()
+      closed = true
+      clearTimeout(timer)
+      const e: RoomEvent = { t: 'error', code: end.code, ...(end.reason ? { message: end.reason } : {}) }
+      for (const cb of cbs) cb(e)
+      onClosed?.(end)
     }
     s.onerror = () => {} // 之后会 close
   }
@@ -532,7 +564,7 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
       u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
       const WS = opts.WebSocket ?? (globalThis as { WebSocket?: typeof WebSocket }).WebSocket
       if (!WS) throw new AdapterError('unavailable', 'WebSocket is not available')
-      return openRoom(u.href, WS, opts.token)
+      return openRoom(u.href, WS, opts.token, opts.onRoomClosed)
     },
 
     // ---- databases（§3）：现有的 /databases/{id}/… 接口，用看的人自己的权限 ----

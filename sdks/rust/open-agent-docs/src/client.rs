@@ -359,6 +359,13 @@ async fn api_error(r: reqwest::Response) -> ApiError {
         #[serde(default)]
         message: String,
     }
+    #[derive(serde::Deserialize)]
+    struct All {
+        error: serde_json::Map<String, serde_json::Value>,
+    }
+    let details = serde_json::from_slice::<All>(&body)
+        .map(|a| a.error)
+        .unwrap_or_default();
     let (code, message) = match serde_json::from_slice::<Body>(&body) {
         Ok(b) => (b.error.code, b.error.message),
         Err(_) => {
@@ -378,6 +385,7 @@ async fn api_error(r: reqwest::Response) -> ApiError {
         message,
         request_id,
         retry_after,
+        details: Box::new(details),
     }
 }
 
@@ -547,7 +555,7 @@ impl Client {
         }
         if let Body::Raw { content_type, data } = &spec.body {
             rb = rb
-                .header(reqwest::header::CONTENT_TYPE, *content_type)
+                .header(reqwest::header::CONTENT_TYPE, content_type.as_ref())
                 .body(data.clone());
         }
         for (k, v) in &spec.headers {

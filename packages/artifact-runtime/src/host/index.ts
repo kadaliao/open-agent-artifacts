@@ -21,12 +21,15 @@ export {
   createHttpAdapter,
   createShareAdapter,
   dbChangeFromEvent,
+  roomClosedFor,
   stateChangeFromEvent,
   versionChangeFromEvent,
   type HttpAdapterOptions,
+  type RoomClosed,
   type ShareAdapterOptions,
 } from './http.ts'
 export { AdapterError } from './errors.ts'
+export { ARTIFACT_ALLOW, ARTIFACT_SANDBOX, hostInfoFromArtifact, pushWorkspaceEvent, type ArtifactViewLike } from './embed.ts'
 export type {
   AgentReply,
   AgentRequest,

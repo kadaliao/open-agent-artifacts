@@ -2,7 +2,7 @@
 
 [English](https://github.com/kadaliao/open-agent-docs/blob/main/packages/elements/README.md) | 简体中文
 
-Open Agent Docs 的 Web Components：`<oad-editor>`、`<oad-viewer>`、`<oad-database>`。宿主不用 React（React、编辑器、Yjs 都打在包里），
+Open Agent Docs 的 Web Components：`<oad-editor>`、`<oad-viewer>`、`<oad-database>`，还有嵌作品的 `<oaa-artifact>`。宿主不用 React（React、编辑器、Yjs 都打在包里），
 Vue、Svelte、Angular、纯 HTML、后端模板都能用。
 
 ## 引进来
@@ -19,10 +19,10 @@ npm i @open-agent-docs/elements
 ```
 
 ```ts
-import '@open-agent-docs/elements' // 注册三个元素；TS 里 document.querySelector('oad-editor') 就有类型
+import '@open-agent-docs/elements' // 注册这几个元素；TS 里 document.querySelector('oad-editor') 就有类型
 ```
 
-`dist/elements.js` 是入口（gzip 后约 13 KB）。编辑器、数据库视图、代码高亮、公式、图表这些按需加载的部分在 `dist/chunks/` 下，
+`dist/elements.js` 是入口（gzip 后约 16 KB）。编辑器、数据库视图、代码高亮、公式、图表这些按需加载的部分在 `dist/chunks/` 下，
 第一次用到时按 `elements.js` 的地址去取（CDN 上也一样）：页面上有 `<oad-editor>` 时再下载约 290 KB；`<oad-database>` 约 570 KB（含约 250 KB 的 WASM 计算引擎，和编辑器共用的部分只下载一次）；
 只有 `<oad-viewer>` 的页面不用下载编辑器。
 
@@ -88,6 +88,43 @@ OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com op
 
 不想让浏览器直连（服务器只听内网）：宿主把 `/api/*`（含 WebSocket）转发到自己的域名下，`base-url` 不给。
 完整的例子见仓库里的 `examples/embed-elements`（纯 HTML + 一个小 Node 服务签 JWT，元素直连；`PROXY=1` 是转发的写法）。
+
+## 作品：`<oaa-artifact>`
+
+作品是在沙箱 iframe 里跑的 HTML 页面（或者从类型建的应用）。元素拿内容票据、接上宿主桥（`@open-agent-docs/artifact-runtime`，gzip 后约 13 KB，
+页面上第一次出现 `<oaa-artifact>` 时才下载），再把工作区事件流里的实时变化转给页面。
+
+```html
+<oaa-artifact server="https://docs.example.com" artifact="Ar7cQ2…" follow="live"></oaa-artifact>
+<script type="module">
+  const el = document.querySelector('oaa-artifact')
+  el.getToken = () => fetch('/my-backend/oad-token').then((r) => r.json()).then((j) => j.token)
+  el.addEventListener('oaa-error', (e) => console.warn(e.detail.code, e.detail.message))
+</script>
+```
+
+| 属性 / JS 属性 | |
+| --- | --- |
+| `artifact` | 作品 id |
+| `server`（也认 `base-url`） | 服务器地址；空是同源 |
+| `token` / `el.getToken` | 和别的元素一样：JWT 过期前 60 秒、收到 401 时自动换 |
+| `version` | 看这一版；不给是最新版 |
+| `follow="live"` | 出了新版本自动换上（给了 `version` 时不跟；页面自己 `content.save` 出来的版本不重新加载） |
+| `theme` | `light` / `dark` / `auto`（默认，跟系统；改了马上告诉页面） |
+| `lang` | `zh` / `en`：页面里的 `oaa.lang`，元素自己的提示也用它（默认跟浏览器） |
+| `height` | `auto`（默认：iframe 跟着页面内容的高度，运行时最多 100 毫秒报一次）或像素（`480`、`480px`；别的 CSS 长度也行） |
+
+页面的能力（共享状态、评论、文件、db、room……）用 token 的身份调接口，和网页里一样；作品没声明的能力拿不到。iframe 的 `sandbox` 和网页里一样
+（不给 `allow-same-origin`）；宿主页面的源要加进服务器的 `OAD_ALLOWED_ORIGINS`（内容的 `frame-ancestors` 和 CORS 都看它）。
+
+| 事件 | `detail` | 什么时候 |
+| --- | --- | --- |
+| `oaa-ready` | `{ artifact, version, title }` | iframe 加载完了（跟到新版本后再发一次） |
+| `oaa-version` | `{ artifact, version, by, followed }` | 有人发了新版本；`followed`：元素换上了 |
+| `oaa-error` | `{ code, message, status?, error }` | 加载不了（不存在或没权限是 `not_found`，还有 `unauthorized`、`network`……），或者正看着时权限被收回了。界面上也写一行 |
+| `oaa-download` | `{ artifact, filename, mime, size, blob }` | 页面要存文件（`downloads`）。可以 `preventDefault()` 自己处理 `blob`，不拦就由浏览器下载 |
+
+页面里的报错打在控制台（`[oaa]`）。`::part(frame)` 选到 iframe，`::part(box)` 是外面那个框；加载时的占位用 `--oaa-placeholder`、`--oaa-radius` 改。
 
 ## 换样式
 

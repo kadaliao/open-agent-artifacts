@@ -57,7 +57,8 @@ const client = createClient({ baseUrl, token, maxRetries: 2, timeout: 60_000 }) 
 - 重试（最多 `maxRetries` 次）：429；502、503、504（POST、PATCH 除外，可能已经生效了）；连不上（GET、PUT、DELETE，或者确定请求没发出去）。
   有 `Retry-After` 照它等（最多 60 秒），没有就 0.5 秒、1 秒、2 秒……最多 8 秒，加一点随机。
 - `timeout` 是单个请求的超时（毫秒，读完响应为止）；事件流只限连接，不限总时长。
-- 服务器回了错误抛 `ApiError { status, code, message, retryAfter?, requestId? }`；连不上抛 `ApiConnectionError`，超时抛 `ApiTimeoutError`（它的子类）。
+- 服务器回了错误抛 `ApiError { status, code, message, details, retryAfter?, requestId? }`（`details` 是响应里整个 `error` 对象，
+  比如版本冲突时 `details.live_version`）；连不上抛 `ApiConnectionError`，超时抛 `ApiTimeoutError`（它的子类）。
   判断用函数，不用记状态码：`isNotFound(e)`、`isUnauthorized`、`isForbidden`、`isConflict`、`isGone`、`isBadRequest`、`isTooLarge`、`isRateLimited`、`isServerError`、`isConnectionError`、`isTimeout`。
 
 ```ts
@@ -74,6 +75,55 @@ const { html, version } = await client.content(pageId, 'html') // <div class="oa
 import { embedUrl } from '@open-agent-docs/client'
 iframe.src = embedUrl('https://docs.example.com', pageId, { theme: 'dark', lang: 'en', token: jwt }) // token 放在 # 后面
 ```
+
+## 作品
+
+作品是一组文件（一版一版发），服务器在沙箱里显示；页面用 `window.oaa` 拿共享状态、评论这些能力。
+
+```ts
+const ws = await client.defaultWorkspace()
+const a = await client.createArtifact(ws, {
+  title: '午饭投票',
+  files: [{ path: 'index.html', content: '<!doctype html><h1>投票</h1>' }], // 二进制文件：{ path, content_base64 }
+  capabilities: { state: { rules: { 'votes/': 'own' } }, user: {} },
+})
+// 小改：每段 old_text 要恰好出现一次
+await client.editArtifact(a.id, { base_version: a.live_version, edits: [{ old_text: '投票', new_text: '去哪吃？' }] })
+// 发新版本：base_version 要是最新版，不然 409 version_conflict
+try {
+  await client.publishArtifact(a.id, { base_version: 1, files: [{ path: 'app.js', content: '…' }] })
+} catch (e) {
+  if (isConflict(e)) console.log('最新是 v' + e.details.live_version)
+}
+// 共享状态：if_rev 0 = 必须还不存在；409 rev_conflict 时 e.details.current 是现在的那条
+await client.setArtifactState(a.id, 'votes/alice', { value: { choice: '面' }, if_rev: 0 })
+const votes = await client.artifactState(a.id, 'votes/') // [{ key, value, rev, … }]
+// 从类型建（内置的清单、装的类型）：用类型的模板，或者给自己的文件（在类型的 content.root 下）
+const list = await client.createArtifact(ws, { type: 'checklist', title: '上线清单' })
+const html = await (await client.artifactFile(a.id, 'index.html')).text() // 文件、archive.zip、类型的文件拿到的是 Blob
+```
+
+别的作品接口：`artifacts(ws, { type, q, cursor, limit })` / `eachArtifact(ws)`、`artifact(id)`、`importArtifact(ws, zip 或 HTML, { title })`、
+`artifactVersions`、`artifactVersion`、`restoreArtifactVersion`、`artifactFiles`、`artifactArchive`、`declareCapabilities`、`artifactTicket`、
+`getArtifactState`（没有这个键是 null）、`deleteArtifactState`、`uploadArtifactAsset`、`artifactRows` / `eachArtifactRow`、`artifactRow`、
+`insertArtifactRow`、`updateArtifactRow`、`replaceArtifactRow`、`deleteArtifactRow`；类型：`types`、`getType`、`typeFile`、`installType({ url } 或 zip)`、
+`uninstallType`；修订建议：`suggestions`、`acceptSuggestion`、`rejectSuggestion`、`resolveSuggestions`；`exportPage(id, 'md' | 'html' | 'docx')`、
+`importPage(ws, Markdown 或 Word, { filename })`。要在自己的页面里显示作品，用 `@open-agent-docs/elements` 的 `<oaa-artifact>`。
+
+**在 CI 里把一个目录发布成作品**（`@open-agent-docs/client/node`）：
+
+```ts
+import { createClient, publishDir } from '@open-agent-docs/client/node'
+const client = createClient() // OAD_BASE_URL、OAD_TOKEN（write 范围的 agent token）
+const a = await publishDir(client, './dist', { title: '周报' }) // 新建
+const next = await publishDir(client, './dist', { artifactId: a.id, baseVersion: a.live_version, label: process.env.GIT_SHA }) // 发新版本
+```
+
+- 跳过 `.` 开头的文件和目录（还有符号链接）；按扩展名分：`html`、`css`、`js`、`json`、`svg`、`md`……按 UTF-8 文本发，别的按 base64 发。
+- 单个文件超过 `maxFileSize`（默认 100 MB，和服务器的 `OAD_MAX_UPLOAD_MB` 默认值一样）时，不发请求，抛 `FileTooLargeError { path, size, limit }`。
+- 新建时可以给 `type`、`title`、`parentId`、`workspace`、`label`、`capabilities`。发新版本要给 `baseVersion`，`mode` 默认 `replace`（目录里没有的文件删掉）；
+  中间有人发过新版本时，抛的 `ApiError`（409 `version_conflict`）里 `details.live_version` 是最新版本号。
+- 返回发布后的作品（`live_version`、`version`）。
 
 ## 服务器端：`@open-agent-docs/client/node`
 

@@ -93,7 +93,7 @@ Fields that may be omitted but never `null` are plain `Option<T>` (`None` is not
 
 ### Pagination
 
-Lists with `next_cursor` (versions, trash, database history, notifications): `list(...)` is one page; `list_all(...)` is a
+Lists with a cursor (versions, trash, database history, notifications, artifacts, artifact rows): `list(...)` is one page; `list_all(...)` is a
 `Stream<Item = Result<T>>` that follows `cursor` through every page (it stops when there's no next cursor, the page is empty,
 or the cursor didn't move).
 
@@ -115,15 +115,78 @@ match client.pages().get("nope").await {
 }
 ```
 
-- `Error::Api(ApiError { status, code, message, request_id, retry_after })`: the server returned an error. `code` comes from
+- `Error::Api(ApiError { status, code, message, request_id, retry_after, details })`: the server returned an error. `code` comes from
   `{ "error": { "code" } }`, or `http_<status>` when the body isn't JSON. Helpers: `is_bad_request()`, `is_unauthorized()`,
   `is_forbidden()`, `is_not_found()`, `is_conflict()`, `is_gone()`, `is_too_large()`, `is_rate_limited()`, `is_bad_gateway()`, `is_server_error()`.
-- `Error::Connection`, `Error::Timeout`, `Error::Decode` (unexpected response), `Error::Config`, `Error::Webhook(kind)`, `Error::Launch`.
+  `details` is the whole `error` object; `e.detail::<i64>("live_version")` reads one field.
+- `Error::Connection`, `Error::Timeout`, `Error::Decode` (unexpected response), `Error::Config`, `Error::Webhook(kind)`, `Error::Launch`,
+  `Error::FileTooLarge` and `Error::Io` (`publish_dir`).
 
 ### Retries
 
 Up to `max_retries` (2) on 429, 502/503/504 and connection failures. `Retry-After` is honored (capped at 60 s); otherwise
 0.5 s × 2ⁿ (capped at 8 s) plus jitter. POST and PATCH are not retried on 5xx (they may have taken effect).
+
+## Artifacts
+
+An artifact is a set of files (HTML, JS, images…) with versions; pages inside it use `window.oaa` for shared state,
+data rows, the viewer and so on (see docs/en/artifacts.md).
+
+```rust
+use oad::types::{CreateArtifactBody, EditArtifactBody, FileInput, PutStateBody, TextEdit};
+use serde_json::json;
+
+let a = client
+    .artifacts()
+    .create(&ws, CreateArtifactBody {
+        title: "Lunch vote".into(),
+        files: Some(vec![FileInput { path: "index.html".into(), content: "<h1>Vote</h1>".into(), ..Default::default() }]),
+        capabilities: json!({ "state": {} }).into(),
+        ..Default::default()
+    })
+    .await?;
+client
+    .artifacts()
+    .edit(&a.id, EditArtifactBody {
+        base_version: a.live_version,
+        edits: vec![TextEdit { old_text: "Vote".into(), new_text: "Lunch vote".into() }],
+        ..Default::default()
+    })
+    .await?;
+let html = client.artifacts().files().get(&a.id, "index.html").await?;   // bytes::Bytes
+
+// shared state: if_rev 0 means "must not exist yet"; a stale rev is 409 rev_conflict with the current entry
+let put = PutStateBody { value: json!({ "choice": "noodles" }), if_rev: 0.into() };
+if let Err(e) = client.artifacts().state().set(&a.id, "votes/alice", put).await {
+    let current: Option<oad::types::StateEntry> = e.api().and_then(|a| a.detail("current"));
+}
+let missing = client.artifacts().state().get(&a.id, "nope").await?;      // None
+
+// from a type: the type's template plus your content
+let c = client
+    .artifacts()
+    .create(&ws, CreateArtifactBody { r#type: "checklist".into(), title: "Release".into(), ..Default::default() })
+    .await?;
+let zip = std::fs::read("site.zip")?;
+let imported = client.artifacts().import(&ws, zip).content_type("application/zip").await?;   // or a single HTML file (text/html)
+```
+
+### Publish a directory (CI)
+
+```rust
+use oad::PublishDirOptions;
+
+let art = client.publish_dir("dist", PublishDirOptions::new().title("Weekly report")).await?;   // new (also r#type, parent_id, workspace)
+let art = client
+    .publish_dir("dist", PublishDirOptions::update(&art.id, art.live_version).label(std::env::var("GIT_SHA").unwrap_or_default()))
+    .await?;
+```
+
+- Files and directories starting with `.` (`.git`, `.env`…) and symlinks are skipped.
+- html, css, js, json, svg, md… are sent as UTF-8 text, everything else as base64.
+- A file larger than `max_file_size` (default 100 MB) returns `Error::FileTooLarge { path, size, limit }` before anything is sent.
+- If someone published in between you get 409 `version_conflict`; `e.api().and_then(|a| a.detail::<i64>("live_version"))` is the latest version.
+- `mode` defaults to `PublishMode::Replace` (the directory is the whole artifact); `PublishMode::Patch` only adds and replaces files.
 
 ## Acting as a user (host backends)
 
@@ -228,7 +291,7 @@ and checked against `SHA256SUMS`. Prebuilt for macOS 11+ and Linux (x86_64, aarc
 cd sdks/rust
 cargo run -p codegen            # regenerate open-agent-docs/src/generated/ from docs/openapi.json + sdks/operations.json
 cargo test                      # unit tests; the codegen test checks the generated code is up to date
-OAD_BINARY=../../target/debug/open-agent-docs cargo test --all-features --test conformance   # shared scenarios S1–S15
+OAD_BINARY=../../target/debug/open-agent-docs cargo test --all-features --test conformance   # shared scenarios S1–S19
 cargo clippy --all-features --all-targets -- -D warnings
 ```
 

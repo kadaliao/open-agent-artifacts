@@ -1,4 +1,4 @@
-"""S1–S15：各语言 SDK 都要过的场景（docs/sdk-contract.md §14）。"""
+"""S1–S19：各语言 SDK 都要过的场景（docs/sdk-contract.md §14）。"""
 from __future__ import annotations
 
 import http.server
@@ -251,10 +251,92 @@ def test_s15_files(admin: oad.Client) -> None:
     assert u.files.download_named(up.id, "a.txt") == b"hello"
 
 
+def test_s16_artifact_publish_and_edit(admin: oad.Client) -> None:
+    u = admin.with_user("u16")
+    ws = u.default_workspace()
+    a = u.artifacts.create(ws, title="投票", files=[{"path": "index.html", "content": "<!doctype html><h1>第一版</h1>"}])
+    assert a.live_version == 1
+    v2 = u.artifacts.edit(a.id, base_version=1, edits=[{"old_text": "第一版", "new_text": "第二版"}])
+    assert v2.seq == 2
+    assert "第二版" in u.artifacts.files.get(a.id, "index.html").decode()
+    assert [v.seq for v in u.artifacts.versions.list(a.id)] == [2, 1]
+    with pytest.raises(oad.ConflictError) as ei:
+        u.artifacts.edit(a.id, base_version=1, edits=[{"old_text": "第二版", "new_text": "第三版"}])
+    assert ei.value.code == "version_conflict"
+    assert ei.value.details["live_version"] == 2
+
+
+def test_s17_artifact_state_rev(admin: oad.Client) -> None:
+    u = admin.with_user("u17")
+    ws = u.default_workspace()
+    a = u.artifacts.create(ws, title="状态", files=[{"path": "index.html", "content": "<p>x</p>"}], capabilities={"state": {}})
+    assert u.artifacts.state.set(a.id, "votes/alice", value={"choice": "A"}, if_rev=0).rev == 1
+    with pytest.raises(oad.ConflictError) as ei:
+        u.artifacts.state.set(a.id, "votes/alice", value={"choice": "B"}, if_rev=0)
+    assert ei.value.code == "rev_conflict"
+    cur = ei.value.details["current"]
+    assert cur["rev"] == 1 and cur["value"] == {"choice": "A"}
+    assert u.artifacts.state.set(a.id, "votes/alice", value={"choice": "B"}, if_rev=1).rev == 2
+    u.artifacts.state.set(a.id, "count", value=3)
+    got = u.artifacts.state.get(a.id, "count")
+    assert got is not None and got.value == 3
+    assert u.artifacts.state.get(a.id, "nope") is None
+    assert [(e.key, e.value) for e in u.artifacts.state.list(a.id, prefix="votes/")] == [("votes/alice", {"choice": "B"})]
+
+
+def test_s18_artifact_from_type(admin: oad.Client) -> None:
+    u = admin.with_user("u18")
+    ws = u.default_workspace()
+    assert "checklist" in [t.id for t in u.types.list(ws)]
+    a = u.artifacts.create(ws, type="checklist", title="上线清单")
+    assert a.type_id == "checklist" and a.title == "上线清单"
+    files = u.artifacts.files.list(a.id).files
+    assert files and all(f.path.startswith("content/") for f in files)
+
+
+def test_s19_publish_dir(admin: oad.Client, tmp_path: Path) -> None:
+    u = admin.with_user("u19")
+    d = tmp_path / "site"
+    png = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF, 0xFE])
+    (d / "js").mkdir(parents=True)
+    (d / ".git").mkdir()
+    (d / "index.html").write_text("<!doctype html><title>目录发布</title><h1>第一版</h1>", encoding="utf-8")
+    (d / "js" / "app.js").write_text('console.log("你好")', encoding="utf-8")
+    (d / "logo.png").write_bytes(png)
+    (d / ".env").write_text("SECRET=1")
+    (d / ".git" / "config").write_text("x")
+    a = oad.publish_dir(u, d, label="ci")
+    assert a.title == "目录发布" and a.live_version == 1
+    assert [f.path for f in u.artifacts.files.list(a.id).files] == ["index.html", "js/app.js", "logo.png"]
+    assert u.artifacts.files.get(a.id, "logo.png") == png
+    assert u.artifacts.files.get(a.id, "js/app.js").decode() == 'console.log("你好")'
+    # 改一个、删一个，发新版本（replace）
+    (d / "index.html").write_text("<!doctype html><title>目录发布</title><h1>第二版</h1>", encoding="utf-8")
+    (d / "js" / "app.js").unlink()
+    (d / "js").rmdir()
+    b = oad.publish_dir(u, d, artifact_id=a.id, base_version=1)
+    assert b.live_version == 2
+    assert [f.path for f in u.artifacts.files.list(a.id).files] == ["index.html", "logo.png"]
+    with pytest.raises(oad.ConflictError) as ei:
+        oad.publish_dir(u, d, artifact_id=a.id, base_version=1)
+    assert ei.value.details["live_version"] == 2
+    # 新建时给类型、标题：目录里只有类型的内容文件
+    t = tmp_path / "typed"
+    (t / "content").mkdir(parents=True)
+    (t / "content" / "checklist.json").write_text(json.dumps({"title": "发布", "items": [{"id": "a", "text": "打标签"}]}), encoding="utf-8")
+    c = oad.publish_dir(u, t, type="checklist", title="CI 清单")
+    assert (c.type_id, c.title) == ("checklist", "CI 清单")
+    assert json.loads(u.artifacts.files.get(c.id, "content/checklist.json"))["items"][0]["text"] == "打标签"
+    # 太大的文件：不发请求
+    with pytest.raises(oad.FileTooLargeError) as big:
+        oad.publish_dir(u, d, max_file_size=10)
+    assert big.value.path == "index.html"
+
+
 # ---------------------------------------------------------------- 异步版：同样的几步
 
 
-async def test_async_client_scenarios(server: oad.Server) -> None:
+async def test_async_client_scenarios(server: oad.Server, tmp_path: Path) -> None:
     async with oad.AsyncClient(base_url=server.url, header_secret=SECRET) as admin:
         u = admin.with_user("ua", name="异步")
         assert (await u.me.get()).user.name == "异步"
@@ -272,3 +354,13 @@ async def test_async_client_scenarios(server: oad.Server) -> None:
         assert len(ids) >= 3 and len(set(ids)) == len(ids)
         with pytest.raises(oad.NotFoundError):
             await u.pages.get("nope")
+        # 作品：publish_dir_async、按 old_text 改、翻页
+        d = tmp_path / "site"
+        d.mkdir()
+        (d / "index.html").write_text("<!doctype html><title>异步作品</title><p>一</p>", encoding="utf-8")
+        art = await oad.publish_dir_async(u, d)
+        assert art.title == "异步作品"
+        await u.artifacts.edit(art.id, base_version=art.live_version, edits=[{"old_text": "<p>一</p>", "new_text": "<p>二</p>"}])
+        assert "<p>二</p>" in (await u.artifacts.files.get(art.id, "index.html")).decode()
+        other = await u.artifacts.create(ws, title="第二个", files=[{"path": "index.html", "content": "<p>2</p>"}])
+        assert {art.id, other.id} <= {x.id async for x in u.artifacts.list(ws, limit=1)}

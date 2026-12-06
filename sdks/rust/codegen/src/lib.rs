@@ -84,6 +84,13 @@ pub fn rustfmt(src: &str) -> Result<String, String> {
 /// 生成三个文件的内容（还没排版）。
 pub fn generate(spec: &Value, ops: &Value) -> Result<Vec<(String, String)>, String> {
     let mut g = Gen::new(spec)?;
+    g.any_json = ops["any_json"]["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect();
     g.models()?;
     g.events()?;
     let resources = g.resources(ops)?;
@@ -198,6 +205,8 @@ struct Gen<'a> {
     names: HashSet<String>,
     /// types.rs 的正文（按出现的顺序）
     types: String,
+    /// operations.json 的 any_json：文档写成 object、其实是任意 JSON 的字段（模型.字段），生成 `serde_json::Value`
+    any_json: HashSet<String>,
 }
 
 fn refname(r: &str) -> &str {
@@ -273,6 +282,7 @@ impl<'a> Gen<'a> {
             request_only: HashSet::new(),
             names: schemas.keys().cloned().collect(),
             types: String::new(),
+            any_json: HashSet::new(),
         };
         let mut g = g;
         g.request_only = g.request_only_models();
@@ -430,7 +440,10 @@ impl<'a> Gen<'a> {
         let mut fields = String::new();
         for (key, ps) in &props {
             let field = ident(key);
-            let (ty, nullable) = self.ty(ps, &format!("{name}{}", pascal(key)), request)?;
+            let (mut ty, nullable) = self.ty(ps, &format!("{name}{}", pascal(key)), request)?;
+            if self.any_json.contains(&format!("{name}.{key}")) {
+                ty = "serde_json::Value".into();
+            }
             let is_req = required.contains(key);
             let desc = ps.get("description").and_then(Value::as_str).or_else(|| {
                 ps.get("oneOf")
@@ -780,6 +793,10 @@ impl<'a> Gen<'a> {
             .unwrap_or(false);
         let unwrap = hints.get("unwrap").and_then(Value::as_str);
         let paginate = hints.get("paginate").and_then(Value::as_str);
+        let next_cursor = hints
+            .get("next_cursor")
+            .and_then(Value::as_str)
+            .unwrap_or("next_cursor");
         let null_on_404 = hints
             .get("null_on_404")
             .and_then(Value::as_bool)
@@ -834,9 +851,16 @@ impl<'a> Gen<'a> {
             });
         }
         for p in &params {
+            let wire_name = p["name"].as_str().unwrap_or_default();
+            let mut optional_query = false;
             let loc = match p["in"].as_str() {
                 Some("query") => "query",
                 Some("header") => "header",
+                // 文档把查询参数标成了 path（服务器那边 IntoParams 没写 parameter_in = Query）：按可选的查询参数处理
+                Some("path") if !path_params.iter().any(|pp| pp == wire_name) => {
+                    optional_query = true;
+                    "query"
+                }
                 _ => continue,
             };
             let wire = p["name"].as_str().unwrap_or_default().to_string();
@@ -859,7 +883,7 @@ impl<'a> Gen<'a> {
                 ty: t,
                 wire,
                 loc,
-                positional: p["required"].as_bool().unwrap_or(false),
+                positional: !optional_query && p["required"].as_bool().unwrap_or(false),
                 desc: p
                     .get("description")
                     .and_then(Value::as_str)
@@ -1004,6 +1028,9 @@ impl<'a> Gen<'a> {
         }
         match upload {
             Some("file") => defs.push_str("    filename: String,\n    data: bytes::Bytes,\n"),
+            Some("body") => {
+                defs.push_str("    data: bytes::Bytes,\n    content_type: Option<String>,\n")
+            }
             Some(_) => defs.push_str("    data: bytes::Bytes,\n"),
             None => {}
         }
@@ -1040,6 +1067,10 @@ impl<'a> Gen<'a> {
                     t = f.ty
                 );
             }
+        }
+
+        if upload == Some("body") {
+            setters.push_str("    /// 请求体的类型（`Content-Type`），不设是 `application/octet-stream`\n    pub fn content_type(mut self, v: impl Into<String>) -> Self {\n        self.content_type = Some(v.into());\n        self\n    }\n\n");
         }
 
         // 拼请求
@@ -1126,6 +1157,9 @@ impl<'a> Gen<'a> {
             Some("file") => spec_fn.push_str(
                 "        spec.header(\"x-filename\", enc(&self.filename));\n        spec.raw(\"application/octet-stream\", self.data.clone());\n",
             ),
+            Some("body") => spec_fn.push_str(
+                "        spec.raw(\n            self.content_type\n                .clone()\n                .unwrap_or_else(|| \"application/octet-stream\".into()),\n            self.data.clone(),\n        );\n",
+            ),
             Some(_) => spec_fn.push_str("        spec.raw(\"text/csv\", self.data.clone());\n"),
             None => {}
         }
@@ -1164,9 +1198,10 @@ impl<'a> Gen<'a> {
             into_stream = "    /// 逐条取完所有页（自动带 `cursor`）。\n    pub fn into_stream(self) -> crate::ListAll<Self> {\n        crate::ListAll::new(self)\n    }\n\n".to_string();
             let _ = writeln!(
                 defs,
-                "impl crate::Paginated for {req} {{\n    type Item = {item};\n\n    fn cursor(&self) -> Option<String> {{\n        self.{c}.clone()\n    }}\n\n    fn with_cursor(&self, cursor: Option<String>) -> Self {{\n        let mut r = self.clone();\n        r.{c} = cursor;\n        r\n    }}\n\n    fn fetch(self) -> crate::pagination::PageFuture<{item}> {{\n        Box::pin(async move {{\n            let p: {model} = self.await?;\n            Ok((p.{pfi}, p.next_cursor))\n        }})\n    }}\n}}\n",
+                "impl crate::Paginated for {req} {{\n    type Item = {item};\n\n    fn cursor(&self) -> Option<String> {{\n        self.{c}.clone()\n    }}\n\n    fn with_cursor(&self, cursor: Option<String>) -> Self {{\n        let mut r = self.clone();\n        r.{c} = cursor;\n        r\n    }}\n\n    fn fetch(self) -> crate::pagination::PageFuture<{item}> {{\n        Box::pin(async move {{\n            let p: {model} = self.await?;\n            Ok((p.{pfi}, p.{nc}))\n        }})\n    }}\n}}\n",
                 c = cursor.name,
-                pfi = ident(pf)
+                pfi = ident(pf),
+                nc = ident(next_cursor)
             );
             // list_all 返回的 ListAll 上也能设参数
             let mut all_setters = String::new();
@@ -1226,6 +1261,11 @@ impl<'a> Gen<'a> {
                 args.push("data: impl Into<bytes::Bytes>".into());
                 inits.push("filename: filename.into()".into());
                 inits.push("data: data.into()".into());
+            }
+            Some("body") => {
+                args.push("data: impl Into<bytes::Bytes>".into());
+                inits.push("data: data.into()".into());
+                inits.push("content_type: None".into());
             }
             Some(_) => {
                 args.push("data: impl Into<bytes::Bytes>".into());

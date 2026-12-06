@@ -453,6 +453,7 @@ class SyncAPIClient(_BaseClient):
         model: Type[_M],
         items: str,
         item: Type[_T],
+        next_field: str = "next_cursor",
         query: Optional[Mapping[str, object]] = None,
         extra_headers: Optional[Mapping[str, str]] = None,
         extra_query: Optional[Mapping[str, object]] = None,
@@ -466,7 +467,7 @@ class SyncAPIClient(_BaseClient):
                 q["cursor"] = cursor
             r = self._call(method, path, cast=model, query=q, extra_headers=extra_headers, extra_query=extra_query, timeout=timeout)
             got = cast(List[_T], list(getattr(r, items) or []))
-            return CursorPage(items=got, next_cursor=getattr(r, "next_cursor", None), response=r, cursor=cursor, fetch=fetch)
+            return CursorPage(items=got, next_cursor=getattr(r, next_field, None), response=r, cursor=cursor, fetch=fetch)
 
         start = base.get("cursor")
         return fetch(start if isinstance(start, str) else None)
@@ -596,6 +597,7 @@ class AsyncAPIClient(_BaseClient):
         model: Type[_M],
         items: str,
         item: Type[_T],
+        next_field: str = "next_cursor",
         query: Optional[Mapping[str, object]] = None,
         extra_headers: Optional[Mapping[str, str]] = None,
         extra_query: Optional[Mapping[str, object]] = None,
@@ -609,7 +611,7 @@ class AsyncAPIClient(_BaseClient):
                 q["cursor"] = cursor
             r = await self._call(method, path, cast=model, query=q, extra_headers=extra_headers, extra_query=extra_query, timeout=timeout)
             got = cast(List[_T], list(getattr(r, items) or []))
-            return AsyncCursorPage(items=got, next_cursor=getattr(r, "next_cursor", None), response=r, cursor=cursor, fetch=fetch)
+            return AsyncCursorPage(items=got, next_cursor=getattr(r, next_field, None), response=r, cursor=cursor, fetch=fetch)
 
         start = base.get("cursor")
 

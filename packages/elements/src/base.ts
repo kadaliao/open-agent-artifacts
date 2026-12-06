@@ -50,7 +50,7 @@ export abstract class OadBaseElement extends HTMLElement {
   /** React 或者 HTML 画在这里面（.oad-root：编辑器通用控件的样式只在它里面生效） */
   protected readonly mount: HTMLDivElement
   /** 出错时显示的那一行（和 mount 分开：mount 里是 React 管的，不能从外面换掉） */
-  private readonly errorBox: HTMLDivElement
+  protected readonly errorBox: HTMLDivElement
   private _token: string | null = null
   private _getToken: TokenProvider | null = null
   private _client: OadClient | null = null
@@ -266,7 +266,8 @@ export abstract class OadBaseElement extends HTMLElement {
     this.refreshTimer = setTimeout(() => this.refreshToken(), Math.min(wait, 2 ** 31 - 1))
   }
 
-  private authFetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+  /** 带 token 的 fetch：快过期先换，401 换了再试一次（<oaa-artifact> 的宿主桥也用它） */
+  protected authFetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     await this.ensureToken()
     const go = () => {
       const h = new Headers(init.headers)
@@ -334,22 +335,35 @@ export abstract class OadBaseElement extends HTMLElement {
     return this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true, cancelable }))
   }
 
-  /** 出错：发 oad-error，界面上也写一行 */
+  /** 出错：发 oad-error（<oaa-artifact> 是 oaa-error），界面上也写一行 */
   protected fail(e: unknown, show = true) {
     const status = isApiError(e) ? e.status : undefined
     if (status === 401) this.authFailed = true
     const detail: OadErrorDetail = {
       error: e,
       status,
-      code: isApiError(e) ? e.code : undefined,
+      code: isApiError(e) ? e.code : this.errorCode(e),
       message: e instanceof Error ? e.message : String(e),
     }
-    this.emit('oad-error', detail)
+    this.emit(this.errorEvent, detail)
     if (show) {
-      this.errorBox.textContent = status === 401 ? '没有登录，或者登录过期了' : status === 403 ? '没有权限' : status === 404 ? '找不到' : detail.message
+      this.errorBox.textContent = this.errorText(status, detail.message)
       this.errorBox.hidden = false
       this.mount.hidden = true
     }
+  }
+
+  /** 出错时发的事件名 */
+  protected get errorEvent(): string {
+    return 'oad-error'
+  }
+  /** 不是服务器回的错误时的 code（子类可以补上，比如 network） */
+  protected errorCode(_e: unknown): string | undefined {
+    return undefined
+  }
+  /** 出错时界面上那一行 */
+  protected errorText(status: number | undefined, message: string): string {
+    return status === 401 ? '没有登录，或者登录过期了' : status === 403 ? '没有权限' : status === 404 ? '找不到' : message
   }
 
   /** 去另一页：发 oad-navigate（可以 preventDefault 自己处理），没人拦就跳过去 */

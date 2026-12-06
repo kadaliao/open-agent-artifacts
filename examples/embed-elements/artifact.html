@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>宿主应用 · 用 &lt;oaa-artifact&gt; 嵌入作品</title>
+    <!-- 真实项目里换成 CDN：https://cdn.jsdelivr.net/npm/@open-agent-docs/elements@<版本>/dist/elements.js -->
+    <script type="module" src="/oad/elements.js"></script>
+    <style>
+      :root { color-scheme: light; --bg: #faf9f7; --card: #fff; --fg: #222; --fg-2: #6b7280; --line: #e5e7eb; }
+      :root[data-theme='dark'] { color-scheme: dark; --bg: #121212; --card: #1c1c1b; --fg: #e8e7e3; --fg-2: #9ca3af; --line: #2e2e2c; }
+      body { margin: 0; font: 15px/1.6 -apple-system, 'PingFang SC', sans-serif; background: var(--bg); color: var(--fg); }
+      header { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 10px 24px; background: #1f2937; color: #fff; }
+      header a { color: #a5b4fc; }
+      header .sp { flex: 1; }
+      header button { font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 6px; border: 1px solid #4b5563; background: #374151; color: #fff; cursor: pointer; }
+      main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; padding: 24px; max-width: 1100px; margin: 0 auto; }
+      section { background: var(--card); border-radius: 12px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); min-width: 0; align-self: start; }
+      h2 { margin: 0 0 12px; font-size: 13px; color: var(--fg-2); font-weight: 600; letter-spacing: 0.02em; }
+      p.note { margin: 10px 0 0; font-size: 13px; color: var(--fg-2); }
+      #log { grid-column: 1 / -1; font: 12px/1.5 ui-monospace, monospace; color: var(--fg-2); max-height: 200px; overflow: auto; margin: 0; }
+      /* 作品外面那个框：圆角、占位色可以用变量改 */
+      oaa-artifact { --oaa-radius: 10px; }
+      oaa-artifact::part(frame) { border-radius: 10px; }
+      @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <b>我的产品</b>
+      <span id="me"></span>
+      <span>换人：<a href="/login?as=alice&next=/artifact">Alice</a> / <a href="/login?as=bob&next=/artifact">Bob</a></span>
+      <span class="sp"></span>
+      <button id="theme" type="button">深色</button>
+      <button id="lang" type="button">English</button>
+      <button id="publish" type="button">后端发一个新版本</button>
+    </header>
+    <main>
+      <section>
+        <h2>&lt;oaa-artifact follow="live"&gt;（高度跟着内容）</h2>
+        <oaa-artifact id="vote" follow="live" lang="zh"></oaa-artifact>
+        <p class="note">投票存在作品的共享状态里，换个人（或者开两个窗口）能看到实时变化。“导出 CSV”走 downloads 能力，宿主收到 oaa-download。</p>
+      </section>
+      <section>
+        <h2>没有权限的人看到的</h2>
+        <!-- guest 的 JWT 不带任何工作区：拿不到这个作品，元素报 oaa-error，界面上写一行 -->
+        <oaa-artifact id="guest" height="200" lang="zh"></oaa-artifact>
+      </section>
+      <pre id="log"></pre>
+    </main>
+    <script type="module">
+      const log = (...a) => (document.getElementById('log').textContent += a.join(' ') + '\n')
+      // 宿主自己的后端发 JWT（/token）；元素在 JWT 过期前 60 秒、遇到 401 时会再来要
+      let tokens = 0
+      const getToken = () =>
+        fetch('/token')
+          .then((r) => r.json())
+          .then((j) => (log('getToken', ++tokens), j.token))
+
+      const { artifactId, user, baseUrl } = await fetch('/host/artifact').then((r) => r.json())
+      document.getElementById('me').textContent = user.name
+
+      const vote = document.getElementById('vote')
+      const guest = document.getElementById('guest')
+      // ?ttl=62：演示（和冒烟测试）用一个快过期的 JWT 开头，元素两秒后自己换新的
+      const ttl = new URLSearchParams(location.search).get('ttl')
+      if (ttl) vote.token = await fetch('/token?ttl=' + ttl).then((r) => r.json()).then((j) => j.token)
+      vote.getToken = getToken
+      guest.getToken = () => fetch('/token?guest=1').then((r) => r.json()).then((j) => j.token)
+      for (const el of [vote, guest]) {
+        if (baseUrl) el.server = baseUrl // 或者 <oaa-artifact server="https://docs.example.com">
+        el.addEventListener('oaa-ready', (e) => log(el.id, 'oaa-ready', JSON.stringify(e.detail)))
+        el.addEventListener('oaa-version', (e) => log(el.id, 'oaa-version', e.detail.version, e.detail.followed ? 'followed' : ''))
+        el.addEventListener('oaa-error', (e) => log(el.id, 'oaa-error', e.detail.code, e.detail.status ?? '', e.detail.message))
+        el.addEventListener('oaa-download', (e) => log(el.id, 'oaa-download', e.detail.filename, e.detail.mime, e.detail.size))
+        el.artifact = artifactId // 或者 <oaa-artifact artifact="…">；最后设：属性在同一个微任务里合并，只连一次
+      }
+
+      // 主题、语言：元素马上告诉作品页面（页面里 oaa.on('theme' / 'lang')）
+      const themeBtn = document.getElementById('theme')
+      themeBtn.onclick = () => {
+        const dark = document.documentElement.dataset.theme !== 'dark'
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        for (const el of [vote, guest]) el.theme = dark ? 'dark' : 'light'
+        themeBtn.textContent = dark ? '浅色' : '深色'
+      }
+      const langBtn = document.getElementById('lang')
+      langBtn.onclick = () => {
+        const en = vote.getAttribute('lang') !== 'en'
+        for (const el of [vote, guest]) el.setAttribute('lang', en ? 'en' : 'zh')
+        langBtn.textContent = en ? '中文' : 'English'
+      }
+      // 宿主后端改作品（editArtifact）：follow="live" 的元素自动换上新版本
+      document.getElementById('publish').onclick = () => fetch('/host/artifact/publish', { method: 'POST' }).then((r) => r.json()).then((j) => log('后端发了第', j.version, '版'))
+    </script>
+  </body>
+</html>

@@ -73,6 +73,8 @@ if errors.Is(err, oad.ErrNotFound) { … }
 var ae *oad.APIError
 if errors.As(err, &ae) {
 	log.Println(ae.StatusCode, ae.Code, ae.Message, ae.RetryAfter)
+	var live int64
+	ae.Detail("live_version", &live)   // `error` 对象里别的字段（ae.Details 里是全部，原样的 JSON）
 }
 ```
 
@@ -109,7 +111,7 @@ gzip 由 Go 的 HTTP 库自动处理（不声明 br：标准库解不了）。�
 
 ## 翻页
 
-带 `next_cursor` 的列表（版本、库的历史、回收站、收件箱、Agent 通知）：`List` 返回一页，`ListAll` 逐条取完所有页：
+带游标的列表（版本、库的历史、回收站、收件箱、Agent 通知、作品、作品的数据行）：`List` 返回一页，`ListAll` 逐条取完所有页：
 
 ```go
 for v, err := range client.Pages.Versions.ListAll(ctx, pageID, oad.PagesVersionsListParams{Limit: 50}) {
@@ -119,6 +121,50 @@ for v, err := range client.Pages.Versions.ListAll(ctx, pageID, oad.PagesVersions
 ```
 
 `break` 出循环就不再取。`next_cursor` 是空、这页没有条目、或者游标没变时停。
+
+## 作品
+
+作品是一组文件（HTML、JS、图片……），有版本；里面的页面用 `window.oaa` 读写共享状态、数据行、看是谁在看等等（见 docs/zh/artifacts.md）。
+
+```go
+a, err := client.Artifacts.Create(ctx, ws, oad.ArtifactsCreateParams{
+	Title:        oad.Some("午饭投票"),
+	Files:        oad.Some([]oad.FileInput{{Path: "index.html", Content: oad.Some("<h1>投票</h1>")}}),
+	Capabilities: oad.Some(map[string]any{"state": map[string]any{}}),
+})
+_, err = client.Artifacts.Edit(ctx, a.ID, oad.ArtifactsEditParams{
+	BaseVersion: a.LiveVersion,
+	Edits:       []oad.TextEdit{{OldText: "投票", NewText: "午饭投票"}},
+})
+rc, err := client.Artifacts.Files.Get(ctx, a.ID, "index.html", oad.ArtifactsFilesGetParams{})   // 用完 Close
+
+// 共享状态：IfRev 0 是“必须还不存在”；修订号对不上是 409 rev_conflict，带着现在的那条
+_, err = client.Artifacts.State.Set(ctx, a.ID, "votes/alice", oad.ArtifactsStateSetParams{Value: map[string]any{"choice": "面条"}, IfRev: oad.Some[int64](0)})
+var ae *oad.APIError
+if errors.As(err, &ae) && ae.Code == "rev_conflict" {
+	var cur oad.StateEntry
+	ae.Detail("current", &cur)
+}
+entry, err := client.Artifacts.State.Get(ctx, a.ID, "nope")                 // 键不存在时 nil, nil
+
+// 从类型建：类型的模板加上你的内容
+c, err := client.Artifacts.Create(ctx, ws, oad.ArtifactsCreateParams{Type: oad.Some("checklist"), Title: oad.Some("上线清单")})
+f, _ := os.Open("site.zip")
+imp, err := client.Artifacts.Import(ctx, ws, f, "application/zip", oad.ArtifactsImportParams{})   // zip，或者单个 HTML 文件
+```
+
+### 发布一个目录（CI）
+
+```go
+art, err := client.PublishDir(ctx, "dist", oad.PublishDirParams{Title: "周报"})   // 新建（还可以给 Type、ParentID、Workspace）
+art, err = client.PublishDir(ctx, "dist", oad.PublishDirParams{ArtifactID: art.ID, BaseVersion: art.LiveVersion, Label: os.Getenv("GIT_SHA")})
+```
+
+- `.` 开头的文件和目录（`.git`、`.env`……）和符号链接不发。
+- html、css、js、json、svg、md……按 UTF-8 文本发，别的按 base64 发。
+- 单个文件超过 `MaxFileSize`（默认 100 MB）时返回 `*oad.FileTooLargeError{Path, Size, Limit}`，什么都不发。
+- 更新要给 `BaseVersion`；中间有人发过新版本时是 409 `version_conflict`，`ae.Detail("live_version", &v)` 拿到最新版本号。
+- `Mode` 默认 `oad.PublishModeReplace`（目录就是作品的全部）；`oad.PublishModePatch` 只加、只换文件。
 
 ## 事件
 
@@ -206,7 +252,7 @@ client := oad.NewClient(oad.WithBaseURL(srv.URL), oad.WithHeaderSecret("dev"))
 cd sdks/go
 go generate ./...   # openapi.json / operations.json 改了以后重新生成 zz_generated_*.go（生成的代码要提交）
 go test ./...       # 单元测试；TestGeneratedUpToDate 检查生成结果是最新的
-OAD_BINARY=../../target/debug/open-agent-docs go test ./... -run Conformance   # 统一测试的场景 S1–S15
+OAD_BINARY=../../target/debug/open-agent-docs go test ./... -run Conformance   # 统一测试的场景 S1–S19
 ```
 
 生成器在 `internal/codegen`，手写的运行时（客户端、重试、事件流、webhook、启动）和生成的代码分开放。

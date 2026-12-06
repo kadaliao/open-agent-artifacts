@@ -30,6 +30,19 @@ pub enum Error {
     /// 本地启动服务器失败（feature `launcher`）
     #[error("启动服务器失败：{0}")]
     Launch(String),
+    /// `publish_dir` 时有个文件太大（没发请求）：目录里的相对路径、大小、上限（字节）
+    #[error("{path} 有 {:.1} MB，超过了单个文件的上限 {:.1} MB（max_file_size）", *size as f64 / 1048576.0, *limit as f64 / 1048576.0)]
+    FileTooLarge {
+        /// 目录里的相对路径（用 `/`）
+        path: String,
+        /// 文件大小（字节）
+        size: u64,
+        /// 上限（字节）
+        limit: u64,
+    },
+    /// 读本地文件出错（`publish_dir`）
+    #[error("读文件出错：{0}")]
+    Io(#[from] std::io::Error),
 }
 
 /// 服务器回的错误：`{ "error": { "code", "message" } }`。
@@ -46,6 +59,23 @@ pub struct ApiError {
     pub request_id: Option<String>,
     /// 响应头 `Retry-After`（429 时服务器会给）
     pub retry_after: Option<Duration>,
+    /// 响应里整个 `error` 对象（`code`、`message` 之外的字段也在）；用 [`detail`](Self::detail) 按字段取出来。
+    /// 比如作品发版本冲突（409 `version_conflict`）时有 `live_version`，
+    /// 共享状态的修订号对不上（409 `rev_conflict`）时有 `current`（[`StateEntry`](crate::types::StateEntry)）。
+    pub details: Box<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl ApiError {
+    /// 把 `details` 里的一个字段解成 `T`；没有这个字段、或者解不了时是 `None`。
+    ///
+    /// ```no_run
+    /// # fn f(e: &open_agent_docs::ApiError) {
+    /// let live: Option<i64> = e.detail("live_version");
+    /// # }
+    /// ```
+    pub fn detail<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.details.get(key).and_then(|v| T::deserialize(v).ok())
+    }
 }
 
 impl fmt::Display for ApiError {

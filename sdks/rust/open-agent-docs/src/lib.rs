@@ -92,6 +92,7 @@ mod generated;
 mod launcher;
 mod nullable;
 mod pagination;
+mod publish;
 mod request;
 mod webhook;
 
@@ -104,6 +105,7 @@ pub use generated::{resources, types};
 pub use launcher::{Server, StartOptions, start};
 pub use nullable::Nullable;
 pub use pagination::{ListAll, PageFuture, Paginated};
+pub use publish::{DEFAULT_MAX_FILE_SIZE, PublishDirOptions, TEXT_EXTENSIONS, read_artifact_dir};
 pub use webhook::{
     DEFAULT_TOLERANCE, WebhookHeaders, verify_webhook, verify_webhook_at, verify_webhook_signature,
 };

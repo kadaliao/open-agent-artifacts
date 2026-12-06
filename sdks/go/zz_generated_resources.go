@@ -21,6 +21,8 @@ type Client struct {
 	Agent *AgentService
 	// Agents 是 agents.* 的接口。
 	Agents *AgentsService
+	// Artifacts 是 artifacts.* 的接口。
+	Artifacts *ArtifactsService
 	// Auth 是 auth.* 的接口。
 	Auth *AuthService
 	// Comments 是 comments.* 的接口。
@@ -41,6 +43,8 @@ type Client struct {
 	Threads *ThreadsService
 	// Trash 是 trash.* 的接口。
 	Trash *TrashService
+	// Types 是 types.* 的接口。
+	Types *TypesService
 	// Workspaces 是 workspaces.* 的接口。
 	Workspaces *WorkspacesService
 }
@@ -48,6 +52,7 @@ type Client struct {
 func (c *Client) initResources() {
 	c.Agent = &AgentService{core: c.core, Notifications: &AgentNotificationsService{core: c.core}}
 	c.Agents = &AgentsService{core: c.core}
+	c.Artifacts = &ArtifactsService{core: c.core, Assets: &ArtifactsAssetsService{core: c.core}, Files: &ArtifactsFilesService{core: c.core}, Rows: &ArtifactsRowsService{core: c.core}, State: &ArtifactsStateService{core: c.core}, Versions: &ArtifactsVersionsService{core: c.core}}
 	c.Auth = &AuthService{core: c.core}
 	c.Comments = &CommentsService{core: c.core}
 	c.Databases = &DatabasesService{core: c.core, History: &DatabasesHistoryService{core: c.core}, Rows: &DatabasesRowsService{core: c.core}, Schema: &DatabasesSchemaService{core: c.core}, Views: &DatabasesViewsService{core: c.core}}
@@ -55,9 +60,10 @@ func (c *Client) initResources() {
 	c.Invites = &InvitesService{core: c.core}
 	c.Links = &LinksService{core: c.core}
 	c.Me = &MeService{core: c.core, Notifications: &MeNotificationsService{core: c.core}}
-	c.Pages = &PagesService{core: c.core, Blocks: &PagesBlocksService{core: c.core}, Content: &PagesContentService{core: c.core}, Share: &PagesShareService{core: c.core}, Versions: &PagesVersionsService{core: c.core}}
+	c.Pages = &PagesService{core: c.core, Blocks: &PagesBlocksService{core: c.core}, Content: &PagesContentService{core: c.core}, Share: &PagesShareService{core: c.core}, Suggestions: &PagesSuggestionsService{core: c.core}, Versions: &PagesVersionsService{core: c.core}}
 	c.Threads = &ThreadsService{core: c.core}
 	c.Trash = &TrashService{core: c.core}
+	c.Types = &TypesService{core: c.core}
 	c.Workspaces = &WorkspacesService{core: c.core, Members: &WorkspacesMembersService{core: c.core}}
 }
 
@@ -307,6 +313,650 @@ func (r *AgentsService) Update(ctx context.Context, id string, params AgentsUpda
 		return nil, err
 	}
 	var out Agent
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsService 是 artifacts.* 的接口（client.Artifacts）。
+type ArtifactsService struct {
+	core *core
+	// Assets 是 artifacts.assets.* 的接口。
+	Assets *ArtifactsAssetsService
+	// Files 是 artifacts.files.* 的接口。
+	Files *ArtifactsFilesService
+	// Rows 是 artifacts.rows.* 的接口。
+	Rows *ArtifactsRowsService
+	// State 是 artifacts.state.* 的接口。
+	State *ArtifactsStateService
+	// Versions 是 artifacts.versions.* 的接口。
+	Versions *ArtifactsVersionsService
+}
+
+// ArtifactsArchiveParams 是 client.Artifacts.Archive 的参数。都是可选的，可以传零值。
+type ArtifactsArchiveParams struct {
+	// Version 版本号，不给是最新版
+	// 查询参数 version，零值不发。
+	Version int64
+}
+
+// Archive 对应 GET /artifacts/{id}/archive.zip。
+// 返回响应正文，用完要 Close。
+func (r *ArtifactsService) Archive(ctx context.Context, id string, params ArtifactsArchiveParams) (io.ReadCloser, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/archive.zip"}
+	q := url.Values{}
+	if params.Version != 0 {
+		q.Set("version", strconv.FormatInt(params.Version, 10))
+	}
+	req.query = q
+	return r.core.download(ctx, req)
+}
+
+// ArtifactsCreateParams 是 client.Artifacts.Create 的参数。都是可选的，可以传零值。
+type ArtifactsCreateParams struct {
+	// Capabilities 声明的能力，如 `{ "state": {}, "user": {} }`
+	Capabilities Opt[map[string]any]
+	// Files 文件。自由作品要有 index.html；类型作品盖在类型的模板上（同名的换掉），都要在类型的 content.root 下
+	Files Opt[[]FileInput]
+	Icon  Opt[string]
+	// Label 版本标签
+	Label Opt[string]
+	// ParentID 放在哪个页面下面（不给在根上）
+	ParentID Opt[string]
+	// Title 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）
+	Title Opt[string]
+	// Type 从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品
+	Type Opt[string]
+}
+
+// Create 对应 POST /workspaces/{ws}/artifacts。
+// 建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。给了 type 是从类型建：文件是类型的模板（template/）盖上给的 files，路径都要在类型的 content.root 下（不然 400 `path_reserved_by_type`），要有主内容文件 content.index、符合类型的 schema（不然 400 `invalid_content`，`error.errors`）；capabilities 是作品自己的声明，不能多出类型的（400 `invalid_capabilities`，`error.capability`）。
+func (r *ArtifactsService) Create(ctx context.Context, ws string, params ArtifactsCreateParams) (*ArtifactView, error) {
+	req := &request{method: "POST", path: "/workspaces/" + url.PathEscape(ws) + "/artifacts"}
+	if err := req.setJSON(CreateArtifactBody{Capabilities: params.Capabilities, Files: params.Files, Icon: params.Icon, Label: params.Label, ParentID: params.ParentID, Title: params.Title, Type: params.Type}); err != nil {
+		return nil, err
+	}
+	var out ArtifactView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsDeclareCapabilitiesParams 是 client.Artifacts.DeclareCapabilities 的参数。
+type ArtifactsDeclareCapabilitiesParams struct {
+	// Capabilities 如 `{ "state": {}, "user": {} }`；能力：user、state、comments、assets、downloads、db、room、databases、agent、sample（见 docs/m1-contract.md、docs/m2-contract.md）
+	// 必填。
+	Capabilities map[string]any
+}
+
+// DeclareCapabilities 对应 PUT /artifacts/{id}/capabilities。
+func (r *ArtifactsService) DeclareCapabilities(ctx context.Context, id string, params ArtifactsDeclareCapabilitiesParams) (*ArtifactView, error) {
+	req := &request{method: "PUT", path: "/artifacts/" + url.PathEscape(id) + "/capabilities"}
+	if err := req.setJSON(CapabilitiesBody{Capabilities: params.Capabilities}); err != nil {
+		return nil, err
+	}
+	var out ArtifactView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsEditParams 是 client.Artifacts.Edit 的参数。
+type ArtifactsEditParams struct {
+	// BaseVersion 必填。
+	BaseVersion int64
+	// Edits 按顺序替换；每段 old_text 在当时的文件里要恰好出现一次
+	// 必填。
+	Edits []TextEdit
+	Label Opt[string]
+	// Path 改哪个文件，默认 index.html
+	Path Opt[string]
+}
+
+// Edit 对应 POST /artifacts/{id}/edit。
+// 按顺序替换，每段 old_text 必须在当时的文件里恰好出现一次，有一处不满足就整次不生效：422，`error.code = edit_not_applied`，`error.index`（第几段，从 0 数）、`error.reason`（not_found / ambiguous）。base_version 不是最新版：409 `version_conflict`。
+func (r *ArtifactsService) Edit(ctx context.Context, id string, params ArtifactsEditParams) (*VersionView, error) {
+	req := &request{method: "POST", path: "/artifacts/" + url.PathEscape(id) + "/edit"}
+	if err := req.setJSON(EditArtifactBody{BaseVersion: params.BaseVersion, Edits: params.Edits, Label: params.Label, Path: params.Path}); err != nil {
+		return nil, err
+	}
+	var out VersionView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Get 对应 GET /artifacts/{id}。
+func (r *ArtifactsService) Get(ctx context.Context, id string) (*ArtifactView, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id)}
+	var out ArtifactView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsImportParams 是 client.Artifacts.Import 的参数。都是可选的，可以传零值。
+type ArtifactsImportParams struct {
+	// ParentID 放在哪个页面下面
+	// 查询参数 parent_id，零值不发。
+	ParentID string
+	// Title 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）
+	// 查询参数 title，零值不发。
+	Title string
+	// Type 导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件）
+	// 查询参数 type，零值不发。
+	Type string
+}
+
+// Import 对应 POST /workspaces/{ws}/artifacts/import。
+// 导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。给了 type 是导入成类型作品：zip 里的文件都要在类型的 content.root 下（没有一个在的话整体放进 content.root），单个文件存成主内容文件，再盖在类型的模板上。
+// 请求体是 body 的全部内容，类型是 contentType（空字符串是 application/octet-stream）。
+func (r *ArtifactsService) Import(ctx context.Context, ws string, body io.Reader, contentType string, params ArtifactsImportParams) (*ArtifactView, error) {
+	req := &request{method: "POST", path: "/workspaces/" + url.PathEscape(ws) + "/artifacts/import"}
+	q := url.Values{}
+	if params.ParentID != "" {
+		q.Set("parent_id", params.ParentID)
+	}
+	if params.Title != "" {
+		q.Set("title", params.Title)
+	}
+	if params.Type != "" {
+		q.Set("type", params.Type)
+	}
+	req.query = q
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	req.setReader(body, contentType)
+	var out ArtifactView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsListParams 是 client.Artifacts.List 的参数。都是可选的，可以传零值。
+type ArtifactsListParams struct {
+	// Cursor 上一页返回的 cursor
+	// 查询参数 cursor，零值不发。
+	Cursor string
+	// Limit 一页几个，1–200，默认 50
+	// 查询参数 limit，零值不发。
+	Limit int64
+	// Q 标题里含这段（不分大小写）
+	// 查询参数 q，零值不发。
+	Q string
+	// Sort 排序：只有 `updated`（默认，最近更新的在前）
+	// 查询参数 sort，零值不发。
+	Sort string
+	// Type 只要这个类型的作品；`html` 表示自由 HTML 作品
+	// 查询参数 type，零值不发。
+	Type string
+}
+
+// List 对应 GET /workspaces/{ws}/artifacts。
+// 工作区里的作品（不含回收站里的），最近更新的在前；能看工作区就能列。每项和 get_artifact 一样（最新版带文件清单），`creator` 是创建者（带名字）。`cursor` 不是 null 时还有下一页，原样传回来接着取。
+// 这是一页；要逐条取完所有页用 ListAll。
+func (r *ArtifactsService) List(ctx context.Context, ws string, params ArtifactsListParams) (*ArtifactList, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/artifacts"}
+	q := url.Values{}
+	if params.Cursor != "" {
+		q.Set("cursor", params.Cursor)
+	}
+	if params.Limit != 0 {
+		q.Set("limit", strconv.FormatInt(params.Limit, 10))
+	}
+	if params.Q != "" {
+		q.Set("q", params.Q)
+	}
+	if params.Sort != "" {
+		q.Set("sort", params.Sort)
+	}
+	if params.Type != "" {
+		q.Set("type", params.Type)
+	}
+	req.query = q
+	var out ArtifactList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAll 逐条取完 List 的所有页（自动带上 cursor 取下一页）。break 出循环就不再取了；出错时给一次错误后停。
+func (r *ArtifactsService) ListAll(ctx context.Context, ws string, params ArtifactsListParams) iter.Seq2[ArtifactView, error] {
+	return paginate(params.Cursor, func(cursor string) ([]ArtifactView, string, error) {
+		p := params
+		p.Cursor = cursor
+		page, err := r.List(ctx, ws, p)
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Artifacts, page.Cursor.Value(), nil
+	})
+}
+
+// ArtifactsPublishParams 是 client.Artifacts.Publish 的参数。
+type ArtifactsPublishParams struct {
+	// BaseVersion 基于哪一版改（要是最新版，不然 409 `version_conflict`，带 `live_version`）
+	// 必填。
+	BaseVersion int64
+	// Capabilities 同时换掉能力声明
+	Capabilities Opt[map[string]any]
+	Files        Opt[[]FileInput]
+	Label        Opt[string]
+	// Mode patch（默认）：没提到的文件保留；replace：只留这次给的
+	Mode Opt[PublishMode]
+	// Remove 要删的文件
+	Remove Opt[[]string]
+	// TypeMajor 类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）
+	TypeMajor Opt[int64]
+}
+
+// Publish 对应 POST /artifacts/{id}/versions。
+// 发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。类型作品只能动类型的 content.root 下的文件（不然 400 `path_reserved_by_type`）；写了主内容文件要符合类型的 schema（400 `invalid_content`）；类型不可用（被卸载、没有这个大版本）时 409 `type_unavailable`，可以用 type_major 换到装着的大版本。
+func (r *ArtifactsService) Publish(ctx context.Context, id string, params ArtifactsPublishParams) (*VersionView, error) {
+	req := &request{method: "POST", path: "/artifacts/" + url.PathEscape(id) + "/versions"}
+	if err := req.setJSON(PublishArtifactBody{BaseVersion: params.BaseVersion, Capabilities: params.Capabilities, Files: params.Files, Label: params.Label, Mode: params.Mode, Remove: params.Remove, TypeMajor: params.TypeMajor}); err != nil {
+		return nil, err
+	}
+	var out VersionView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsTicketParams 是 client.Artifacts.Ticket 的参数。都是可选的，可以传零值。
+type ArtifactsTicketParams struct {
+	// Version 版本号，不给是最新版
+	// 查询参数 version，零值不发。
+	Version int64
+}
+
+// Ticket 对应 GET /artifacts/{id}/ticket。
+// 内容票据。`url` 是 `{内容域名}/c/{票据}/index.html`（iframe 的 src，sandbox 见 docs/m1-contract.md §4），`channel` 给宿主桥认运行时。票据只对这个作品的这一版有效。
+func (r *ArtifactsService) Ticket(ctx context.Context, id string, params ArtifactsTicketParams) (*Ticket, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/ticket"}
+	q := url.Values{}
+	if params.Version != 0 {
+		q.Set("version", strconv.FormatInt(params.Version, 10))
+	}
+	req.query = q
+	var out Ticket
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsAssetsService 是 artifacts.assets.* 的接口（client.Artifacts.Assets）。
+type ArtifactsAssetsService struct {
+	core *core
+}
+
+// ArtifactsAssetsUploadParams 是 client.Artifacts.Assets.Upload 的参数。都是可选的，可以传零值。
+type ArtifactsAssetsUploadParams struct {
+	// Name 文件名（默认 file）
+	// 查询参数 name，零值不发。
+	Name string
+}
+
+// Upload 对应 POST /artifacts/{id}/assets。
+// 上传资源：请求体是文件。返回的 url 是页面里可用的相对地址 `__oaa/files/{id}/{name}`。作品没声明 assets 时网页会话得到 403 `capability_not_declared`。
+// 请求体是 body 的全部内容，类型是 contentType（空字符串是 application/octet-stream）。
+func (r *ArtifactsAssetsService) Upload(ctx context.Context, id string, body io.Reader, contentType string, params ArtifactsAssetsUploadParams) (*AssetView, error) {
+	req := &request{method: "POST", path: "/artifacts/" + url.PathEscape(id) + "/assets"}
+	q := url.Values{}
+	if params.Name != "" {
+		q.Set("name", params.Name)
+	}
+	req.query = q
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	req.setReader(body, contentType)
+	var out AssetView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsFilesService 是 artifacts.files.* 的接口（client.Artifacts.Files）。
+type ArtifactsFilesService struct {
+	core *core
+}
+
+// ArtifactsFilesGetParams 是 client.Artifacts.Files.Get 的参数。都是可选的，可以传零值。
+type ArtifactsFilesGetParams struct {
+	// Version 版本号，不给是最新版
+	// 查询参数 version，零值不发。
+	Version int64
+}
+
+// Get 对应 GET /artifacts/{id}/files/{path}。
+// 文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 Range、ETag。
+// 返回响应正文，用完要 Close。
+func (r *ArtifactsFilesService) Get(ctx context.Context, id string, path string, params ArtifactsFilesGetParams) (io.ReadCloser, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/files/" + url.PathEscape(path)}
+	q := url.Values{}
+	if params.Version != 0 {
+		q.Set("version", strconv.FormatInt(params.Version, 10))
+	}
+	req.query = q
+	return r.core.download(ctx, req)
+}
+
+// ArtifactsFilesListParams 是 client.Artifacts.Files.List 的参数。都是可选的，可以传零值。
+type ArtifactsFilesListParams struct {
+	// Version 版本号，不给是最新版
+	// 查询参数 version，零值不发。
+	Version int64
+}
+
+// List 对应 GET /artifacts/{id}/files。
+func (r *ArtifactsFilesService) List(ctx context.Context, id string, params ArtifactsFilesListParams) (*ArtifactFileList, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/files"}
+	q := url.Values{}
+	if params.Version != 0 {
+		q.Set("version", strconv.FormatInt(params.Version, 10))
+	}
+	req.query = q
+	var out ArtifactFileList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsRowsService 是 artifacts.rows.* 的接口（client.Artifacts.Rows）。
+type ArtifactsRowsService struct {
+	core *core
+}
+
+// ArtifactsRowsDeleteParams 是 client.Artifacts.Rows.Delete 的参数。都是可选的，可以传零值。
+type ArtifactsRowsDeleteParams struct {
+	// IfRev 要对上的修订号
+	// 查询参数 if_rev，零值不发。
+	IfRev int64
+}
+
+// Delete 对应 DELETE /artifacts/{id}/db/{collection}/{row}。
+// 删一行（本来就没有也算成功）。if_rev 对不上：409 `rev_conflict`。
+func (r *ArtifactsRowsService) Delete(ctx context.Context, id string, collection string, row string, params ArtifactsRowsDeleteParams) error {
+	req := &request{method: "DELETE", path: "/artifacts/" + url.PathEscape(id) + "/db/" + url.PathEscape(collection) + "/" + url.PathEscape(row)}
+	q := url.Values{}
+	if params.IfRev != 0 {
+		q.Set("if_rev", strconv.FormatInt(params.IfRev, 10))
+	}
+	req.query = q
+	return r.core.do(ctx, req, nil)
+}
+
+// Get 对应 GET /artifacts/{id}/db/{collection}/{row}。
+func (r *ArtifactsRowsService) Get(ctx context.Context, id string, collection string, row string) (*RowView, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/db/" + url.PathEscape(collection) + "/" + url.PathEscape(row)}
+	var out RowView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsRowsInsertParams 是 client.Artifacts.Rows.Insert 的参数。
+type ArtifactsRowsInsertParams struct {
+	// Data 这一行的数据（JSON 对象，序列化后 ≤ 64 KB）
+	// 必填。
+	Data map[string]any
+	// ID 行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位）
+	ID Opt[string]
+}
+
+// Insert 对应 POST /artifacts/{id}/db/{collection}。
+// 新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+func (r *ArtifactsRowsService) Insert(ctx context.Context, id string, collection string, params ArtifactsRowsInsertParams) (*RowView, error) {
+	req := &request{method: "POST", path: "/artifacts/" + url.PathEscape(id) + "/db/" + url.PathEscape(collection)}
+	if err := req.setJSON(InsertRowBody{Data: params.Data, ID: params.ID}); err != nil {
+		return nil, err
+	}
+	var out RowView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsRowsListParams 是 client.Artifacts.Rows.List 的参数。都是可选的，可以传零值。
+type ArtifactsRowsListParams struct {
+	// Cursor 上一页返回的 cursor
+	// 查询参数 cursor，零值不发。
+	Cursor string
+	// Limit 一页几行（默认 100，最多 500）
+	// 查询参数 limit，零值不发。
+	Limit int64
+	// Order 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后
+	// 查询参数 order，零值不发。
+	Order string
+	// Where 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的
+	// 查询参数 where，零值不发。
+	Where string
+}
+
+// List 对应 GET /artifacts/{id}/db/{collection}。
+// 读一页行。网页会话：集合要在 `db` 声明里（否则 403 `capability_not_declared`，`error.capability` 是 `db:<集合>`），按 read 规则：all 都能读；own 只看到自己建的（对作品有编辑权限的人看到全部）；editors、none 读不了是 403 forbidden。agent 不受规则限制。
+// 这是一页；要逐条取完所有页用 ListAll。
+func (r *ArtifactsRowsService) List(ctx context.Context, id string, collection string, params ArtifactsRowsListParams) (*RowList, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/db/" + url.PathEscape(collection)}
+	q := url.Values{}
+	if params.Cursor != "" {
+		q.Set("cursor", params.Cursor)
+	}
+	if params.Limit != 0 {
+		q.Set("limit", strconv.FormatInt(params.Limit, 10))
+	}
+	if params.Order != "" {
+		q.Set("order", params.Order)
+	}
+	if params.Where != "" {
+		q.Set("where", params.Where)
+	}
+	req.query = q
+	var out RowList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAll 逐条取完 List 的所有页（自动带上 cursor 取下一页）。break 出循环就不再取了；出错时给一次错误后停。
+func (r *ArtifactsRowsService) ListAll(ctx context.Context, id string, collection string, params ArtifactsRowsListParams) iter.Seq2[RowView, error] {
+	return paginate(params.Cursor, func(cursor string) ([]RowView, string, error) {
+		p := params
+		p.Cursor = cursor
+		page, err := r.List(ctx, id, collection, p)
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Rows, page.Cursor.Value(), nil
+	})
+}
+
+// ArtifactsRowsReplaceParams 是 client.Artifacts.Rows.Replace 的参数。
+type ArtifactsRowsReplaceParams struct {
+	// Data PATCH：要改的字段（浅合并，值为 null 删掉这个字段）；PUT：整行的数据
+	// 必填。
+	Data map[string]any
+	// IfRev 要对上的修订号（PUT 时 0 = 必须是新建）
+	IfRev Opt[int64]
+}
+
+// Replace 对应 PUT /artifacts/{id}/db/{collection}/{row}。
+// 整行替换；行不存在就建（if_rev 给 0 表示必须是新建）。冲突、规则、限额同 PATCH 和 POST。
+func (r *ArtifactsRowsService) Replace(ctx context.Context, id string, collection string, row string, params ArtifactsRowsReplaceParams) (*RowView, error) {
+	req := &request{method: "PUT", path: "/artifacts/" + url.PathEscape(id) + "/db/" + url.PathEscape(collection) + "/" + url.PathEscape(row)}
+	if err := req.setJSON(WriteRowBody{Data: params.Data, IfRev: params.IfRev}); err != nil {
+		return nil, err
+	}
+	var out RowView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsRowsUpdateParams 是 client.Artifacts.Rows.Update 的参数。
+type ArtifactsRowsUpdateParams struct {
+	// Data PATCH：要改的字段（浅合并，值为 null 删掉这个字段）；PUT：整行的数据
+	// 必填。
+	Data map[string]any
+	// IfRev 要对上的修订号（PUT 时 0 = 必须是新建）
+	IfRev Opt[int64]
+}
+
+// Update 对应 PATCH /artifacts/{id}/db/{collection}/{row}。
+// 浅合并：data 里的字段盖上去，值为 null 的删掉。if_rev 对不上：409 `rev_conflict`，`error.current` 是现在那一行（读不到时 null）。write 规则是 own 时只能改自己建的（否则 403 forbidden）。
+func (r *ArtifactsRowsService) Update(ctx context.Context, id string, collection string, row string, params ArtifactsRowsUpdateParams) (*RowView, error) {
+	req := &request{method: "PATCH", path: "/artifacts/" + url.PathEscape(id) + "/db/" + url.PathEscape(collection) + "/" + url.PathEscape(row)}
+	if err := req.setJSON(WriteRowBody{Data: params.Data, IfRev: params.IfRev}); err != nil {
+		return nil, err
+	}
+	var out RowView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsStateService 是 artifacts.state.* 的接口（client.Artifacts.State）。
+type ArtifactsStateService struct {
+	core *core
+}
+
+// ArtifactsStateDeleteParams 是 client.Artifacts.State.Delete 的参数。都是可选的，可以传零值。
+type ArtifactsStateDeleteParams struct {
+	// IfRev 要对上的修订号（0 = 必须不存在）
+	// 查询参数 if_rev，零值不发。
+	IfRev int64
+}
+
+// Delete 对应 DELETE /artifacts/{id}/state/{key}。
+// 删一个键（本来就没有也算成功）。写入规则和写一样：违反了 403 `forbidden`；if_rev 对不上 409 `rev_conflict`。
+func (r *ArtifactsStateService) Delete(ctx context.Context, id string, key string, params ArtifactsStateDeleteParams) error {
+	req := &request{method: "DELETE", path: "/artifacts/" + url.PathEscape(id) + "/state/" + url.PathEscape(key)}
+	q := url.Values{}
+	if params.IfRev != 0 {
+		q.Set("if_rev", strconv.FormatInt(params.IfRev, 10))
+	}
+	req.query = q
+	return r.core.do(ctx, req, nil)
+}
+
+// Get 对应 GET /artifacts/{id}/state/{key}。
+// 没有（404）时返回 nil, nil。
+func (r *ArtifactsStateService) Get(ctx context.Context, id string, key string) (*StateEntry, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/state/" + url.PathEscape(key)}
+	var out StateEntry
+	if err := r.core.do(ctx, req, &out); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsStateListParams 是 client.Artifacts.State.List 的参数。都是可选的，可以传零值。
+type ArtifactsStateListParams struct {
+	// Prefix 键的前缀，不给是全部
+	// 查询参数 prefix，零值不发。
+	Prefix string
+}
+
+// List 对应 GET /artifacts/{id}/state。
+// 共享状态。作品没声明 state 时，网页会话得到 403 `capability_not_declared`（agent 不受限）。
+// 直接返回响应里的 entries。
+func (r *ArtifactsStateService) List(ctx context.Context, id string, params ArtifactsStateListParams) ([]StateEntry, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/state"}
+	q := url.Values{}
+	if params.Prefix != "" {
+		q.Set("prefix", params.Prefix)
+	}
+	req.query = q
+	var out ArtifactStateList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return out.Entries, nil
+}
+
+// ArtifactsStateSetParams 是 client.Artifacts.State.Set 的参数。
+type ArtifactsStateSetParams struct {
+	// IfRev 要对上的修订号；0 = 必须还不存在
+	IfRev Opt[int64]
+	// Value 任意 JSON（序列化后 ≤ 256 KB）
+	// 必填。
+	Value any
+}
+
+// Set 对应 PUT /artifacts/{id}/state/{key}。
+// 写一个键（rev 加一；新建时记下建的人 created_by）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。网页会话按声明里 state 的写入规则（`write`、`rules`：editors / own / all，默认 editors），违反了 403 `forbidden`（`error.message` 说明是哪条规则）；agent 不受规则限制。值太大、键太多、合计太大：413 too_large。
+func (r *ArtifactsStateService) Set(ctx context.Context, id string, key string, params ArtifactsStateSetParams) (*StateEntry, error) {
+	req := &request{method: "PUT", path: "/artifacts/" + url.PathEscape(id) + "/state/" + url.PathEscape(key)}
+	if err := req.setJSON(PutStateBody{IfRev: params.IfRev, Value: params.Value}); err != nil {
+		return nil, err
+	}
+	var out StateEntry
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ArtifactsVersionsService 是 artifacts.versions.* 的接口（client.Artifacts.Versions）。
+type ArtifactsVersionsService struct {
+	core *core
+}
+
+// Get 对应 GET /artifacts/{id}/versions/{seq}。
+func (r *ArtifactsVersionsService) Get(ctx context.Context, id string, seq int64) (*VersionView, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/versions/" + strconv.FormatInt(seq, 10)}
+	var out VersionView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// List 对应 GET /artifacts/{id}/versions。
+// 直接返回响应里的 versions。
+func (r *ArtifactsVersionsService) List(ctx context.Context, id string) ([]VersionView, error) {
+	req := &request{method: "GET", path: "/artifacts/" + url.PathEscape(id) + "/versions"}
+	var out ArtifactVersionList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return out.Versions, nil
+}
+
+// ArtifactsVersionsRestoreParams 是 client.Artifacts.Versions.Restore 的参数。都是可选的，可以传零值。
+type ArtifactsVersionsRestoreParams struct {
+	// BaseVersion 给了就要是最新版（不然 409）
+	BaseVersion Opt[int64]
+}
+
+// Restore 对应 POST /artifacts/{id}/versions/{seq}/restore。
+func (r *ArtifactsVersionsService) Restore(ctx context.Context, id string, seq int64, params ArtifactsVersionsRestoreParams) (*VersionView, error) {
+	req := &request{method: "POST", path: "/artifacts/" + url.PathEscape(id) + "/versions/" + strconv.FormatInt(seq, 10) + "/restore"}
+	if err := req.setJSON(RestoreArtifactBody{BaseVersion: params.BaseVersion}); err != nil {
+		return nil, err
+	}
+	var out VersionView
 	if err := r.core.do(ctx, req, &out); err != nil {
 		return nil, err
 	}
@@ -1214,6 +1864,8 @@ type PagesService struct {
 	Content *PagesContentService
 	// Share 是 pages.share.* 的接口。
 	Share *PagesShareService
+	// Suggestions 是 pages.suggestions.* 的接口。
+	Suggestions *PagesSuggestionsService
 	// Versions 是 pages.versions.* 的接口。
 	Versions *PagesVersionsService
 }
@@ -1263,9 +1915,67 @@ func (r *PagesService) Delete(ctx context.Context, id string) (*Deleted, error) 
 	return &out, nil
 }
 
+// PagesExportParams 是 client.Pages.Export 的参数。都是可选的，可以传零值。
+type PagesExportParams struct {
+	// Format md（默认）/ html / docx
+	// 查询参数 format，零值不发。
+	Format ExportFormat
+}
+
+// Export 对应 GET /pages/{id}/export。
+// 返回响应正文，用完要 Close。
+func (r *PagesService) Export(ctx context.Context, id string, params PagesExportParams) (io.ReadCloser, error) {
+	req := &request{method: "GET", path: "/pages/" + url.PathEscape(id) + "/export"}
+	q := url.Values{}
+	if params.Format != "" {
+		q.Set("format", string(params.Format))
+	}
+	req.query = q
+	return r.core.download(ctx, req)
+}
+
 // Get 对应 GET /pages/{id}。
 func (r *PagesService) Get(ctx context.Context, id string) (*Page, error) {
 	req := &request{method: "GET", path: "/pages/" + url.PathEscape(id)}
+	var out Page
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PagesImportParams 是 client.Pages.Import 的参数。都是可选的，可以传零值。
+type PagesImportParams struct {
+	// Filename 文件名（Content-Type 认不出格式时按扩展名 .md / .docx 认，也用来当标题）
+	// 查询参数 filename，零值不发。
+	Filename string
+	// ParentID 放在哪个页面下（不给放在根上）
+	// 查询参数 parent_id，零值不发。
+	ParentID string
+	// Title 标题（不给用文档里的标题：Word 的 Title 样式、最前面的一级标题，再没有用文件名）
+	// 查询参数 title，零值不发。
+	Title string
+}
+
+// Import 对应 POST /workspaces/{ws}/import。
+// 请求体是 body 的全部内容，类型是 contentType（空字符串是 application/octet-stream）。
+func (r *PagesService) Import(ctx context.Context, ws string, body io.Reader, contentType string, params PagesImportParams) (*Page, error) {
+	req := &request{method: "POST", path: "/workspaces/" + url.PathEscape(ws) + "/import"}
+	q := url.Values{}
+	if params.Filename != "" {
+		q.Set("filename", params.Filename)
+	}
+	if params.ParentID != "" {
+		q.Set("parent_id", params.ParentID)
+	}
+	if params.Title != "" {
+		q.Set("title", params.Title)
+	}
+	req.query = q
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	req.setReader(body, contentType)
 	var out Page
 	if err := r.core.do(ctx, req, &out); err != nil {
 		return nil, err
@@ -1461,6 +2171,62 @@ func (r *PagesShareService) Get(ctx context.Context, id string) (*ShareView, err
 		if errors.Is(err, ErrNotFound) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PagesSuggestionsService 是 pages.suggestions.* 的接口（client.Pages.Suggestions）。
+type PagesSuggestionsService struct {
+	core *core
+}
+
+// Accept 对应 POST /pages/{id}/suggestions/{sid}/accept。
+func (r *PagesSuggestionsService) Accept(ctx context.Context, id string, sid string) (*Resolved, error) {
+	req := &request{method: "POST", path: "/pages/" + url.PathEscape(id) + "/suggestions/" + url.PathEscape(sid) + "/accept"}
+	var out Resolved
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// List 对应 GET /pages/{id}/suggestions。
+func (r *PagesSuggestionsService) List(ctx context.Context, id string) (*[]SuggestionView, error) {
+	req := &request{method: "GET", path: "/pages/" + url.PathEscape(id) + "/suggestions"}
+	var out []SuggestionView
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Reject 对应 POST /pages/{id}/suggestions/{sid}/reject。
+func (r *PagesSuggestionsService) Reject(ctx context.Context, id string, sid string) (*Resolved, error) {
+	req := &request{method: "POST", path: "/pages/" + url.PathEscape(id) + "/suggestions/" + url.PathEscape(sid) + "/reject"}
+	var out Resolved
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PagesSuggestionsResolveParams 是 client.Pages.Suggestions.Resolve 的参数。
+type PagesSuggestionsResolveParams struct {
+	// Action 必填。
+	Action SuggestAction
+	// Author 只处理这个人或 agent（编号）提的；不给是全部
+	Author Opt[string]
+}
+
+// Resolve 对应 POST /pages/{id}/suggestions/resolve。
+func (r *PagesSuggestionsService) Resolve(ctx context.Context, id string, params PagesSuggestionsResolveParams) (*Resolved, error) {
+	req := &request{method: "POST", path: "/pages/" + url.PathEscape(id) + "/suggestions/resolve"}
+	if err := req.setJSON(ResolveAll{Action: params.Action, Author: params.Author}); err != nil {
+		return nil, err
+	}
+	var out Resolved
+	if err := r.core.do(ctx, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -1722,6 +2488,109 @@ func (r *TrashService) Purge(ctx context.Context, id string) error {
 func (r *TrashService) Restore(ctx context.Context, id string) (*RestoredPage, error) {
 	req := &request{method: "POST", path: "/trash/" + url.PathEscape(id) + "/restore"}
 	var out RestoredPage
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// TypesService 是 types.* 的接口（client.Types）。
+type TypesService struct {
+	core *core
+}
+
+// TypesFileParams 是 client.Types.File 的参数。都是可选的，可以传零值。
+type TypesFileParams struct {
+	// Version 哪个版本（不给是最新的）
+	// 查询参数 version，零值不发。
+	Version string
+}
+
+// File 对应 GET /workspaces/{ws}/types/{id}/files/{path}。
+// 类型的文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 ETag。
+// 返回响应正文，用完要 Close。
+func (r *TypesService) File(ctx context.Context, ws string, id string, path string, params TypesFileParams) (io.ReadCloser, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/types/" + url.PathEscape(id) + "/files/" + url.PathEscape(path)}
+	q := url.Values{}
+	if params.Version != "" {
+		q.Set("version", params.Version)
+	}
+	req.query = q
+	return r.core.download(ctx, req)
+}
+
+// TypesGetParams 是 client.Types.Get 的参数。都是可选的，可以传零值。
+type TypesGetParams struct {
+	// Version 哪个版本（不给是最新的）
+	// 查询参数 version，零值不发。
+	Version string
+}
+
+// Get 对应 GET /workspaces/{ws}/types/{id}。
+// 类型的详情。原生类型（doc、database）没有 meta、文件，skill 是一段说明。
+func (r *TypesService) Get(ctx context.Context, ws string, id string, params TypesGetParams) (*TypeDetail, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/types/" + url.PathEscape(id)}
+	q := url.Values{}
+	if params.Version != "" {
+		q.Set("version", params.Version)
+	}
+	req.query = q
+	var out TypeDetail
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// TypesInstallParams 是 client.Types.Install 的参数。
+type TypesInstallParams struct {
+	// URL zip 的地址（http / https，不能是内网地址）
+	// 必填。
+	URL string
+}
+
+// Install 对应 POST /workspaces/{ws}/types。
+// 装一个类型（工作区管理员才行）。请求体是 zip（`application/zip`），或 JSON `{ "url": "https://…/x.zip" }`（不连内网地址，大小上限同作品）。zip 里所有文件都在同一个顶层目录下时去掉这一层。类型不合规 400 `invalid_type`（message 说明是哪一项），运行时版本不认识 400 `unsupported_runtime`；同一 id、同一版本已装，或者和内置类型重名，409 `type_exists`。
+func (r *TypesService) Install(ctx context.Context, ws string, params TypesInstallParams) (*TypeSummary, error) {
+	req := &request{method: "POST", path: "/workspaces/" + url.PathEscape(ws) + "/types"}
+	if err := req.setJSON(InstallTypeBody{URL: params.URL}); err != nil {
+		return nil, err
+	}
+	var out TypeSummary
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// List 对应 GET /workspaces/{ws}/types。
+// 直接返回响应里的 types。
+func (r *TypesService) List(ctx context.Context, ws string) ([]TypeSummary, error) {
+	req := &request{method: "GET", path: "/workspaces/" + url.PathEscape(ws) + "/types"}
+	var out TypeList
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return out.Types, nil
+}
+
+// TypesUninstallParams 是 client.Types.Uninstall 的参数。都是可选的，可以传零值。
+type TypesUninstallParams struct {
+	// Version 哪个版本（不给是最新的）
+	// 查询参数 version，零值不发。
+	Version string
+}
+
+// Uninstall 对应 DELETE /workspaces/{ws}/types/{id}。
+// 卸载：给了 version 只卸这一版，否则所有版本。还有作品（不算回收站里的）在用要卸掉的大版本（同一大版本没有别的版本留下）时 409 `type_in_use`，`error.count` 是作品数。内置、原生类型不能卸（400）。卸掉以后不再被引用的文件会被回收。
+func (r *TypesService) Uninstall(ctx context.Context, ws string, id string, params TypesUninstallParams) (*TypeRemoved, error) {
+	req := &request{method: "DELETE", path: "/workspaces/" + url.PathEscape(ws) + "/types/" + url.PathEscape(id)}
+	q := url.Values{}
+	if params.Version != "" {
+		q.Set("version", params.Version)
+	}
+	req.query = q
+	var out TypeRemoved
 	if err := r.core.do(ctx, req, &out); err != nil {
 		return nil, err
 	}

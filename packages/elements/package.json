@@ -38,6 +38,7 @@
     "size": "node scripts/size.mjs"
   },
   "devDependencies": {
+    "@open-agent-docs/artifact-runtime": "workspace:*",
     "@open-agent-docs/client": "workspace:*",
     "@open-agent-docs/editor": "workspace:*",
     "@open-agent-docs/markdown": "workspace:*",

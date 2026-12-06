@@ -9,6 +9,7 @@
 //   M2：db（{ collection, id, row, by }）、database（{ id, seq }）、agent（请求有变化）、
 //   room（{ t: 'self' | 'peers' | 'broadcast' | 'error', … }）、sample（{ sid, text }：流式的一段）；
 //   M3：content（{ version, by }：作品有了新版本，docs/m3-contract.md §3）
+//   M5：页面 → 宿主 { event: 'resize', data: { height } }（宿主在 connect 的 info 里给了 autoHeight 才发，docs/m5-contract.md §6）
 //
 // nonce：页面每次加载随机生成一个。宿主收到同一个 nonce 的重发 hello（connect 还在路上）时不再建新连接；
 // 换了 nonce 就是页面重新加载了，旧连接作废。
@@ -45,6 +46,11 @@ export interface ConnectInfo {
    * `editable` 是看的人能不能保存（有编辑权限、看的是最新版、不是只读适配器）。
    */
   content?: { version: number; editable: boolean } | null
+  /**
+   * M5：宿主要页面报自己的高度（`<oaa-artifact height="auto">` 按它改 iframe 的高度）。为 true 时运行时用 ResizeObserver
+   * 看 `<html>`，高度变了（节流 100ms）发 `{ event: 'resize', data: { height } }`。网页的作品页不要，不给。
+   */
+  autoHeight?: boolean
 }
 
 export interface ConnectMessage {
@@ -76,6 +82,12 @@ export interface ResponseMessage {
 export interface PushMessage {
   event: 'state' | 'comments' | 'theme' | 'lang' | 'disconnect' | 'db' | 'database' | 'agent' | 'room' | 'sample' | 'content'
   data?: unknown
+}
+
+/** 页面主动告诉宿主的事（不要回答，走端口）：M5 的 resize */
+export interface PageEventMessage {
+  event: 'resize'
+  data: { height: number }
 }
 
 /** 宿主推给页面的房间事件（event: 'room'） */

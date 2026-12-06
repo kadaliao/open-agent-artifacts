@@ -48,8 +48,20 @@ type APIError struct {
 	Message string
 	// RetryAfter 是响应头 Retry-After（429 时有），没有是 0。
 	RetryAfter time.Duration
+	// Details 是响应里整个 error 对象（code、message 之外的字段也在），字段名 → 原样的 JSON；用 Detail 解出来。
+	// 比如作品发版本冲突（409 version_conflict）时有 live_version，共享状态的修订号对不上（409 rev_conflict）时有 current（StateEntry）。
+	Details map[string]json.RawMessage
 
 	method, path string
+}
+
+// Detail 把 Details[key] 解进 v（指针）。没有这个字段、或者解不进去时返回 false。
+//
+//	var live int64
+//	if errors.As(err, &apiErr) && apiErr.Detail("live_version", &live) { … }
+func (e *APIError) Detail(key string, v any) bool {
+	raw, ok := e.Details[key]
+	return ok && json.Unmarshal(raw, v) == nil
 }
 
 func (e *APIError) Error() string {
@@ -94,6 +106,12 @@ func newAPIError(method, path string, resp *http.Response, body []byte) *APIErro
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &eb) == nil && eb.Error != nil {
+		var all struct {
+			Error map[string]json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(body, &all) == nil {
+			e.Details = all.Error
+		}
 		if eb.Error.Code != "" {
 			e.Code = eb.Error.Code
 		}
