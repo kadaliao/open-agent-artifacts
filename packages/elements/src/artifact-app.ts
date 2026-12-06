@@ -3,7 +3,8 @@
 //   - 能力用 token 的身份调接口（宿主桥的 fetch 是元素的 authFetch：快过期先换，401 换了再试）；
 //   - height="auto"：连上时要 autoHeight，页面报高度（运行时节流 100ms）就改 iframe 的高度；
 //   - follow="live"：来了新版本换一张票据、一个新的 iframe（这个页面自己 content.save 出来的版本不换，页面已经有了）；
-//   - SSE 的 resync（权限变了）：重新拉一次作品，看不到了就报 oaa-error、拆掉；
+//   - SSE 的 resync（权限变了）：重新拉一次作品，看不到了就报 oaa-error、拆掉；room 被服务器用 4404 关掉（权限收回）也一样，
+//     code 是 not_found；
 //   - downloads：先发 oaa-download（可以 preventDefault），没人拦就在宿主页面里下载。
 import {
   ARTIFACT_ALLOW,
@@ -17,7 +18,7 @@ import {
   type HostAdapter,
   type Person,
 } from '@open-agent-docs/artifact-runtime/host'
-import type { Artifact, ArtifactTicket, EventsHandle } from '@open-agent-docs/client/core'
+import { ApiError, type Artifact, type ArtifactTicket, type EventsHandle } from '@open-agent-docs/client/core'
 import type { ArtifactApp, ArtifactHostContext } from './artifact.ts'
 import type { ElementHost } from './base.ts'
 import type { OaaDownloadDetail, OaaReadyDetail, OaaVersionDetail } from './types.ts'
@@ -38,6 +39,8 @@ export function mountArtifact(h: ElementHost, ctx: ArtifactHostContext): () => v
   let events: EventsHandle | null = null
   /** 正在显示的版本 */
   let shown = 0
+  /** 已经报过错、拆掉了（resync 和 room 的 4404 可能前后脚到，只报一次） */
+  let stopped = false
   /** 第几次加载（换票据时旧的回答作废） */
   let loads = 0
   /** 页面自己 content.save 出来的版本，和还没回来的 save */
@@ -113,7 +116,17 @@ export function mountArtifact(h: ElementHost, ctx: ArtifactHostContext): () => v
     frame = f
 
     const adapter = watchSaves(
-      createHttpAdapter({ baseUrl: h.baseUrl, artifactId: a.id, workspaceId: a.workspace_id, fetch: hostFetch, token: () => ctx.token() }),
+      createHttpAdapter({
+        baseUrl: h.baseUrl,
+        artifactId: a.id,
+        workspaceId: a.workspace_id,
+        fetch: hostFetch,
+        token: () => ctx.token(),
+        // 服务器用 4400–4499 关掉 room（4404：权限收回、作品没了）：和接口回 404 一样报错、拆掉
+        onRoomClosed: (e) => {
+          if (alive && frame === f) stopWith(new ApiError(e.code === 'not_found' ? 404 : e.code === 'forbidden' ? 403 : e.code === 'unauthorized' ? 401 : 400, e.code, e.reason || e.code))
+        },
+      }),
     )
     const me = viewer!
     const hb = createArtifactHost({
@@ -151,6 +164,7 @@ export function mountArtifact(h: ElementHost, ctx: ArtifactHostContext): () => v
   /** 拿作品、看的人、票据，显示 version（null 是最新版） */
   async function load(version: number | null) {
     const n = ++loads
+    stopped = false
     try {
       const [a, me, tk] = await Promise.all([
         client.artifact(id),
@@ -171,6 +185,8 @@ export function mountArtifact(h: ElementHost, ctx: ArtifactHostContext): () => v
 
   /** 出错了：拆掉 iframe，报 oaa-error */
   function stopWith(e: unknown) {
+    if (stopped) return
+    stopped = true
     host?.dispose()
     host = null
     frame?.remove()

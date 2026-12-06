@@ -21,9 +21,11 @@ export {
   createHttpAdapter,
   createShareAdapter,
   dbChangeFromEvent,
+  roomClosedFor,
   stateChangeFromEvent,
   versionChangeFromEvent,
   type HttpAdapterOptions,
+  type RoomClosed,
   type ShareAdapterOptions,
 } from './http.ts'
 export { AdapterError } from './errors.ts'

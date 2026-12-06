@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AdapterError, toWire } from '../src/host/errors.ts'
 import type { RoomEvent } from '../src/host/host.ts'
-import { createHttpAdapter, createShareAdapter, dbChangeFromEvent, roomBackoff } from '../src/host/http.ts'
+import { createHttpAdapter, createShareAdapter, dbChangeFromEvent, roomBackoff, roomClosedFor, type RoomClosed } from '../src/host/http.ts'
 
 interface Call {
   url: string
@@ -356,7 +356,7 @@ describe('room（假 WebSocket）', () => {
     sent: unknown[] = []
     onopen: (() => void) | null = null
     onmessage: ((e: { data: string }) => void) | null = null
-    onclose: (() => void) | null = null
+    onclose: ((e?: { code: number; reason: string }) => void) | null = null
     onerror: (() => void) | null = null
     closedByClient = false
     constructor(public url: string) {
@@ -383,12 +383,23 @@ describe('room（假 WebSocket）', () => {
       this.onerror?.()
       this.onclose?.()
     }
+    // 服务器带关闭码关掉（权限收回时是 4404 not_found）
+    shut(code: number, reason = '') {
+      this.readyState = 3
+      this.onclose?.({ code, reason })
+    }
   }
   const latest = () => FakeWS.all.at(-1)!
 
-  function open(o: { baseUrl?: string; token?: () => string | null } = {}) {
+  function open(o: { baseUrl?: string; token?: () => string | null; onRoomClosed?: (e: RoomClosed) => void } = {}) {
     FakeWS.all = []
-    const a = createHttpAdapter({ artifactId: 'art 1', baseUrl: o.baseUrl ?? 'https://docs.example', WebSocket: FakeWS as unknown as typeof WebSocket, token: o.token })
+    const a = createHttpAdapter({
+      artifactId: 'art 1',
+      baseUrl: o.baseUrl ?? 'https://docs.example',
+      WebSocket: FakeWS as unknown as typeof WebSocket,
+      token: o.token,
+      onRoomClosed: o.onRoomClosed,
+    })
     const room = a.room!()
     const events: RoomEvent[] = []
     room.on((e) => events.push(e))
@@ -503,6 +514,60 @@ describe('room（假 WebSocket）', () => {
     expect(second.closedByClient).toBe(true)
     await vi.advanceTimersByTimeAsync(60000)
     expect(FakeWS.all).toHaveLength(2)
+  })
+
+  it('服务器用 4404 关掉（权限收回）：不重连，页面收到 error not_found，宿主的 onRoomClosed 知道原因', async () => {
+    vi.useFakeTimers()
+    const closed: RoomClosed[] = []
+    const { room, events } = open({ onRoomClosed: (e) => closed.push(e) })
+    const ws = latest()
+    ws.accept()
+    ws.recv({ t: 'peers', peers: [] })
+    room.presence({ x: 1 })
+    ws.shut(4404, 'not_found')
+    expect(events.at(-1)).toEqual({ t: 'error', code: 'not_found', message: 'not_found' })
+    expect(closed).toEqual([{ code: 'not_found', closeCode: 4404, reason: 'not_found' }])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(FakeWS.all).toHaveLength(1)
+    // 之后的 presence、broadcast 不发，close 也没事
+    room.presence({ x: 2 })
+    room.broadcast('hi')
+    room.close()
+    expect(ws.sent).toEqual([{ t: 'presence', data: { x: 1 } }])
+    expect(closed).toHaveLength(1)
+  })
+
+  it('4400–4499 都不重连（和 y-websocket 一样）；4000、1006、1011 照旧退避重连', async () => {
+    vi.useFakeTimers()
+    for (const [code, want] of [
+      [4400, 'bad_request'],
+      [4401, 'unauthorized'],
+      [4403, 'forbidden'],
+      [4499, 'closed'],
+    ] as const) {
+      const closed: RoomClosed[] = []
+      open({ onRoomClosed: (e) => closed.push(e) })
+      latest().accept()
+      latest().shut(code)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(FakeWS.all).toHaveLength(1)
+      expect(closed).toEqual([{ code: want, closeCode: code, reason: '' }])
+    }
+    for (const code of [4000, 1006, 1011, 4500]) {
+      const closed: RoomClosed[] = []
+      const { events } = open({ onRoomClosed: (e) => closed.push(e) })
+      latest().accept()
+      latest().shut(code, 'x')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(FakeWS.all).toHaveLength(2)
+      expect(closed).toEqual([])
+      expect(events).toEqual([])
+    }
+    // 没列出的 44xx：reason 像个错误码就用它
+    expect(roomClosedFor(4410, 'gone')).toEqual({ code: 'gone', closeCode: 4410, reason: 'gone' })
+    expect(roomClosedFor(4410, 'Some text')).toEqual({ code: 'closed', closeCode: 4410, reason: 'Some text' })
+    expect(roomClosedFor(1000)).toBeNull()
+    expect(roomClosedFor(NaN)).toBeNull()
   })
 
   it('没有 WebSocket：room() 抛 unavailable', () => {

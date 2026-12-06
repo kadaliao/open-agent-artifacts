@@ -4,6 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../src/index.ts'
 import { OaaArtifactElement } from '../src/index.ts'
 import type { OaaDownloadDetail, OaaErrorDetail, OaaReadyDetail, OaaVersionDetail } from '../src/types.ts'
+import type { HttpAdapterOptions } from '@open-agent-docs/artifact-runtime/host'
+
+// 记下元素建适配器时给的选项（测试里替服务器调 onRoomClosed：jsdom 里页面不跑，room 连不起来）
+const adapterOpts = vi.hoisted(() => [] as HttpAdapterOptions[])
+vi.mock('@open-agent-docs/artifact-runtime/host', async (importOriginal) => {
+  const m = await importOriginal<typeof import('@open-agent-docs/artifact-runtime/host')>()
+  return {
+    ...m,
+    createHttpAdapter: (o: HttpAdapterOptions) => {
+      adapterOpts.push(o)
+      return m.createHttpAdapter(o)
+    },
+  }
+})
 
 interface Call {
   url: URL
@@ -193,6 +207,26 @@ describe('<oaa-artifact>', () => {
     expect((await err).detail.code).toBe('not_found')
     expect(frames(el)).toEqual([])
     expect(el.shadowRoot!.querySelector('.oad-el-error')!.textContent).toBe('作品不存在，或者你没有权限')
+  })
+
+  it('room 被服务器用 4404 关掉（权限收回）：拆掉 iframe，发 oaa-error not_found；随后的 resync 不再报一次', async () => {
+    adapterOpts.length = 0
+    const el = make({ lang: 'zh' })
+    document.body.append(el)
+    await loaded(el)
+    await until(() => sse !== null)
+    expect(adapterOpts).toHaveLength(1)
+    const errors: OaaErrorDetail[] = []
+    el.addEventListener('oaa-error', (e) => errors.push((e as CustomEvent<OaaErrorDetail>).detail))
+    adapterOpts[0].onRoomClosed!({ code: 'not_found', closeCode: 4404, reason: 'not_found' })
+    expect(errors.map((d) => [d.code, d.status])).toEqual([['not_found', 404]])
+    expect(frames(el)).toEqual([])
+    expect(el.shadowRoot!.querySelector('.oad-el-error')!.textContent).toBe('作品不存在，或者你没有权限')
+    // 已经拆掉了：resync、旧适配器晚到的回调都不再报
+    route = (u) => (u.pathname === '/api/v1/artifacts/a1' ? json({ error: { code: 'not_found', message: '不存在' } }, 404) : undefined)
+    adapterOpts[0].onRoomClosed!({ code: 'not_found', closeCode: 4404, reason: 'not_found' })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(errors).toHaveLength(1)
   })
 
   it('token 被拒（401）：调 getToken 换一个，用新的重发', async () => {
