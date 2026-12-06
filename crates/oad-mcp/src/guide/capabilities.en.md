@@ -23,10 +23,15 @@ is one of `unavailable`, `not_granted`, `read_only`, `conflict`, `not_found`, `t
   works on it and replies in the request.
 - `sample`: have the model configured on the server write some text (summaries, drafts, classification…), streamed if
   you like.
+- `content`: the page reads and writes the artifact's own files; every save is a new version (by the viewer). Pages of
+  types use it to read and write their content files (artifacts made from a type get it automatically); free artifacts
+  can declare it too, to change their own files.
 
 Declare as `{"state": {}, "user": {}}` (or `["state", "user"]`). Settings (write rules for `state`, `db`, `databases`)
 need the object form (see their sections). Visitors of a public link only get `user` (an anonymous visitor), read-only `state`
-and read-only `db` (only the collections with `read: "all"`).
+and read-only `db` (only the collections with `read: "all"`); they don't get `content`: a page that should show its
+content on a public link reads the files of the current version with `fetch('content/…')` (a relative path) when
+`use('content')` is `null`.
 
 ## user
 
@@ -418,6 +423,65 @@ interface SampleCap {
 - A failing model throws `failed`; too many requests `rate_limited`; images too large `too_large`.
 - The server decides which model is used; the page can't choose. Don't rely on one model's quirks.
 
+## content
+
+The page reads and writes the artifact's own files. An artifact made from a type (a board, a checklist…) uses the
+type's page and only stores its content files; the page reads the content with `content` and saves what people change
+as a new version. A free artifact can declare `{ "content": {} }` too, to let its page change its own files
+(`index.html` included). Artifacts made from a type get the type's capabilities automatically; no need to declare them.
+
+- Paths are full paths inside the artifact, without a leading `/`. An artifact made from a type keeps its files under the
+  type's `content.root` (e.g. `content/board.json`); writing outside it throws `invalid`. Free artifacts have no such limit.
+- `read()` without a path reads the main content file (the type's `content.index`), or `index.html` for a free artifact.
+  It reads the latest version (the viewed one, when viewing an old version).
+- `save(files, { remove?, label? })` publishes a new version on top of the version the page has (`content.version`); files
+  not mentioned are kept; the author is the viewer. When someone published a newer version first it throws `conflict`
+  with `e.current` = the latest version number: `read()` again, merge, save again. When the type has a schema, a main
+  content file that doesn't match throws `invalid`.
+- `editable`: whether the viewer may save (can edit the artifact and is viewing its latest version). Read-only members
+  get `not_granted` from `save`; public links have no `content`.
+- `onVersion(cb)`: called for every new version (saved by someone else, published by an agent, or saved by this page),
+  `by` is who published it. `read()` again when it fires.
+- You (the agent) change the content with `publish_artifact` / `edit_artifact` and `base_version`; open pages get `onVersion`.
+
+```js
+const content = await oaa.use('content')
+let board = JSON.parse(content ? await content.read() : await (await fetch('content/board.json')).text())
+render(board)
+if (content) {
+  content.onVersion(async ({ version, by }) => {
+    if (version === content.version) return            // saved by this page: nothing to reload
+    board = JSON.parse(await content.read())
+    render(board)
+  })
+  addButton.hidden = !content.editable
+  async function save(next) {
+    try {
+      await content.save([{ path: 'content/board.json', content: JSON.stringify(next, null, 2) }], { label: 'Added a card' })
+      board = next
+    } catch (e) {
+      if (e instanceof oaa.OaaError && e.code === 'conflict') {
+        board = JSON.parse(await content.read())           // someone saved first: read the latest, merge again, save again
+        render(board)
+      } else throw e
+    }
+  }
+  const files = await content.list()                       // [{ path, size, mime }], the artifact's own files only
+}
+```
+
+```ts
+interface ContentFile { path: string; size: number; mime: string }
+interface ContentCap {
+  readonly version: number                                 // version of the content the page has: the viewed one, then the last read / saved
+  readonly editable: boolean                               // may edit the artifact and views its latest version
+  read(path?: string): Promise<string>                     // default: content.index (type) or index.html (free artifact)
+  list(): Promise<ContentFile[]>
+  save(files: { path: string; content: string }[], opts?: { remove?: string[]; label?: string }): Promise<{ version: number }>
+  onVersion(cb: (v: { version: number; by: Person | null }) => void): () => void
+}
+```
+
 ## oaa.d.ts
 
 ```ts
@@ -435,6 +499,7 @@ interface Oaa {
   use(name: 'databases'): Promise<DatabasesCap | null>
   use(name: 'agent'): Promise<AgentCap | null>
   use(name: 'sample'): Promise<SampleCap | null>
+  use(name: 'content'): Promise<ContentCap | null>
   use(name: string): Promise<unknown | null>          // not declared, unknown, or not provided here → null
   on(event: 'theme', cb: (theme: 'light' | 'dark') => void): () => void
   readonly OaaError: { new (code: OaaError['code'], message?: string, current?: unknown): OaaError }
@@ -506,6 +571,18 @@ interface SampleCap {
   sample(prompt: string | SampleInput, opts?: { maxTokens?: number; onToken?: (text: string) => void }): Promise<string>
 }
 interface SampleInput { messages: { role: 'user' | 'assistant'; content: string }[]; system?: string; images?: string[] }
+interface ContentFile { path: string; size: number; mime: string }
+interface ContentCap {
+  /** version of the content the page has (save builds on it); editable: may edit and views the latest version */
+  readonly version: number
+  readonly editable: boolean
+  /** no path: the type's content.index, or index.html for a free artifact */
+  read(path?: string): Promise<string>
+  list(): Promise<ContentFile[]>
+  /** publishes a new version (patch); conflict when a newer version exists, current = the latest version number */
+  save(files: { path: string; content: string }[], opts?: { remove?: string[]; label?: string }): Promise<{ version: number }>
+  onVersion(cb: (v: { version: number; by: Person | null }) => void): () => void
+}
 interface OaaError extends Error {
   readonly name: 'OaaError'
   readonly code: 'unavailable' | 'not_granted' | 'read_only' | 'conflict' | 'not_found' | 'too_large' | 'rate_limited' | 'invalid' | 'failed'

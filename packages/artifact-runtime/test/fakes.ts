@@ -3,7 +3,7 @@
 import type { HostAdapter, RoomConnection, RoomEvent, SampleRequest } from '../src/host/host.ts'
 import { AdapterError } from '../src/host/errors.ts'
 import { createOaa, type RuntimeEnv } from '../src/runtime/oaa.ts'
-import type { AgentRequest, DbRow, Person, Row, StateEntry, Thread } from '../src/types.ts'
+import type { AgentRequest, ContentFile, DbRow, Person, Row, StateEntry, Thread } from '../src/types.ts'
 
 type Win = EventTarget & { postMessage(data: unknown, origin: string, transfer?: unknown[]): void }
 
@@ -329,4 +329,47 @@ export function memoryAdapter(opts: { readonly?: boolean; comments?: boolean; up
     } satisfies Partial<HostAdapter>)
   }
   return { adapter, data, threads, calls, rows, room, dbs, requests, samples }
+}
+
+/**
+ * 内存里的作品版本（M3 的 content）：versions[n] 是第 n 版的文件。像服务器那样：base_version 不是最新版 → 409
+ * version_conflict（current 是最新版本号），patch 保留没提到的文件。publish() 假装别人（agent）发了一版。
+ */
+export function memoryContent(files: Record<string, string> = { 'content/board.json': '{"cards":[]}' }, start = 1) {
+  const versions = new Map<number, Map<string, string>>()
+  for (let i = 1; i <= start; i++) versions.set(i, new Map(Object.entries(files)))
+  const saves: { base: number; paths: string[]; remove?: string[]; label?: string }[] = []
+  const calls: string[] = []
+  const live = () => Math.max(...versions.keys())
+  const publish = (next: Record<string, string>, remove: string[] = []) => {
+    const v = new Map(versions.get(live()))
+    for (const [k, x] of Object.entries(next)) v.set(k, x)
+    for (const k of remove) v.delete(k)
+    versions.set(live() + 1, v)
+    return live()
+  }
+  const at = (version: number) => {
+    const v = versions.get(version)
+    if (!v) throw new AdapterError('not_found', `no version ${version}`, { status: 404 })
+    return v
+  }
+  const adapter: Pick<HostAdapter, 'contentRead' | 'contentList' | 'contentSave'> = {
+    async contentRead(path, version) {
+      calls.push(`read ${path}@${version}`)
+      const x = at(version).get(path)
+      if (x === undefined) throw new AdapterError('not_found', `no file ${path}`, { status: 404 })
+      return x
+    },
+    async contentList(version): Promise<ContentFile[]> {
+      calls.push(`list @${version}`)
+      return [...at(version)].map(([path, c]) => ({ path, size: c.length, mime: 'application/json' })).sort((a, b) => (a.path < b.path ? -1 : 1))
+    },
+    async contentSave(list, o) {
+      calls.push(`save @${o.base}`)
+      if (o.base !== live()) throw new AdapterError('version_conflict', 'version conflict', { status: 409, current: live() })
+      saves.push({ base: o.base, paths: list.map((f) => f.path), ...(o.remove ? { remove: o.remove } : {}), ...(o.label ? { label: o.label } : {}) })
+      return { version: publish(Object.fromEntries(list.map((f) => [f.path, f.content])), o.remove) }
+    },
+  }
+  return { adapter, versions, saves, calls, live, publish }
 }

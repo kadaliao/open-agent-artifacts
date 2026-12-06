@@ -1,4 +1,4 @@
-// 页面里的 window.oaa（docs/m1-contract.md §5，M2 的能力见 docs/m2-contract.md）。这里只是工厂，不碰全局：窗口、父窗口、
+// 页面里的 window.oaa（docs/m1-contract.md §5，M2 的能力见 docs/m2-contract.md，M3 的 content 见 docs/m3-contract.md §3）。这里只是工厂，不碰全局：窗口、父窗口、
 // 频道都从 env 传进来，测试用假窗口；真正挂到 window 上的是 ./index.ts。打包后 gzip ≤ 8 KB（test/size.test.ts 检查），
 // 写得省一点。
 import type {
@@ -31,7 +31,7 @@ export interface RuntimeEnv {
   nonce?: string
 }
 
-const CAPS = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample']
+const CAPS = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample', 'content']
 const INTERVAL = 250
 const MAX_HELLO = 20
 const MAX_ERRORS = 100
@@ -66,9 +66,12 @@ export function createOaa(env: RuntimeEnv): Oaa {
   let errors = 0
   const pending = new Map<number, [Fn, Fn]>()
   const subs = new Map<number, Sub>()
-  // 没有订阅号的订阅（宿主那边只记“订了没有”）：评论、agent 请求
+  // 没有订阅号的订阅（宿主那边只记“订了没有”）：评论、agent 请求、新版本（content.onVersion）
   const commentSubs = new Map<number, Fn>()
   const agentSubs = new Map<number, Fn>()
+  const versionSubs = new Map<number, Fn>()
+  // content：页面手里内容的版本（宿主在 connect、read、save 的回答里给）
+  let cv = 0
   const tokens = new Map<number, Fn<string>>()
   const themeCbs = new Set<Fn<Theme>>()
   const queued: { message: string; stack?: string }[] = []
@@ -168,6 +171,9 @@ export function createOaa(env: RuntimeEnv): Oaa {
       case 'agent':
         for (const cb of agentSubs.values()) safe(cb, undefined)
         break
+      case 'content':
+        for (const cb of versionSubs.values()) safe(cb, x)
+        break
       case 'room':
         onRoom(x)
         break
@@ -190,12 +196,14 @@ export function createOaa(env: RuntimeEnv): Oaa {
     win.removeEventListener('message', onWindow as EventListener)
     port = p
     info = i
+    cv = i.content?.version ?? i.artifact.version
     p.onmessage = onPort
     applyTheme(i.theme, readyDone)
     // 重连时把订阅重新登记到新宿主
     for (const [sub, [m, , , params]] of subs) fire(m + '.subscribe', { ...params, sub })
     if (commentSubs.size) fire('comments.subscribe')
     if (agentSubs.size) fire('agent.subscribe')
+    if (versionSubs.size) fire('content.subscribe')
     // 进过房间的：重新进（新宿主是新的房间连接），再把自己的 presence 设回去
     if (joining) join(true).then(() => presence && send('room.presence', { data: presence[0] })).catch(warn)
     for (const q of queued.splice(0)) p.postMessage({ method: 'page.error', params: q })
@@ -329,6 +337,9 @@ export function createOaa(env: RuntimeEnv): Oaa {
     onMessage: (cb) => listen(msgCbs, cb),
   }
 
+  /** read / save 的回答带着版本号：记下来（content.version） */
+  const at = <T extends { version: number }>(r: T) => ((cv = r.version), r)
+
   const caps: Capabilities = {
     user: { me: () => send('user.me'), members: () => send('user.members') },
     state: {
@@ -374,6 +385,18 @@ export function createOaa(env: RuntimeEnv): Oaa {
         if (typeof cb === 'function') tokens.set(sid, cb)
         return send('sample.run', { input, maxTokens: o?.maxTokens, stream: tokens.has(sid), sid }).finally(() => tokens.delete(sid))
       },
+    },
+    content: {
+      get version() {
+        return cv
+      },
+      get editable() {
+        return !!info?.content?.editable
+      },
+      read: (path) => send('content.read', { path }).then((r) => at(r).content),
+      list: () => send('content.list'),
+      save: (files, o) => send('content.save', { files, remove: o?.remove, label: o?.label }).then((r) => ({ version: at(r).version })),
+      onVersion: (cb) => flag(versionSubs, 'content', cb),
     },
   }
 

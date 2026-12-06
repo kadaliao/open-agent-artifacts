@@ -1,4 +1,5 @@
-// 宿主和运行时共用的数据形状（docs/m1-contract.md §5，M2 的 db、room、databases、agent、sample 见 docs/m2-contract.md）。页面看到的 API 以手写的 oaa.d.ts 为准；
+// 宿主和运行时共用的数据形状（docs/m1-contract.md §5，M2 的 db、room、databases、agent、sample 见 docs/m2-contract.md，
+// M3 的 content 见 docs/m3-contract.md §3）。页面看到的 API 以手写的 oaa.d.ts 为准；
 // 这里的类型和它一一对应（test/dts-compat.ts 在 typecheck 时检查两边一致），单独放一份是为了宿主的类型声明
 // 不带上 oaa.d.ts 里的全局 `oaa`。
 
@@ -210,6 +211,27 @@ export interface SampleInput {
   images?: string[]
 }
 
+// ---- content：作品自己的文件（类型作品的内容，docs/m3-contract.md §3） ----
+
+/** 作品里的一个文件（`list()` 给的）：路径是作品里的完整路径（类型作品带 `content.root` 前缀） */
+export interface ContentFile {
+  path: string
+  size: number
+  mime: string
+}
+
+/** `save()` 要写的一个文件（文本） */
+export interface ContentInput {
+  path: string
+  content: string
+}
+
+/** 作品有了新版本（`onVersion`）：别人发的，或者这个页面自己 `save` 的 */
+export interface ContentVersion {
+  version: number
+  by: Person | null
+}
+
 /** 运行时认识、宿主能提供的能力。 */
-export const CAPABILITIES = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample'] as const
+export const CAPABILITIES = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample', 'content'] as const
 export type Capability = (typeof CAPABILITIES)[number]

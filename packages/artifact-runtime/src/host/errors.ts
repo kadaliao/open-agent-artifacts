@@ -21,7 +21,7 @@ export class AdapterError extends Error {
   }
 }
 
-// 服务器的错误码（crates/oad-server/src/error.rs、openapi.rs 的 ErrorCode，加上 M1、M2 新的）
+// 服务器的错误码（crates/oad-server/src/error.rs、openapi.rs 的 ErrorCode，加上 M1、M2、M3 新的）
 const SERVER_CODES: Record<string, OaaErrorCode> = {
   rev_conflict: 'conflict',
   version_conflict: 'conflict',
@@ -44,6 +44,9 @@ const SERVER_CODES: Record<string, OaaErrorCode> = {
   not_configured: 'unavailable',
   upstream_error: 'failed',
   room_full: 'unavailable',
+  // M3 content.save：路径在类型的 content.root 外面、主内容文件不符合类型的 schema（400）
+  path_reserved_by_type: 'invalid',
+  invalid_content: 'invalid',
 }
 
 const STATUS: Record<number, OaaErrorCode> = {

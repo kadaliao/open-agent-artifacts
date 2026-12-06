@@ -447,6 +447,68 @@ export interface SampleCap {
   sample(prompt: string | SampleInput, opts?: { maxTokens?: number; onToken?: (text: string) => void }): Promise<string>
 }
 
+/** A file of the artifact, as listed by `ContentCap.list`. */
+export interface ContentFile {
+  /** Full path inside the artifact, e.g. `content/board.json` (artifacts made from a type keep their files under the type's `content.root`). */
+  path: string
+  /** Bytes. */
+  size: number
+  /** e.g. `application/json; charset=utf-8` */
+  mime: string
+}
+
+/** A text file to write with `ContentCap.save`. */
+export interface ContentInput {
+  path: string
+  content: string
+}
+
+/** A new version of the artifact, seen by `ContentCap.onVersion`. */
+export interface ContentVersion {
+  version: number
+  /** Who published it (a person, or an agent); null when not known. */
+  by: Person | null
+}
+
+/**
+ * The artifact's own files, read and written by the page: the content of an artifact made from a type (the type
+ * provides the page, the artifact only stores its content, e.g. `content/board.json`), or any file of a free HTML
+ * artifact (`index.html` included). Every `save` publishes a new version of the artifact, as the viewer.
+ * Capability name: `content` (`{ "content": {} }`; artifacts made from a type that uses it get it automatically).
+ *
+ * Paths are full paths inside the artifact, without a leading `/`. Concurrency is by version: `save` only works on
+ * top of the latest version, so read again after `onVersion` (or after a `conflict`) and save on top of it.
+ */
+export interface ContentCap {
+  /** Version of the content this page has: the version being viewed, then the one last read or saved. */
+  readonly version: number
+  /**
+   * True when the viewer may save: they can edit the artifact and are viewing its latest version. Read-only
+   * members and visitors of a public link get false (`save` rejects with `not_granted` / `read_only`).
+   */
+  readonly editable: boolean
+  /**
+   * The text of a file of the latest version (of the version being viewed, for an old version). Without `path`:
+   * the type's main content file (`content.index`, e.g. `content/board.json`), or `index.html` for a free artifact.
+   * Rejects with `not_found` when there is no such file.
+   */
+  read(path?: string): Promise<string>
+  /** The artifact's own files (not the type's), sorted by path. */
+  list(): Promise<ContentFile[]>
+  /**
+   * Writes files (and removes `remove`) as a new version on top of `version`; files not mentioned are kept.
+   * Rejects with `conflict` (`current`: the latest version number) when someone published a newer version meanwhile:
+   * `read()` again, merge, save again. `invalid` for paths a type reserves for itself, or content that does not
+   * match the type's schema.
+   */
+  save(files: ContentInput[], opts?: { remove?: string[]; label?: string }): Promise<{ version: number }>
+  /**
+   * Calls `cb` whenever the artifact gets a new version: published by someone else (a person or an agent), or saved by
+   * this page. Returns a function that stops the subscription.
+   */
+  onVersion(cb: (v: ContentVersion) => void): () => void
+}
+
 /** Every capability by name, for `oaa.use`. */
 export interface Capabilities {
   user: UserCap
@@ -459,6 +521,7 @@ export interface Capabilities {
   databases: DatabasesCap
   agent: AgentCap
   sample: SampleCap
+  content: ContentCap
 }
 
 /**
@@ -466,7 +529,8 @@ export interface Capabilities {
  * - `unavailable`: not running inside the app (e.g. the content URL opened directly), or the connection was lost.
  * - `not_granted`: the capability was not declared, or the viewer may not do this (e.g. a `db` rule).
  * - `read_only`: a write by a public visitor.
- * - `conflict`: `ifRev` did not match; `current` holds what is stored now (a `StateEntry` or a `Row`, or null).
+ * - `conflict`: `ifRev` did not match; `current` holds what is stored now (a `StateEntry` or a `Row`, or null). For
+ *   `content.save`: a newer version exists; `current` is its number.
  * - `not_found`, `too_large` (also: a `db` limit reached), `rate_limited`, `invalid` (bad arguments),
  *   `failed` (anything else, e.g. the model failed).
  */
@@ -485,7 +549,7 @@ export type OaaErrorCode =
 export interface OaaError extends Error {
   readonly name: 'OaaError'
   readonly code: OaaErrorCode
-  /** For `conflict`: the entry or row currently stored (null when it does not exist). */
+  /** For `conflict`: the entry or row currently stored (null when it does not exist), or the latest version number for `content.save`. */
   readonly current?: unknown
 }
 
