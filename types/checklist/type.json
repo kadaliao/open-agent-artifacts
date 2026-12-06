@@ -1,0 +1,11 @@
+{
+  "id": "checklist",
+  "version": "1.0.0",
+  "name": { "zh": "清单", "en": "Checklist" },
+  "description": { "zh": "团队一起勾的清单", "en": "A checklist the team ticks off together" },
+  "icon": "checklist",
+  "entry": "index.html",
+  "content": { "root": "content/", "index": "content/checklist.json", "template": "template/", "schema": "schema.json" },
+  "capabilities": { "content": {}, "state": {}, "user": {} },
+  "runtime": "1"
+}
