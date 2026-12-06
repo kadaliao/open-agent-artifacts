@@ -22,6 +22,7 @@ export const BLOCK_TYPES = [
   'details',
   'detailsSummary',
   'detailsContent',
+  'pending',
 ] as const
 
 export type BlockType = (typeof BLOCK_TYPES)[number]

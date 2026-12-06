@@ -124,8 +124,8 @@ export const allNodesDoc = {
   ],
 }
 
-// 每种节点、mark 应有的属性（不多不少）
-export const expectedNodeAttrs: Record<string, string[]> = {
+// 每种节点、mark 应有的属性（不多不少）。所有块都还有 M3 的 suggestion（整块建议），在下面统一加上
+const baseNodeAttrs: Record<string, string[]> = {
   doc: [],
   text: [],
   hardBreak: [],
@@ -152,7 +152,18 @@ export const expectedNodeAttrs: Record<string, string[]> = {
   details: ['id', 'open'],
   detailsSummary: ['id'],
   detailsContent: ['id'],
+  pending: ['author', 'created_at', 'id', 'intent'],
 }
+
+// M3（docs/m3-contract.md §8.1、§9）的修订建议和占位块：不放进上面那份文档（它也是服务器 Markdown 来回测试的输入，
+// 建议的作者、时间从 Markdown 里还原不出来），在 suggest.test.ts 里单独测、单独写测试文件
+export const M3_NODES = ['pending']
+export const M3_MARKS = ['suggestInsert', 'suggestDelete']
+export const M3_BLOCK_ATTRS = ['suggestion']
+
+export const expectedNodeAttrs: Record<string, string[]> = Object.fromEntries(
+  Object.entries(baseNodeAttrs).map(([k, v]) => [k, v.includes('id') ? [...v, ...M3_BLOCK_ATTRS].sort() : v]),
+)
 
 export const expectedMarkAttrs: Record<string, string[]> = {
   bold: [],
@@ -162,4 +173,17 @@ export const expectedMarkAttrs: Record<string, string[]> = {
   link: ['href', 'title'],
   underline: [],
   highlight: [],
+  suggestInsert: ['author', 'created_at', 'id'],
+  suggestDelete: ['author', 'created_at', 'id'],
+}
+
+/** ProseMirror 的 toJSON 把没设的 suggestion（null）也写出来：比较前去掉 */
+export function dropNullSuggestion(n: any): any {
+  const o = { ...n }
+  if (o.attrs && 'suggestion' in o.attrs && o.attrs.suggestion === null) {
+    const { suggestion: _drop, ...rest } = o.attrs
+    o.attrs = rest
+  }
+  if (o.content) o.content = o.content.map(dropNullSuggestion)
+  return o
 }

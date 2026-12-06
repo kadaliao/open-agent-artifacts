@@ -1,0 +1,289 @@
+/* 文档 M3：修订建议条和浮层、“更多”里的导出、打印视图。颜色用编辑器的 --oad-*（建议的绿 / 红是 --oad-suggest-*）。 */
+
+/* ---------- “N 处建议”条：贴在正文滚动区的顶上 ---------- */
+.sugg-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  max-width: 760px;
+  margin: 10px auto 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--oad-bg) 88%, var(--oad-suggest-ins, #1f8a5b));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--oad-suggest-ins, #1f8a5b) 22%, transparent), 0 4px 14px rgba(15, 15, 15, 0.05);
+  backdrop-filter: blur(6px);
+  font-size: 13px;
+  animation: oad-pop 0.14s ease-out;
+}
+.sugg-bar-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, var(--oad-suggest-ins, #1f8a5b) 50%, var(--oad-suggest-del, #d1453b) 50%);
+}
+.sugg-bar-count {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sugg-bar-names {
+  min-width: 0;
+  color: var(--oad-fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sugg-bar-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.sugg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--oad-bg);
+  box-shadow: inset 0 0 0 1px var(--oad-line-2);
+  color: var(--oad-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sugg-btn:hover {
+  background: var(--oad-bg-3);
+}
+.sugg-btn.is-accept {
+  background: var(--oad-suggest-ins, #1f8a5b);
+  box-shadow: none;
+  color: #fff;
+}
+.sugg-btn.is-accept:hover {
+  filter: brightness(1.06);
+}
+.sugg-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---------- 点到建议弹的小浮层 ---------- */
+.sugg-pop {
+  position: fixed;
+  z-index: 80;
+  width: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--oad-bg);
+  color: var(--oad-fg);
+  box-shadow: var(--oad-shadow);
+  font-size: 13px;
+  line-height: 1.5;
+  animation: oad-pop 0.12s ease-out;
+}
+.sugg-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.sugg-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sugg-who b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sugg-pop-time {
+  margin-left: auto;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.sugg-pop-line {
+  display: flex;
+  gap: 8px;
+  margin: 3px 0;
+}
+.sugg-pop-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.sugg-pop-line.is-ins .sugg-pop-tag {
+  color: var(--oad-suggest-ins, #1f8a5b);
+  background: var(--oad-suggest-ins-bg, rgba(31, 138, 91, 0.09));
+}
+.sugg-pop-line.is-del .sugg-pop-tag {
+  color: var(--oad-suggest-del, #d1453b);
+  background: var(--oad-suggest-del-bg, rgba(209, 69, 59, 0.07));
+}
+.sugg-pop-text {
+  min-width: 0;
+  color: var(--oad-fg-2);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sugg-pop-line.is-del .sugg-pop-text {
+  text-decoration: line-through;
+  text-decoration-color: var(--oad-suggest-del, #d1453b);
+}
+.sugg-pop-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+.sugg-pop-ro {
+  margin-top: 8px;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+}
+.sugg-pop-error {
+  margin-top: 6px;
+  color: var(--bad);
+  font-size: 12px;
+}
+
+/* ---------- “更多”菜单 ---------- */
+.doc-menu {
+  min-width: 200px;
+}
+.doc-menu-label {
+  padding: 6px 10px 4px;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+.doc-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.doc-menu button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.doc-menu-busy {
+  margin-left: auto;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+}
+
+/* ---------- 打印视图 /p/{id}/print ---------- */
+.print-page {
+  min-height: 100%;
+  background: var(--oad-bg);
+}
+.print-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--oad-line);
+  background: var(--oad-bg);
+}
+.print-status {
+  font-size: 13px;
+}
+.print-doc {
+  padding-top: 40px;
+  padding-bottom: 60px;
+}
+.print-title {
+  margin: 0 0 14px;
+}
+/* 屏幕外的块也要排版：打印时整篇都要 */
+.print-doc .oad-prose > * {
+  content-visibility: visible;
+}
+.print-doc .oad-editor-tail,
+.print-doc .oad-code-bar,
+.print-doc .oad-block-author,
+.print-doc .oad-pending {
+  display: none;
+}
+.print-doc .oad-code pre {
+  padding-top: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: visible;
+}
+.print-doc .oad-table {
+  overflow: visible;
+}
+.print-doc .oad-prose td,
+.print-doc .oad-prose th {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.print-doc img,
+.print-doc video,
+.print-doc svg {
+  max-width: 100%;
+  height: auto;
+}
+/* 建议按“全部拒绝”：插入的不打，删除的照原文 */
+.print-doc ins.oad-suggest-ins,
+.print-doc .oad-suggest-block-insert {
+  display: none;
+}
+.print-doc del.oad-suggest-del,
+.print-doc .oad-suggest-block-delete {
+  text-decoration: none;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 18mm 16mm;
+  }
+  html,
+  body,
+  #root {
+    height: auto;
+    background: #fff;
+  }
+  .print-bar {
+    display: none;
+  }
+  .print-page {
+    background: #fff;
+  }
+  .print-doc {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+  .print-doc .oad-prose tr,
+  .print-doc .oad-prose img,
+  .print-doc .oad-callout,
+  .print-doc .oad-math-block,
+  .print-doc .oad-embed {
+    break-inside: avoid;
+  }
+  .print-doc .oad-prose :is(h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+  }
+  .print-doc .oad-prose a {
+    color: inherit;
+    text-decoration: underline;
+  }
+}

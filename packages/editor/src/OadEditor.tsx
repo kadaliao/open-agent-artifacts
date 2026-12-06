@@ -9,6 +9,7 @@ import { editorExtensions, type OadUser } from './extensions'
 import type { AuthorInfo } from './extensions/block-author'
 import { selectionToAnchor, type CommentAnchor } from './extensions/comments'
 import type { MediaServices } from './extensions/media'
+import type { OpenSuggestion } from './extensions/suggestions'
 import { OadPortalRoot } from './react/context'
 import { BlockMenu } from './ui/BlockMenu'
 import { PasteMenu } from './ui/PasteMenu'
@@ -49,6 +50,9 @@ export interface OadEditorProps {
   media?: Partial<MediaServices>
   // 打开正文里的链接（⌘ 点、链接卡片上的“打开”、只读时点）：返回 true 表示宿主处理了，否则在新标签页打开
   onOpenLink?: (href: string) => boolean
+  // 修订建议：点了正文里的一处建议（宿主弹“接受 / 拒绝”）；文档里的建议编号变了（宿主刷新“N 处建议”）
+  onOpenSuggestion?: (s: OpenSuggestion) => void
+  onSuggestionsChange?: (ids: string[]) => void
 }
 
 export function OadEditor(props: OadEditorProps) {
@@ -73,6 +77,8 @@ export function OadEditor(props: OadEditorProps) {
         media: () => live.current.media ?? {},
         portalRoot: () => portal.current,
         openLink: (href) => live.current.onOpenLink?.(href) ?? false,
+        onOpenSuggestion: (x) => live.current.onOpenSuggestion?.(x),
+        onSuggestionsChange: (ids) => live.current.onSuggestionsChange?.(ids),
       }),
     // user 变了走 updateUser，不重建编辑器
     // eslint-disable-next-line react-hooks/exhaustive-deps

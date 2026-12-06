@@ -29,13 +29,27 @@ function marks(n: Node): string {
     else if (m.type === 'underline') s = `<u>${s}</u>`
     else if (m.type === 'highlight') s = `<mark>${s}</mark>`
     else if (m.type === 'link') s = `<a href="${safeUrl(m.attrs?.href)}" target="_blank" rel="noopener noreferrer nofollow">${s}</a>`
+    // 修订建议（docs/m3-contract.md §8.1）
+    else if (m.type === 'suggestInsert') s = `<ins class="oad-suggest-ins">${s}</ins>`
+    else if (m.type === 'suggestDelete') s = `<del class="oad-suggest-del">${s}</del>`
   }
   return s
 }
 
 const kids = (n: Node) => (n.content ?? []).map(node).join('')
 
+/** 整块的修订建议（块属性 suggestion，docs/m3-contract.md §8.1）：和编辑器的装饰一样加在块的外层标签上 */
 function node(n: Node): string {
+  const html = tag(n)
+  const kind = (n.attrs?.suggestion as { kind?: unknown } | null | undefined)?.kind
+  if (!html || (kind !== 'insert' && kind !== 'delete')) return html
+  const cls = `oad-suggest-block oad-suggest-block-${kind}`
+  const open = /^<[a-z0-9]+[^>]*>/i.exec(html)![0]
+  const withCls = / class="/.test(open) ? open.replace(/ class="/, ` class="${cls} `) : open.replace(/^<([a-z0-9]+)/i, `<$1 class="${cls}"`)
+  return withCls + html.slice(open.length)
+}
+
+function tag(n: Node): string {
   const a = n.attrs ?? {}
   switch (n.type) {
     case 'text':
@@ -90,6 +104,8 @@ function node(n: Node): string {
       return `<summary>${kids(n)}</summary>`
     case 'detailsContent':
       return `<div data-type="detailsContent">${kids(n)}</div>`
+    case 'pending':
+      return `<div class="oad-pending" data-type="pending"><span class="oad-pending-dot"></span><div class="oad-pending-body"><div class="oad-pending-intent">${esc(a.intent)}</div></div></div>`
     default:
       return ''
   }

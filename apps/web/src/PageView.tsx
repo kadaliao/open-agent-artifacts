@@ -14,6 +14,7 @@ import {
   type Editor,
   type OadTitleHandle,
   type OadUser,
+  type OpenSuggestion,
 } from '@open-agent-docs/editor'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { WebsocketProvider } from 'y-websocket'
@@ -32,6 +33,9 @@ import { firstScreen, markFirstContent, peekFirstScreen } from './firstscreen'
 import { PageTitle } from './PageTitle'
 import { usePages, type PageStore } from './store'
 import { t } from './strings'
+import { DocMoreButton } from './docs/DocMenu'
+import { actOnAll, actOnSuggestion, SuggestionBar, SuggestionPopover, useSuggestions } from './docs/Suggestions'
+import type { SuggestAction } from './docs/api'
 
 interface Props {
   pageId: string
@@ -174,6 +178,13 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
   const [version, setVersion] = useState<Version | null>(null)
   const [histKey, setHistKey] = useState(0)
   const [toast, setToast] = useState<string | null>(null)
+  const toastTimer = useRef(0)
+  const showToast = useCallback((msg: string, ms = 3000) => {
+    clearTimeout(toastTimer.current)
+    setToast(msg)
+    toastTimer.current = window.setTimeout(() => setToast(null), ms)
+  }, [])
+  useEffect(() => () => clearTimeout(toastTimer.current), [])
   const tools = useTools(hist)
   useEffect(
     () =>
@@ -204,6 +215,25 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
     if (!editor || !ready || !wantThread || scrolled.current === wantThread) return
     if (threads.some((x) => x.id === wantThread) && scrollToThread(editor, wantThread)) scrolled.current = wantThread
   }, [editor, ready, threads, wantThread])
+
+  // ---- 修订建议（docs/m3-contract.md §8.5）：顶上的“N 处建议”条、点到建议弹的浮层 ----
+  // 直接打开地址时一开始还不知道是不是作品（作品会换成作品页）：知道是文档或库的行了再去拉建议
+  const isDocKind = (p: Page | null | undefined) => !!p && (!p.kind || p.kind === 'page' || p.kind === 'row')
+  const knownDoc = useSyncExternalStore(store.subscribe, () => isDocKind(store.pages.get(pageId))) || isDocKind(page)
+  const sugg = useSuggestions(pageId, store, knownDoc)
+  const [openSugg, setOpenSugg] = useState<OpenSuggestion | null>(null)
+  const closeSugg = useCallback(() => setOpenSugg(null), [])
+  const [suggBusy, setSuggBusy] = useState(false)
+  const onAllSuggestions = async (a: SuggestAction) => {
+    setSuggBusy(true)
+    try {
+      await actOnAll(pageId, a, sugg.reload)
+    } catch (e) {
+      showToast(t('suggestionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    } finally {
+      setSuggBusy(false)
+    }
+  }
 
   // ---- 块作者 ----
   const [authors, setAuthors] = useState<Record<string, AuthorInfo>>({})
@@ -413,11 +443,13 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
             {t('comments')}
             {openCount > 0 && <span className="topbar-count">{openCount}</span>}
           </button>
+          <DocMoreButton pageId={pageId} title={() => (conn ? conn.ydoc.getText('title').toString() : (store.pages.get(pageId)?.title ?? ''))} onToast={showToast} />
           <Inbox store={store} />
         </div>
       </header>
       <div className="page-body">
       <div className="page-scroll">
+        <SuggestionBar list={sugg.list} canWrite={editable} busy={suggBusy} onAll={onAllSuggestions} />
         <article className="doc">
           {conn && canMount && (
             <div className={'doc-live' + (ready ? '' : ' is-pending')}>
@@ -463,6 +495,8 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
                 authors={allAuthors}
                 media={services}
                 onUnknownAuthor={loadAuthors}
+                onOpenSuggestion={setOpenSugg}
+                onSuggestionsChange={sugg.onIdsChange}
                 onOpenLink={(href) => {
                   // 本工作区的页面：在这里打开（带 ?view= 的库视图照样带上）
                   const p = internalPage(href)
@@ -492,8 +526,7 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
           onRestored={() => {
             setVersion(null)
             setHistKey((k) => k + 1)
-            setToast(t('restoredOk'))
-            setTimeout(() => setToast(null), 2000)
+            showToast(t('restoredOk'), 2000)
           }}
         />
       )}
@@ -502,6 +535,16 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
         <div className="page-toast" role="status">
           {toast}
         </div>
+      )}
+      {openSugg && (
+        <SuggestionPopover
+          open={openSugg}
+          editor={ready ? editor : null}
+          summary={sugg.list.find((x) => x.id === openSugg.id) ?? null}
+          canWrite={editable}
+          onAction={(id, a) => actOnSuggestion(pageId, id, a, sugg.reload)}
+          onClose={closeSugg}
+        />
       )}
       {panel && (
         <CommentsPanel

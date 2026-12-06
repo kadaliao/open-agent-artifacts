@@ -982,6 +982,160 @@
   background: var(--oad-comment-active);
 }
 
+/* ---------- 修订建议（extensions/suggestions.ts）：插入绿色下划线、删除红色删除线，整块的在左边画一条竖线 ---------- */
+:root {
+  --oad-suggest-ins: #1f8a5b;
+  --oad-suggest-ins-bg: rgba(31, 138, 91, 0.09);
+  --oad-suggest-del: #d1453b;
+  --oad-suggest-del-bg: rgba(209, 69, 59, 0.07);
+}
+:root[data-theme='dark'] {
+  --oad-suggest-ins: #4fbf8a;
+  --oad-suggest-ins-bg: rgba(79, 191, 138, 0.13);
+  --oad-suggest-del: #f07368;
+  --oad-suggest-del-bg: rgba(240, 115, 104, 0.11);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --oad-suggest-ins: #4fbf8a;
+    --oad-suggest-ins-bg: rgba(79, 191, 138, 0.13);
+    --oad-suggest-del: #f07368;
+    --oad-suggest-del-bg: rgba(240, 115, 104, 0.11);
+  }
+}
+.oad-prose ins.oad-suggest-ins,
+.oad-prose del.oad-suggest-del {
+  border-radius: 2px;
+  text-decoration-thickness: 2px;
+  cursor: pointer;
+}
+.oad-prose ins.oad-suggest-ins {
+  text-decoration-line: underline;
+  text-decoration-color: var(--oad-suggest-ins);
+  text-underline-offset: 3px;
+  background: var(--oad-suggest-ins-bg);
+}
+.oad-prose del.oad-suggest-del {
+  text-decoration-line: line-through;
+  text-decoration-color: var(--oad-suggest-del);
+  color: var(--oad-fg-2);
+  background: var(--oad-suggest-del-bg);
+}
+/* 整块：和“Agent 正在写”一样用 box-shadow 画竖线（顶层块有 content-visibility，伪元素画到块外面会被裁掉） */
+.oad-prose .oad-suggest-block {
+  border-radius: 4px;
+}
+.oad-prose .oad-suggest-block-insert {
+  box-shadow: -10px 0 0 -7px var(--oad-suggest-ins);
+  background: var(--oad-suggest-ins-bg);
+}
+.oad-prose .oad-suggest-block-delete {
+  box-shadow: -10px 0 0 -7px var(--oad-suggest-del);
+  background: var(--oad-suggest-del-bg);
+  color: var(--oad-fg-2);
+  text-decoration-line: line-through;
+  text-decoration-color: var(--oad-suggest-del);
+}
+.oad-prose .oad-suggest-block-delete :is(img, video, iframe, svg) {
+  opacity: 0.55;
+}
+
+/* ---------- 占位块（views/pending.ts）：谁要来写、写什么；超过 24 小时还在的变灰、不再动 ---------- */
+.oad-prose .oad-pending {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 4px 0;
+  padding: 9px 10px 9px 12px;
+  border: 1px dashed var(--oad-line-2);
+  border-radius: var(--oad-radius);
+  background: linear-gradient(100deg, var(--oad-bg-2) 30%, var(--oad-bg-3) 50%, var(--oad-bg-2) 70%);
+  background-size: 300% 100%;
+  animation: oad-pending-shimmer 2.6s ease-in-out infinite;
+  color: var(--oad-fg-2);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: normal;
+  user-select: none;
+}
+.oad-pending-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--oad-accent);
+  animation: oad-pulse 1.6s ease-in-out infinite;
+}
+.oad-pending-body {
+  flex: 1;
+  min-width: 0;
+}
+.oad-pending-who {
+  color: var(--oad-fg-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+.oad-pending-intent {
+  overflow-wrap: anywhere;
+}
+.oad-pending-del {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--oad-fg-3);
+  font: 400 17px/1 var(--oad-font);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.oad-pending:hover .oad-pending-del,
+.oad-pending.ProseMirror-selectednode .oad-pending-del,
+.oad-pending-del:focus-visible {
+  opacity: 1;
+}
+.oad-pending-del:hover {
+  background: var(--oad-bg-3);
+  color: var(--oad-caution);
+}
+.oad-prose .oad-pending.ProseMirror-selectednode {
+  outline: 2px solid var(--oad-accent);
+  outline-offset: 1px;
+}
+.oad-prose .oad-pending.oad-is-stale {
+  animation: none;
+  border-style: solid;
+  background: var(--oad-bg-2);
+  color: var(--oad-fg-3);
+}
+.oad-pending.oad-is-stale .oad-pending-dot {
+  animation: none;
+  background: var(--oad-fg-3);
+  opacity: 0.6;
+}
+@keyframes oad-pending-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@media (hover: none) {
+  .oad-pending-del {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oad-prose .oad-pending,
+  .oad-pending-dot {
+    animation: none;
+  }
+}
+
 /* ---------- 块作者（鼠标停在一块上时左边显示） ---------- */
 .oad-block-author {
   position: absolute;

@@ -20,6 +20,7 @@ import { PortalRootExt } from './portal'
 import { OadPlaceholder } from './placeholder'
 import { NotionKeys } from './keys'
 import { SlashCommands } from './slash'
+import { Suggestions, type OpenSuggestion } from './suggestions'
 
 export interface OadUser {
   id: string
@@ -43,6 +44,9 @@ export interface EditorExtensionOptions {
   portalRoot?: () => HTMLElement | null
   // 打开正文里的链接：返回 true 表示宿主自己处理了（比如本工作区的页面在应用里打开），否则在新标签页打开
   openLink?: (href: string) => boolean
+  // 修订建议：点了正文里的建议；文档里的建议编号变了
+  onOpenSuggestion?: (s: OpenSuggestion) => void
+  onSuggestionsChange?: (ids: string[]) => void
 }
 
 function caret(user: { name: string; color: string; kind?: string }) {
@@ -75,6 +79,7 @@ export function editorExtensions(o: EditorExtensionOptions): AnyExtension[] {
     Paste,
     BlockHandle,
     Comments.configure({ onOpen: (ids) => o.onOpenThreads?.(ids) }),
+    Suggestions.configure({ onOpen: (s) => o.onOpenSuggestion?.(s), onChange: (ids) => o.onSuggestionsChange?.(ids) }),
     BlockAuthor.configure({
       authors: () => o.authors?.() ?? {},
       onUnknown: (c) => o.onUnknownAuthor?.(c),

@@ -35,11 +35,24 @@ import {
 } from './nodes'
 import { TableCommands } from './tables'
 import { markRule } from './mark-rules'
+import { Pending, SuggestDelete, SuggestInsert, SuggestionAttr } from './suggest'
 
 export * from './ids'
 export { BlockId, blockIdKey } from './block-id'
 export { CALLOUT_KINDS, type CalloutKind } from './nodes'
 export { findCell } from './tables'
+export {
+  PENDING_STALE_MS,
+  SUGGEST_DELETE,
+  SUGGEST_INSERT,
+  SUGGEST_MARKS,
+  isPendingStale,
+  toMillis,
+  type BlockSuggestion,
+  type SuggestKind,
+  type SuggestMarkAttrs,
+  type SuggestionAuthor,
+} from './suggest'
 
 export const NODE_NAMES = [
   'doc',
@@ -68,9 +81,10 @@ export const NODE_NAMES = [
   'hardBreak',
   'mathInline',
   'linkMention',
+  'pending',
 ] as const
 
-export const MARK_NAMES = ['bold', 'italic', 'strike', 'code', 'link', 'underline', 'highlight'] as const
+export const MARK_NAMES = ['bold', 'italic', 'strike', 'code', 'link', 'underline', 'highlight', 'suggestInsert', 'suggestDelete'] as const
 
 export function schemaExtensions(): AnyExtension[] {
   return [
@@ -101,7 +115,12 @@ export function schemaExtensions(): AnyExtension[] {
     Details,
     DetailsSummary,
     DetailsContent,
-    // mark 的顺序 = 嵌套顺序，和 oad-markdown 的 mark_rank 一致：链接最外，行内代码最里
+    // 占位块、整块建议的属性（docs/m3-contract.md §8.1、§9）
+    Pending,
+    SuggestionAttr,
+    // mark 的顺序 = 嵌套顺序，和 oad-markdown 的 mark_rank 一致：建议最外（{++…++} 包住整段带格式的字），然后链接，行内代码最里
+    SuggestInsert,
+    SuggestDelete,
     Link,
     Bold.extend({
       addInputRules() {
