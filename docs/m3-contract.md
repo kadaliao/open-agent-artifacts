@@ -283,7 +283,8 @@ interface ContentCap {
   `<body data-oaa-type-unavailable>`，不注入运行时），作品自己的文件照样给，别的 404。
 - **内置类型从哪来**：`crates/oad-server/build.rs` 把 `types/*/`（只认子目录，跳过 `.` 开头的）打进二进制（能压 10% 以上的只放 brotli），
   `crates/oad-server/src/types.rs` 第一次用到时解开、校验一次（坏的记警告、跳过）；`AppState::new` 设到 `core.types` 上，
-  再加上 `ServerConfig::types_dir`（命令行程序里是 `OAD_TYPES_DIR`）里的，同一个 id 用后面的。
+  再加上 `ServerConfig::types_dir`（命令行程序里是 `OAD_TYPES_DIR`）里的，同一个 id 用后面的。那个目录里的文件变了（路径、大小、修改时间，
+  每秒看一次）就重新读，不用重启（2026-12-07 M4 开发时补上）。
 - **MCP**：工具从 28 个变成 31 个（`list_types`、`describe_type`、`create_from_type`，放在 `oad-mcp/src/types.rs` 自己的路由里）。
   `create_from_type` 建文档时 `files` 里只认 `content.md`；`database` 返回提示（不算出错）。`read_artifact` 对类型作品默认读主内容文件。
   主内容文件不合 schema 时，MCP 的错误把 `errors` 一条条列出来。`artifact_guide` 的 pages 一节开头加了“先看有没有合适的类型”。

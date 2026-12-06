@@ -105,6 +105,7 @@ impl AppState {
             rooms: Arc::default(),
         };
         types::load_builtin(&s);
+        types::watch_types_dir(&s);
         s
     }
 }

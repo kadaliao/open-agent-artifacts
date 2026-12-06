@@ -1069,6 +1069,26 @@ async fn builtin_types_dir() {
     assert_eq!(st, 200);
     assert!(text(&b).starts_with("body"));
 
+    // 目录里的文件改了：不用重启，几秒内出新的（作品页面和类型文件接口都是）
+    std::fs::write(
+        tdir.path().join("note/app/style.css"),
+        "main { color: blue }\n",
+    )
+    .unwrap();
+    let url = ticket_url(&s, &c, "bob", &id).await;
+    let css = sibling(&url, "app/style.css");
+    eventually("改过的类型文件生效", async || {
+        let (st, _, b) = get(c.get(&css)).await;
+        st == 200 && text(&b) == "main { color: blue }\n"
+    })
+    .await;
+    let (st, _, b) = get(as_user(
+        c.get(format!("{types}/note/files/app/style.css")),
+        "bob",
+    ))
+    .await;
+    assert_eq!((st, text(&b).as_str()), (200, "main { color: blue }\n"));
+
     s.stop().await;
 }
 

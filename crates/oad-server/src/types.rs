@@ -2,6 +2,7 @@
 //!
 //! 内置类型：仓库的 `types/<id>/` 由 build.rs 打进二进制（能压缩的只放 brotli），进程里第一次用到时解开、校验一次；
 //! `OAD_TYPES_DIR`（[`crate::ServerConfig::types_dir`]）下的类型在后面，同一个 id 盖掉打包的。坏的记警告、跳过。
+//! 那个目录里的文件变了会自动重新读（[`watch_types_dir`]），不用重启。
 use crate::api::{ApiResult, Auth};
 use crate::openapi::ErrorBody;
 use crate::{ApiError, AppState};
@@ -78,6 +79,69 @@ pub(crate) fn load_builtin(s: &AppState) {
         list.extend(disk.into_iter().map(Arc::new));
     }
     s.core.types.set_builtin(list);
+}
+
+/// 有 `types_dir` 时每秒看一眼那个目录（每个文件的路径、大小、修改时间），变了就重新读：改了类型的文件，
+/// 刷新页面就是新的，不用重启服务器（开发类型时用）。不在 tokio 里（同步建 AppState 的测试）就不看。
+pub(crate) fn watch_types_dir(s: &AppState) {
+    let Some(dir) = s.config.types_dir.clone() else {
+        return;
+    };
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let s = s.clone();
+    rt.spawn(async move {
+        let stop = s.core.on_shutdown();
+        tokio::pin!(stop);
+        let mut last: Option<u64> = None;
+        loop {
+            let d = dir.clone();
+            let now = tokio::task::spawn_blocking(move || dir_fingerprint(&d))
+                .await
+                .ok();
+            if last.is_some() && now != last {
+                load_builtin(&s);
+            }
+            last = now;
+            tokio::select! {
+                _ = &mut stop => return,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+            }
+        }
+    });
+}
+
+/// 目录里所有文件（跳过 . 开头的）的路径、大小、修改时间合成一个数。
+fn dir_fingerprint(root: &std::path::Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn walk(d: &std::path::Path, out: &mut Vec<(std::path::PathBuf, u64, u128)>) {
+        let Ok(rd) = std::fs::read_dir(d) else {
+            return;
+        };
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                walk(&e.path(), out);
+            } else {
+                let t = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |t| t.as_nanos());
+                out.push((e.path(), m.len(), t));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    files.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    files.hash(&mut h);
+    h.finish()
 }
 
 pub fn routes() -> Router<AppState> {
