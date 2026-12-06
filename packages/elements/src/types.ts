@@ -6,7 +6,7 @@ export type TokenProvider = () => string | null | undefined | Promise<string | n
 export type OadTheme = 'light' | 'dark' | 'auto'
 export type OadLang = 'zh' | 'en'
 
-/** 三个元素都有的 */
+/** 每个元素都有的 */
 export interface OadElementBase extends HTMLElement {
   /** 服务器地址（属性 base-url），空是同源 */
   baseUrl: string
@@ -46,6 +46,56 @@ export interface OadDatabaseElement extends OadElementBase {
   readonly: boolean
 }
 
+/**
+ * <oaa-artifact artifact server token version follow theme lang height>：嵌一个作品（docs/m5-contract.md §6）。
+ * 作品在沙箱 iframe 里跑，能力（共享状态、评论、文件……）用 token 的身份调接口，和网页里一样；没声明的能力拿不到。
+ */
+export interface OaaArtifactElement extends OadElementBase {
+  /** 作品 id（属性 artifact） */
+  artifact: string
+  /** 服务器地址（属性 server，也认 base-url）；空是同源 */
+  server: string
+  /** 看哪一版（属性 version）；null 是最新版 */
+  version: number | null
+  /** 'live'：出了新版本自动换上（属性 follow；给了 version 时不跟） */
+  follow: string | null
+  /** 'auto'（默认，跟着页面的内容高度）或像素（如 '480' / '480px'） */
+  height: string
+}
+
+export interface OaaReadyDetail {
+  /** 作品 id */
+  artifact: string
+  /** 显示的版本 */
+  version: number
+  title: string
+}
+export interface OaaVersionDetail {
+  artifact: string
+  /** 新版本号 */
+  version: number
+  /** 谁发的 */
+  by: { id: string; name: string; kind: string } | null
+  /** 自动换上了（follow="live"） */
+  followed: boolean
+}
+export interface OaaErrorDetail {
+  /** 服务器的错误码（not_found、forbidden、unauthorized……），连不上是 network */
+  code: string
+  message: string
+  /** HTTP 状态（服务器回的错误才有） */
+  status?: number
+  error: unknown
+}
+/** 页面要下载文件（downloads 能力）。preventDefault() 就不在宿主页面里下载，自己处理 blob */
+export interface OaaDownloadDetail {
+  artifact: string
+  filename: string
+  mime: string
+  size: number
+  blob: Blob
+}
+
 export interface OadReadyDetail {
   /** 页面（或库）的 id */
   id: string
@@ -80,11 +130,19 @@ export interface OadElementEventMap extends HTMLElementEventMap {
   'oad-error': CustomEvent<OadErrorDetail>
 }
 
+export interface OaaElementEventMap extends HTMLElementEventMap {
+  'oaa-ready': CustomEvent<OaaReadyDetail>
+  'oaa-version': CustomEvent<OaaVersionDetail>
+  'oaa-error': CustomEvent<OaaErrorDetail>
+  'oaa-download': CustomEvent<OaaDownloadDetail>
+}
+
 declare global {
   interface HTMLElementTagNameMap {
     'oad-editor': OadEditorElement
     'oad-viewer': OadViewerElement
     'oad-database': OadDatabaseElement
+    'oaa-artifact': OaaArtifactElement
   }
   // el.addEventListener('oad-change', (e) => e.detail.title) 有提示
   interface HTMLElementEventMap {
@@ -92,5 +150,9 @@ declare global {
     'oad-change': CustomEvent<OadChangeDetail>
     'oad-navigate': CustomEvent<OadNavigateDetail>
     'oad-error': CustomEvent<OadErrorDetail>
+    'oaa-ready': CustomEvent<OaaReadyDetail>
+    'oaa-version': CustomEvent<OaaVersionDetail>
+    'oaa-error': CustomEvent<OaaErrorDetail>
+    'oaa-download': CustomEvent<OaaDownloadDetail>
   }
 }

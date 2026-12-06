@@ -1,6 +1,8 @@
-// M5（docs/m5-contract.md §6）：运行时报高度（autoHeight → resize），宿主的 onResize；下载交给宿主（onDownload）。
+// M5（docs/m5-contract.md §6）：运行时报高度（autoHeight → resize），宿主的 onResize；下载交给宿主（onDownload）；
+// 网页和 <oaa-artifact> 共用的 hostInfoFromArtifact、pushWorkspaceEvent。
 // 模拟的父窗口和 iframe 见 test/fakes.ts，端口是真的 MessageChannel。
 import { afterEach, describe, expect, it } from 'vitest'
+import { hostInfoFromArtifact, pushWorkspaceEvent } from '../src/host/embed.ts'
 import { createArtifactHost, type ArtifactHost, type ArtifactHostOptions } from '../src/host/host.ts'
 import { alice, frames, memoryAdapter, tick } from './fakes.ts'
 
@@ -182,5 +184,59 @@ describe('下载交给宿主（onDownload）', () => {
     ])
     // 第一个宿主拦下了，第二个照常下载
     expect(s.anchors.map((a) => a.download)).toEqual(['data.csv'])
+  })
+})
+
+// ---------- 宿主共用的：ArtifactView → HostInfo、工作区 SSE → 宿主（host/embed.ts） ----------
+
+describe('hostInfoFromArtifact / pushWorkspaceEvent', () => {
+  const viewer = { id: 'u1', name: 'Alice', kind: 'user' as const, avatar: null, role: 'editor' }
+
+  it('能力、agent、features、类型作品的主内容文件；看旧版本时 live 是 false', () => {
+    const a = {
+      id: 'a1',
+      title: 'Board',
+      live_version: 3,
+      capabilities: { state: { write: 'own' }, content: {}, db: { collections: { votes: { read: 'all', write: 'own' } } } },
+      agent: { id: 'ag', name: 'Bot', kind: 'agent', email: 'x@example.com' },
+      features: { sample: true },
+      type: { content: { index: 'content/board.json' } },
+    }
+    const info = hostInfoFromArtifact(a, { version: 2, viewer, theme: 'dark', lang: 'en' })
+    expect(info.artifact).toEqual({ id: 'a1', title: 'Board', version: 2, live: false })
+    expect([...info.capabilities].sort()).toEqual(['content', 'db', 'state'])
+    expect(info.state?.write).toBe('own')
+    expect(info.db?.votes).toEqual({ read: 'all', write: 'own' })
+    expect(info.agent).toEqual({ id: 'ag', name: 'Bot', kind: 'agent', avatar: null, role: null })
+    expect(info.features).toEqual({ sample: true })
+    expect(info.content).toEqual({ index: 'content/board.json' })
+    expect([info.theme, info.lang]).toEqual(['dark', 'en'])
+    const free = hostInfoFromArtifact({ id: 'a2', live_version: 1, capabilities: {} }, { version: 1, viewer, theme: 'light' })
+    expect([free.artifact.live, free.content, free.agent, 'lang' in free]).toEqual([true, null, null, false])
+  })
+
+  it('只推这个作品的事件；评论没有 page_id 的也推（让页面自己拉）', () => {
+    const got: string[] = []
+    const h = {
+      pushState: (c: { key: string }) => got.push('state ' + c.key),
+      pushDb: (c: { collection: string; id: string }) => got.push(`db ${c.collection}/${c.id}`),
+      pushVersion: (v: { version: number }) => got.push('version ' + v.version),
+      pushDatabase: (id: string, seq: number) => got.push(`database ${id}@${seq}`),
+      pushComments: () => got.push('comments'),
+    } as unknown as ArtifactHost
+    const r = [
+      pushWorkspaceEvent(h, 'a1', 'artifact.state', { page_id: 'a1', key: 'votes/u1' }),
+      pushWorkspaceEvent(h, 'a1', 'artifact.state', { page_id: 'zz', key: 'x' }),
+      pushWorkspaceEvent(h, 'a1', 'artifact.db', { page_id: 'a1', collection: 'c', id: 'r1', rev: 2 }),
+      pushWorkspaceEvent(h, 'a1', 'artifact.version', { page_id: 'a1', seq: 4 }),
+      pushWorkspaceEvent(h, 'a1', 'db.changed', { db_id: 'd1', seq: 7 }),
+      pushWorkspaceEvent(h, 'a1', 'comment.created', { page_id: 'a1' }),
+      pushWorkspaceEvent(h, 'a1', 'comment.created', { page_id: 'zz' }),
+      pushWorkspaceEvent(h, 'a1', 'thread.updated', { thread: {} }),
+      pushWorkspaceEvent(h, 'a1', 'resync', null),
+      pushWorkspaceEvent(h, 'a1', 'page.updated', { id: 'a1' }),
+    ]
+    expect(r).toEqual([true, false, true, true, true, true, false, true, true, false])
+    expect(got).toEqual(['state votes/u1', 'db c/r1', 'version 4', 'database d1@7', 'comments', 'comments', 'comments'])
   })
 })

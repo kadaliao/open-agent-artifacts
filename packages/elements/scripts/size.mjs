@@ -33,5 +33,9 @@ for (const [el, name] of [['<oad-editor>', 'editor-app-'], ['<oad-database>', 'd
   console.log(`${el} 第一次用到时再下载：`, kb(total(all) - total(entry)))
 }
 console.log('<oad-viewer>：只要入口（服务器没有 format=html 时才下载 Markdown 的 WASM）')
+{
+  const f = chunks.find((c) => c.startsWith('artifact-app-') && c.endsWith('.js'))
+  if (f) console.log('<oaa-artifact> 第一次用到时再下载（宿主桥）：', kb(total(deps('chunks/' + f, new Set(entry))) - total(entry)))
+}
 const every = [...chunks.map((c) => 'chunks/' + c), ...assets.map((a) => 'assets/' + a)].reduce((a, c) => a + gz(c), gz('elements.js'))
 console.log('dist 全部（含代码高亮、图表、公式这些按需的）：', kb(every))

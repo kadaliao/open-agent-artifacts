@@ -12,10 +12,10 @@ const r = spawnSync(
 )
 if (r.status) process.exit(r.status)
 
-const names = ['OadEditorElement', 'OadViewerElement', 'OadDatabaseElement']
+const names = ['OadEditorElement', 'OadViewerElement', 'OadDatabaseElement', 'OaaArtifactElement']
 writeFileSync(
   new URL('../dist/elements.d.ts', import.meta.url),
-  `// @open-agent-docs/elements：引进来就注册好 <oad-editor>、<oad-viewer>、<oad-database>
+  `// @open-agent-docs/elements：引进来就注册好 <oad-editor>、<oad-viewer>、<oad-database>、<oaa-artifact>
 import type * as T from './types.js'
 export type * from './types.js'
 ${names.map((n) => `export interface ${n} extends T.${n} {}\nexport declare const ${n}: { prototype: ${n}; new (): ${n} }`).join('\n')}

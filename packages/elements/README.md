@@ -2,7 +2,7 @@
 
 English | [简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/packages/elements/README.zh-CN.md)
 
-Web Components for Open Agent Docs: `<oad-editor>`, `<oad-viewer>`, `<oad-database>`. The host doesn't need React (React, the editor and Yjs are bundled),
+Web Components for Open Agent Docs: `<oad-editor>`, `<oad-viewer>`, `<oad-database>`, and `<oaa-artifact>` for artifacts. The host doesn't need React (React, the editor and Yjs are bundled),
 so they work with Vue, Svelte, Angular, plain HTML or server-rendered templates.
 
 ## Install
@@ -19,10 +19,10 @@ npm i @open-agent-docs/elements
 ```
 
 ```ts
-import '@open-agent-docs/elements' // registers the three elements; document.querySelector('oad-editor') is typed
+import '@open-agent-docs/elements' // registers the elements; document.querySelector('oad-editor') is typed
 ```
 
-`dist/elements.js` is the entry (about 13 KB gzipped). The editor, database view, code highlighting, math and diagrams live in `dist/chunks/` and are
+`dist/elements.js` is the entry (about 16 KB gzipped). The editor, database view, code highlighting, math and diagrams live in `dist/chunks/` and are
 fetched relative to `elements.js` the first time they're needed (works from a CDN too): about 290 KB more once there's an `<oad-editor>` on the page,
 about 570 KB for `<oad-database>` (including the ~250 KB WASM query engine; code shared with the editor is downloaded once). A page with only `<oad-viewer>` never downloads the editor.
 
@@ -92,6 +92,46 @@ until it expires (24 hours by default, `OAD_SIGNED_URL_TTL`); see the [embedding
 If the browser shouldn't talk to the server directly (it only listens internally), have the host forward `/api/*` (WebSocket included) under
 its own domain and leave `base-url` out. See `examples/embed-elements` in the repo (plain HTML + a small Node server that signs JWTs; the elements
 connect directly, `PROXY=1` shows the forwarding variant).
+
+## Artifacts: `<oaa-artifact>`
+
+An artifact is an HTML page (or an app built from a type) that runs in a sandboxed iframe; the element gets a content ticket, connects the host
+bridge (`@open-agent-docs/artifact-runtime`, about 13 KB gzipped, downloaded the first time an `<oaa-artifact>` is on the page) and forwards live
+updates from the workspace event stream.
+
+```html
+<oaa-artifact server="https://docs.example.com" artifact="Ar7cQ2…" follow="live"></oaa-artifact>
+<script type="module">
+  const el = document.querySelector('oaa-artifact')
+  el.getToken = () => fetch('/my-backend/oad-token').then((r) => r.json()).then((j) => j.token)
+  el.addEventListener('oaa-error', (e) => console.warn(e.detail.code, e.detail.message))
+</script>
+```
+
+| Attribute / property | |
+| --- | --- |
+| `artifact` | Artifact id |
+| `server` (or `base-url`) | Server URL; empty means same origin |
+| `token` / `el.getToken` | Same as the other elements: renewed 60 seconds before the JWT expires and on a 401 |
+| `version` | Show this version; omit for the latest |
+| `follow="live"` | Switch to new versions as they're published (ignored when `version` is set; versions the page saved itself through `content.save` don't reload it) |
+| `theme` | `light` / `dark` / `auto` (default, follows the system; the page gets theme changes live) |
+| `lang` | `zh` / `en`: passed to the page as `oaa.lang` |
+| `height` | `auto` (default: the iframe follows the page's content height, reported by the runtime at most every 100 ms) or pixels (`480`, `480px`; any CSS length works) |
+
+The page's capabilities (shared state, comments, assets, db, room…) call the API as the token's user, exactly like in the web app; capabilities the
+artifact didn't declare aren't available. The iframe has the same `sandbox` as the web app (no `allow-same-origin`); the host page's origin must
+be in the server's `OAD_ALLOWED_ORIGINS` (the content's `frame-ancestors` and CORS both use it).
+
+| Event | `detail` | When |
+| --- | --- | --- |
+| `oaa-ready` | `{ artifact, version, title }` | The iframe has loaded (again after following a new version) |
+| `oaa-version` | `{ artifact, version, by, followed }` | Someone published a new version; `followed`: the element switched to it |
+| `oaa-error` | `{ code, message, status?, error }` | Couldn't load (`not_found` when it doesn't exist or you have no access, `unauthorized`, `network`…), or access was revoked while showing it. A short message is also shown in place |
+| `oaa-download` | `{ artifact, filename, mime, size, blob }` | The page saves a file (`downloads`). Cancelable: `preventDefault()` and handle `blob` yourself; otherwise the browser downloads it |
+
+Errors inside the page go to the console (`[oaa]`). `::part(frame)` selects the iframe, `::part(box)` the box around it;
+`--oaa-placeholder` and `--oaa-radius` style the loading placeholder.
 
 ## Styling
 
