@@ -134,6 +134,15 @@
     "reject_suggestion": "M3 的修订建议，M5 加进 SDK（现在用 HTTP）",
     "resolve_suggestions": "M3 的修订建议，M5 加进 SDK（现在用 HTTP）",
     "export_page": "M3 的导出，M5 加进 SDK（现在用 HTTP）",
-    "import_page": "M3 的导入，M5 加进 SDK（现在用 HTTP）"
+    "import_page": "M3 的导入，M5 加进 SDK（现在用 HTTP）",
+    "get_page_access": "M5 合并时登记",
+    "set_page_access": "M5 合并时登记",
+    "list_groups": "M5 合并时登记",
+    "create_group": "M5 合并时登记",
+    "get_group": "M5 合并时登记",
+    "update_group": "M5 合并时登记",
+    "delete_group": "M5 合并时登记",
+    "add_group_member": "M5 合并时登记",
+    "remove_group_member": "M5 合并时登记"
   }
 }
