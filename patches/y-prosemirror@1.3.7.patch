@@ -1,0 +1,70 @@
+diff --git a/dist/y-prosemirror.cjs b/dist/y-prosemirror.cjs
+index de4d1e6609bba2ffbc2a57048023cdf5bad44b18..dec764ac36c417880f49b78d7a14b8230bfdb4e4 100644
+--- a/dist/y-prosemirror.cjs
++++ b/dist/y-prosemirror.cjs
+@@ -331,7 +331,11 @@ const restoreRelativeSelection = (tr, relSel, binding) => {
+         relSel.anchor,
+         binding.mapping
+       );
+-      tr.setSelection(prosemirrorState.NodeSelection.create(tr.doc, anchor));
++      if (anchor !== null) {
++        const $anchor = tr.doc.resolve(math__namespace.min(anchor, tr.doc.content.size));
++        const node = $anchor.nodeAfter;
++        tr.setSelection(node !== null && prosemirrorState.NodeSelection.isSelectable(node) ? prosemirrorState.NodeSelection.create(tr.doc, $anchor.pos) : prosemirrorState.Selection.near($anchor));
++      }
+     } else {
+       const anchor = relativePositionToAbsolutePosition(
+         binding.doc,
+@@ -705,7 +709,11 @@ class ProsemirrorBinding {
+         this.prosemirrorView.state.doc.content.size,
+         new PModel__namespace.Slice(PModel__namespace.Fragment.from(fragmentContent), 0, 0)
+       );
+-      restoreRelativeSelection(tr, this.beforeTransactionSelection, this);
++      try {
++        restoreRelativeSelection(tr, this.beforeTransactionSelection, this);
++      } catch (_) {
++        // 选区恢复不了就不恢复：文档的改动一定要进编辑器
++      }
+       tr = tr.setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: transaction.origin instanceof Y__namespace.UndoManager });
+       if (
+         this.beforeTransactionSelection !== null && this._isLocalCursorInView()
+diff --git a/src/plugins/sync-plugin.js b/src/plugins/sync-plugin.js
+index dccfb76918c8c70fe5a5b12372cdabcc9d8c58dd..07061b4edd44fc7d285b656afd0c505fe8ab6584 100644
+--- a/src/plugins/sync-plugin.js
++++ b/src/plugins/sync-plugin.js
+@@ -4,7 +4,7 @@
+ 
+ import { createMutex } from 'lib0/mutex'
+ import * as PModel from 'prosemirror-model'
+-import { AllSelection, Plugin, TextSelection, NodeSelection } from "prosemirror-state"; // eslint-disable-line
++import { AllSelection, Plugin, TextSelection, NodeSelection, Selection } from "prosemirror-state"; // eslint-disable-line
+ import * as math from 'lib0/math'
+ import * as object from 'lib0/object'
+ import * as set from 'lib0/set'
+@@ -257,7 +257,12 @@ const restoreRelativeSelection = (tr, relSel, binding) => {
+         relSel.anchor,
+         binding.mapping
+       )
+-      tr.setSelection(NodeSelection.create(tr.doc, anchor))
++      // 原位置的节点可能已经被别人删了（nodeAfter 是 null）：退回到附近能放的选区，不然 NodeSelection.create 抛错
++      if (anchor !== null) {
++        const $anchor = tr.doc.resolve(math.min(anchor, tr.doc.content.size))
++        const node = $anchor.nodeAfter
++        tr.setSelection(node !== null && NodeSelection.isSelectable(node) ? NodeSelection.create(tr.doc, $anchor.pos) : Selection.near($anchor))
++      }
+     } else {
+       const anchor = relativePositionToAbsolutePosition(
+         binding.doc,
+@@ -631,7 +636,11 @@ export class ProsemirrorBinding {
+         this.prosemirrorView.state.doc.content.size,
+         new PModel.Slice(PModel.Fragment.from(fragmentContent), 0, 0)
+       )
+-      restoreRelativeSelection(tr, this.beforeTransactionSelection, this)
++      try {
++        restoreRelativeSelection(tr, this.beforeTransactionSelection, this)
++      } catch (_) {
++        // 选区恢复不了就不恢复：文档的改动一定要进编辑器，不然编辑器和 Y 文档分叉，之后会把旧内容写回去
++      }
+       tr = tr.setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: transaction.origin instanceof Y.UndoManager })
+       if (
+         this.beforeTransactionSelection !== null && this._isLocalCursorInView()

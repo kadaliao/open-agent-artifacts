@@ -10,5 +10,10 @@
     "e2e": "pnpm --filter @open-agent-docs/web e2e",
     "versions": "node scripts/versions.mjs",
     "pack:all": "node scripts/versions.mjs && pnpm -r --filter \"./packages/*\" exec pnpm pack --pack-destination ../../dist-packs"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "y-prosemirror@1.3.7": "patches/y-prosemirror@1.3.7.patch"
+    }
   }
 }

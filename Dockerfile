@@ -30,6 +30,7 @@ FROM node:${NODE_VERSION}-bookworm-slim AS web
 RUN corepack enable && corepack prepare pnpm@8.7.5 --activate
 WORKDIR /src
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY patches patches
 COPY packages packages
 COPY apps apps
 COPY examples examples
