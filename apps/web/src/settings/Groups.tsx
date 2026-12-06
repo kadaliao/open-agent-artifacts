@@ -106,11 +106,12 @@ function GroupDetail({ id, store, me }: { id: string; store: PageStore; me: Me }
   const [memMsg, memFlash] = useFlash()
   const [busy, setBusy] = useState(false)
 
-  const load = () =>
+  // resetForm：加减成员以后再拉一次只为了成员表，不动输入框（不然正在填的说明、SSO 组名会被晚到的回应清掉）
+  const load = (resetForm = true) =>
     getGroup(id).then(
       (g) => {
         setGroup(g)
-        setForm({ name: g.name, about: g.about, external: g.external ?? '' })
+        if (resetForm) setForm({ name: g.name, about: g.about, external: g.external ?? '' })
       },
       (e) => {
         if (e instanceof ApiError && e.status === 404) setGroup(null)
@@ -173,7 +174,7 @@ function GroupDetail({ id, store, me }: { id: string; store: PageStore; me: Me }
     } catch (e) {
       memFlash(false, errText(e))
     }
-    load()
+    load(false)
   }
   const remove = async (m: GroupMember) => {
     setGroup({ ...group, members: list.filter((x) => x.id !== m.id), count: Math.max(0, list.length - 1) })
@@ -182,7 +183,7 @@ function GroupDetail({ id, store, me }: { id: string; store: PageStore; me: Me }
     } catch (e) {
       memFlash(false, errText(e))
     }
-    load()
+    load(false)
   }
   const del = async () => {
     if (!window.confirm(t('groupDeleteConfirm', { name: group.name }))) return
