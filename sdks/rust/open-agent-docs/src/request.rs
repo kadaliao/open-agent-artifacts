@@ -3,12 +3,13 @@ use crate::error::{Error, Result};
 use bytes::Bytes;
 use reqwest::Method;
 use serde::Serialize;
+use std::borrow::Cow;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Body {
     None,
     Raw {
-        content_type: &'static str,
+        content_type: Cow<'static, str>,
         data: Bytes,
     },
 }
@@ -46,14 +47,17 @@ impl Spec {
         let data = serde_json::to_vec(body)
             .map_err(|e| Error::Config(format!("请求体序列化失败：{e}")))?;
         self.body = Body::Raw {
-            content_type: "application/json",
+            content_type: Cow::Borrowed("application/json"),
             data: data.into(),
         };
         Ok(())
     }
 
-    pub fn raw(&mut self, content_type: &'static str, data: Bytes) {
-        self.body = Body::Raw { content_type, data };
+    pub fn raw(&mut self, content_type: impl Into<Cow<'static, str>>, data: Bytes) {
+        self.body = Body::Raw {
+            content_type: content_type.into(),
+            data,
+        };
     }
 
     /// 路径 + 查询串

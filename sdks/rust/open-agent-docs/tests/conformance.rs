@@ -1,4 +1,4 @@
-//! 统一场景 S1–S15（docs/sdk-contract.md §14），对着真的服务器跑。
+//! 统一场景 S1–S19（docs/sdk-contract.md §14），对着真的服务器跑。
 //!
 //!     OAD_BINARY=/path/to/open-agent-docs cargo test --all-features --test conformance
 //!
@@ -8,9 +8,11 @@ mod common;
 
 use futures_util::{StreamExt, TryStreamExt};
 use oad::types::{
-    Ack, CreateAgent, CreatePage, NewThread, PatchPage, PrincipalKind, PutContent, SaveBody,
+    Ack, CreateAgent, CreateArtifactBody, CreatePage, EditArtifactBody, FileInput, NewThread,
+    PatchPage, PrincipalKind, PutContent, PutStateBody, SaveBody, TextEdit,
 };
 use open_agent_docs as oad;
+use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -671,4 +673,256 @@ async fn s15_files() {
     assert_eq!(up.name, "a.txt");
     let bytes = u.files().download(&up.id).await.unwrap();
     assert_eq!(&bytes[..], b"hello");
+}
+
+fn file_paths(l: &oad::types::ArtifactFileList) -> Vec<String> {
+    l.files.iter().map(|f| f.path.clone()).collect()
+}
+
+/// S16：建作品，按 old_text 改出第 2 版；用旧的 base_version 再改是 409 version_conflict，details 带 live_version
+#[tokio::test]
+async fn s16_artifact_edit() {
+    let bin = need_binary!("S16");
+    let s = Srv::header(&bin).await;
+    let u = s.user("u16");
+    let ws = u.default_workspace().await.unwrap();
+    let a = u
+        .artifacts()
+        .create(
+            &ws,
+            CreateArtifactBody {
+                title: "投票".into(),
+                files: Some(vec![FileInput {
+                    path: "index.html".into(),
+                    content: "<!doctype html><h1>第一版</h1>".into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(a.live_version, 1);
+    let edit = |base: i64, old: &str, new: &str| EditArtifactBody {
+        base_version: base,
+        edits: vec![TextEdit {
+            old_text: old.into(),
+            new_text: new.into(),
+        }],
+        ..Default::default()
+    };
+    let v2 = u
+        .artifacts()
+        .edit(&a.id, edit(1, "第一版", "第二版"))
+        .await
+        .unwrap();
+    assert_eq!(v2.seq, 2);
+    let html = u
+        .artifacts()
+        .files()
+        .get(&a.id, "index.html")
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&html).contains("第二版"));
+    let seqs: Vec<i64> = u
+        .artifacts()
+        .versions()
+        .list(&a.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|v| v.seq)
+        .collect();
+    assert_eq!(seqs, vec![2, 1]);
+    let e = u
+        .artifacts()
+        .edit(&a.id, edit(1, "第二版", "第三版"))
+        .await
+        .unwrap_err();
+    assert!(e.is_conflict());
+    let api = e.api().unwrap();
+    assert_eq!(api.code, "version_conflict");
+    assert_eq!(api.detail::<i64>("live_version"), Some(2));
+}
+
+/// S17：共享状态 if_rev 写；修订号对不上是 409 rev_conflict，details 带 current；没有的键是 None
+#[tokio::test]
+async fn s17_artifact_state() {
+    let bin = need_binary!("S17");
+    let s = Srv::header(&bin).await;
+    let u = s.user("u17");
+    let ws = u.default_workspace().await.unwrap();
+    let a = u
+        .artifacts()
+        .create(
+            &ws,
+            CreateArtifactBody {
+                title: "状态".into(),
+                files: Some(vec![FileInput {
+                    path: "index.html".into(),
+                    content: "<p>x</p>".into(),
+                    ..Default::default()
+                }]),
+                capabilities: json!({ "state": {} }).into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let put = |v: serde_json::Value, rev: Option<i64>| PutStateBody {
+        value: v,
+        if_rev: rev.map_or(oad::Nullable::Omit, oad::Nullable::Value),
+    };
+    let st = u.artifacts().state();
+    let e1 = st
+        .set(&a.id, "votes/alice", put(json!({ "choice": "A" }), Some(0)))
+        .await
+        .unwrap();
+    assert_eq!(e1.rev, 1);
+    let err = st
+        .set(&a.id, "votes/alice", put(json!({ "choice": "B" }), Some(0)))
+        .await
+        .unwrap_err();
+    let api = err.api().unwrap();
+    assert_eq!(api.code, "rev_conflict");
+    let cur: oad::types::StateEntry = api.detail("current").unwrap();
+    assert_eq!((cur.rev, cur.value), (1, json!({ "choice": "A" })));
+    let e2 = st
+        .set(&a.id, "votes/alice", put(json!({ "choice": "B" }), Some(1)))
+        .await
+        .unwrap();
+    assert_eq!(e2.rev, 2);
+    st.set(&a.id, "count", put(json!(3), None)).await.unwrap();
+    assert_eq!(
+        st.get(&a.id, "count").await.unwrap().unwrap().value,
+        json!(3)
+    );
+    assert!(st.get(&a.id, "nope").await.unwrap().is_none());
+    let list = st.list(&a.id).prefix("votes/").await.unwrap();
+    let got: Vec<(String, serde_json::Value)> =
+        list.into_iter().map(|e| (e.key, e.value)).collect();
+    assert_eq!(
+        got,
+        vec![("votes/alice".to_string(), json!({ "choice": "B" }))]
+    );
+}
+
+/// S18：从类型建作品：文件都在类型的 content/ 下
+#[tokio::test]
+async fn s18_artifact_from_type() {
+    let bin = need_binary!("S18");
+    let s = Srv::header(&bin).await;
+    let u = s.user("u18");
+    let ws = u.default_workspace().await.unwrap();
+    let types = u.types().list(&ws).await.unwrap();
+    assert!(types.iter().any(|t| t.id == "checklist"));
+    let a = u
+        .artifacts()
+        .create(
+            &ws,
+            CreateArtifactBody {
+                r#type: "checklist".into(),
+                title: "上线清单".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(a.type_id.as_deref(), Some("checklist"));
+    assert_eq!(a.title, "上线清单");
+    let paths = file_paths(&u.artifacts().files().list(&a.id).await.unwrap());
+    assert!(!paths.is_empty());
+    assert!(paths.iter().all(|p| p.starts_with("content/")), "{paths:?}");
+}
+
+/// S19：publish_dir：跳过 . 开头的、二进制按 base64、replace 发新版本、冲突带 live_version、从类型建、太大的文件不发
+#[tokio::test]
+async fn s19_publish_dir() {
+    let bin = need_binary!("S19");
+    let s = Srv::header(&bin).await;
+    let u = s.user("u19");
+    let tmp = TempDir::new("s19");
+    let d = tmp.0.join("site");
+    let write = |p: &str, b: &[u8]| {
+        let full = d.join(p);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, b).unwrap();
+    };
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF, 0xFE,
+    ];
+    write(
+        "index.html",
+        "<!doctype html><title>目录发布</title><h1>第一版</h1>".as_bytes(),
+    );
+    write("js/app.js", "console.log(\"你好\")".as_bytes());
+    write("logo.png", png);
+    write(".env", b"SECRET=1");
+    write(".git/config", b"x");
+    let a = u
+        .publish_dir(&d, oad::PublishDirOptions::new().label("ci"))
+        .await
+        .unwrap();
+    assert_eq!((a.title.as_str(), a.live_version), ("目录发布", 1));
+    let files = u.artifacts().files();
+    assert_eq!(
+        file_paths(&files.list(&a.id).await.unwrap()),
+        vec!["index.html", "js/app.js", "logo.png"]
+    );
+    assert_eq!(&files.get(&a.id, "logo.png").await.unwrap()[..], png);
+    assert_eq!(
+        &files.get(&a.id, "js/app.js").await.unwrap()[..],
+        "console.log(\"你好\")".as_bytes()
+    );
+    // 改一个、删一个，发新版本（replace）
+    write(
+        "index.html",
+        "<!doctype html><title>目录发布</title><h1>第二版</h1>".as_bytes(),
+    );
+    std::fs::remove_dir_all(d.join("js")).unwrap();
+    let b = u
+        .publish_dir(&d, oad::PublishDirOptions::update(&a.id, 1))
+        .await
+        .unwrap();
+    assert_eq!(b.live_version, 2);
+    assert_eq!(
+        file_paths(&files.list(&a.id).await.unwrap()),
+        vec!["index.html", "logo.png"]
+    );
+    let e = u
+        .publish_dir(&d, oad::PublishDirOptions::update(&a.id, 1))
+        .await
+        .unwrap_err();
+    assert_eq!(e.api().unwrap().detail::<i64>("live_version"), Some(2));
+    // 新建时给类型、标题：目录里只有类型的内容文件
+    let t = tmp.0.join("typed");
+    std::fs::create_dir_all(t.join("content")).unwrap();
+    std::fs::write(
+        t.join("content/checklist.json"),
+        r#"{"title":"发布","items":[{"id":"a","text":"打标签"}]}"#,
+    )
+    .unwrap();
+    let c = u
+        .publish_dir(
+            &t,
+            oad::PublishDirOptions::new()
+                .r#type("checklist")
+                .title("CI 清单"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (c.type_id.as_deref(), c.title.as_str()),
+        (Some("checklist"), "CI 清单")
+    );
+    let got = files.get(&c.id, "content/checklist.json").await.unwrap();
+    assert!(String::from_utf8_lossy(&got).contains("打标签"));
+    // 太大的文件：不发请求
+    match u
+        .publish_dir(&d, oad::PublishDirOptions::new().max_file_size(10))
+        .await
+    {
+        Err(oad::Error::FileTooLarge { path, .. }) => assert_eq!(path, "index.html"),
+        other => panic!("{other:?}"),
+    }
 }

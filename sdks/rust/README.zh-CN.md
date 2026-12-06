@@ -88,7 +88,7 @@ client.pages().update(&page.id, PatchPage { title: "新标题".into(), ..Default
 
 ### 翻页
 
-带 `next_cursor` 的列表（版本、回收站、库的历史、通知）：`list(...)` 是一页，`list_all(...)` 是一个
+带游标的列表（版本、回收站、库的历史、通知、作品、作品的数据行）：`list(...)` 是一页，`list_all(...)` 是一个
 `Stream<Item = Result<T>>`，自动带 `cursor` 取完所有页（停在没有下一页、空页、游标没变）。
 
 ```rust
@@ -114,16 +114,77 @@ match client.pages().get("nope").await {
 }
 ```
 
-- `Error::Api(ApiError { status, code, message, request_id, retry_after })`：服务器回的错误。`code` 取响应的
+- `Error::Api(ApiError { status, code, message, request_id, retry_after, details })`：服务器回的错误。`code` 取响应的
   `{ "error": { "code" } }`，不是 JSON 时是 `http_<状态码>`。判断用 `is_bad_request()`、`is_unauthorized()`、`is_forbidden()`、
   `is_not_found()`、`is_conflict()`、`is_gone()`、`is_too_large()`、`is_rate_limited()`、`is_bad_gateway()`、`is_server_error()`。
+  `details` 是整个 `error` 对象，`e.detail::<i64>("live_version")` 取其中一个字段。
 - `Error::Connection`（连不上）、`Error::Timeout`、`Error::Decode`（响应看不懂）、`Error::Config`（配置不对）、
-  `Error::Webhook(kind)`（验签失败）、`Error::Launch`（本地启动失败）。
+  `Error::Webhook(kind)`（验签失败）、`Error::Launch`（本地启动失败）、`Error::FileTooLarge` 和 `Error::Io`（`publish_dir`）。
 
 ### 重试
 
 最多 `max_retries` 次（默认 2）：429；502、503、504；连不上。有 `Retry-After` 就照它等（最多 60 秒），没有就
 0.5 秒 × 2ⁿ（最多 8 秒）加一点随机。POST、PATCH 遇到 5xx 不重试（可能已经生效了）。
+
+## 作品
+
+作品是一组文件（HTML、JS、图片……），有版本；里面的页面用 `window.oaa` 读写共享状态、数据行、看是谁在看等等（见 docs/zh/artifacts.md）。
+
+```rust
+use oad::types::{CreateArtifactBody, EditArtifactBody, FileInput, PutStateBody, TextEdit};
+use serde_json::json;
+
+let a = client
+    .artifacts()
+    .create(&ws, CreateArtifactBody {
+        title: "午饭投票".into(),
+        files: Some(vec![FileInput { path: "index.html".into(), content: "<h1>投票</h1>".into(), ..Default::default() }]),
+        capabilities: json!({ "state": {} }).into(),
+        ..Default::default()
+    })
+    .await?;
+client
+    .artifacts()
+    .edit(&a.id, EditArtifactBody {
+        base_version: a.live_version,
+        edits: vec![TextEdit { old_text: "投票".into(), new_text: "午饭投票".into() }],
+        ..Default::default()
+    })
+    .await?;
+let html = client.artifacts().files().get(&a.id, "index.html").await?;   // bytes::Bytes
+
+// 共享状态：if_rev 0 是“必须还不存在”；修订号对不上是 409 rev_conflict，带着现在的那条
+let put = PutStateBody { value: json!({ "choice": "面条" }), if_rev: 0.into() };
+if let Err(e) = client.artifacts().state().set(&a.id, "votes/alice", put).await {
+    let current: Option<oad::types::StateEntry> = e.api().and_then(|a| a.detail("current"));
+}
+let missing = client.artifacts().state().get(&a.id, "nope").await?;      // None
+
+// 从类型建：类型的模板加上你的内容
+let c = client
+    .artifacts()
+    .create(&ws, CreateArtifactBody { r#type: "checklist".into(), title: "上线清单".into(), ..Default::default() })
+    .await?;
+let zip = std::fs::read("site.zip")?;
+let imported = client.artifacts().import(&ws, zip).content_type("application/zip").await?;   // 也可以是单个 HTML（text/html）
+```
+
+### 发布一个目录（CI）
+
+```rust
+use oad::PublishDirOptions;
+
+let art = client.publish_dir("dist", PublishDirOptions::new().title("周报")).await?;   // 新建（还可以给 r#type、parent_id、workspace）
+let art = client
+    .publish_dir("dist", PublishDirOptions::update(&art.id, art.live_version).label(std::env::var("GIT_SHA").unwrap_or_default()))
+    .await?;
+```
+
+- `.` 开头的文件和目录（`.git`、`.env`……）和符号链接不发。
+- html、css、js、json、svg、md……按 UTF-8 文本发，别的按 base64 发。
+- 单个文件超过 `max_file_size`（默认 100 MB）时返回 `Error::FileTooLarge { path, size, limit }`，什么都不发。
+- 中间有人发过新版本时是 409 `version_conflict`；`e.api().and_then(|a| a.detail::<i64>("live_version"))` 是最新版本号。
+- `mode` 默认 `PublishMode::Replace`（目录就是作品的全部）；`PublishMode::Patch` 只加、只换文件。
 
 ## 替用户调（宿主后端）
 
@@ -227,7 +288,7 @@ server.shutdown().await?;   // SIGTERM，等页面存好；drop 也会尽力关
 cd sdks/rust
 cargo run -p codegen            # 从 docs/openapi.json + sdks/operations.json 重新生成 open-agent-docs/src/generated/
 cargo test                      # 单元测试；codegen 的测试检查生成结果是最新的
-OAD_BINARY=../../target/debug/open-agent-docs cargo test --all-features --test conformance   # 统一场景 S1–S15
+OAD_BINARY=../../target/debug/open-agent-docs cargo test --all-features --test conformance   # 统一场景 S1–S19
 cargo clippy --all-features --all-targets -- -D warnings
 ```
 

@@ -95,6 +95,13 @@ impl Client {
         }
     }
 
+    /// `artifacts.*` 的接口
+    pub fn artifacts(&self) -> ArtifactsApi {
+        ArtifactsApi {
+            client: self.clone(),
+        }
+    }
+
     /// `auth.*` 的接口
     pub fn auth(&self) -> AuthApi {
         AuthApi {
@@ -161,6 +168,13 @@ impl Client {
     /// `trash.*` 的接口
     pub fn trash(&self) -> TrashApi {
         TrashApi {
+            client: self.clone(),
+        }
+    }
+
+    /// `types.*` 的接口
+    pub fn types(&self) -> TypesApi {
+        TypesApi {
             client: self.clone(),
         }
     }
@@ -698,6 +712,1620 @@ impl AgentsApi {
         AgentsRotateWebhookSecretRequest {
             client: self.client.clone(),
             id: id.into(),
+        }
+    }
+}
+
+/// `artifacts.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct ArtifactsApi {
+    pub(crate) client: Client,
+}
+
+/// `artifacts.list` 的请求：工作区里的作品（不含回收站里的），最近更新的在前；能看工作区就能列。每项和 get_artifact 一样（最新版带文件清单），`creator` 是创建者（带名字）。`cursor` 不是 null 时还有下一页，原样传回来接着取。
+///
+/// `GET /api/v1/workspaces/{ws}/artifacts`。一页；逐条取完所有页用 `list_all` 或 `.into_stream()`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsListRequest {
+    client: Client,
+    ws: String,
+    sort: Option<String>,
+    r#type: Option<String>,
+    q: Option<String>,
+    cursor: Option<String>,
+    limit: Option<i64>,
+}
+
+impl crate::Paginated for ArtifactsListRequest {
+    type Item = ArtifactView;
+
+    fn cursor(&self) -> Option<String> {
+        self.cursor.clone()
+    }
+
+    fn with_cursor(&self, cursor: Option<String>) -> Self {
+        let mut r = self.clone();
+        r.cursor = cursor;
+        r
+    }
+
+    fn fetch(self) -> crate::pagination::PageFuture<ArtifactView> {
+        Box::pin(async move {
+            let p: ArtifactList = self.await?;
+            Ok((p.artifacts, p.cursor))
+        })
+    }
+}
+
+impl crate::ListAll<ArtifactsListRequest> {
+    /// 排序：只有 `updated`（默认，最近更新的在前）
+    pub fn sort(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.sort(v.into()))
+    }
+
+    /// 只要这个类型的作品；`html` 表示自由 HTML 作品
+    pub fn r#type(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.r#type(v.into()))
+    }
+
+    /// 标题里含这段（不分大小写）
+    pub fn q(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.q(v.into()))
+    }
+
+    /// 上一页返回的 cursor
+    pub fn cursor(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.cursor(v.into()))
+    }
+
+    /// 一页几个，1–200，默认 50
+    pub fn limit(self, v: i64) -> Self {
+        self.map_request(|r| r.limit(v))
+    }
+}
+
+impl ArtifactsListRequest {
+    /// 排序：只有 `updated`（默认，最近更新的在前）（查询参数 `sort`）
+    pub fn sort(mut self, v: impl Into<String>) -> Self {
+        self.sort = Some(v.into());
+        self
+    }
+
+    /// 只要这个类型的作品；`html` 表示自由 HTML 作品（查询参数 `type`）
+    pub fn r#type(mut self, v: impl Into<String>) -> Self {
+        self.r#type = Some(v.into());
+        self
+    }
+
+    /// 标题里含这段（不分大小写）（查询参数 `q`）
+    pub fn q(mut self, v: impl Into<String>) -> Self {
+        self.q = Some(v.into());
+        self
+    }
+
+    /// 上一页返回的 cursor（查询参数 `cursor`）
+    pub fn cursor(mut self, v: impl Into<String>) -> Self {
+        self.cursor = Some(v.into());
+        self
+    }
+
+    /// 一页几个，1–200，默认 50（查询参数 `limit`）
+    pub fn limit(mut self, v: i64) -> Self {
+        self.limit = Some(v);
+        self
+    }
+
+    /// 逐条取完所有页（自动带 `cursor`）。
+    pub fn into_stream(self) -> crate::ListAll<Self> {
+        crate::ListAll::new(self)
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/workspaces/{}/artifacts", enc(&self.ws)),
+        );
+        if let Some(v) = &self.sort {
+            spec.query("sort", v.to_string());
+        }
+        if let Some(v) = &self.r#type {
+            spec.query("type", v.to_string());
+        }
+        if let Some(v) = &self.q {
+            spec.query("q", v.to_string());
+        }
+        if let Some(v) = &self.cursor {
+            spec.query("cursor", v.to_string());
+        }
+        if let Some(v) = &self.limit {
+            spec.query("limit", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsListRequest {
+    type Output = Result<ArtifactList>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.create` 的请求：建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。给了 type 是从类型建：文件是类型的模板（template/）盖上给的 files，路径都要在类型的 content.root 下（不然 400 `path_reserved_by_type`），要有主内容文件 content.index、符合类型的 schema（不然 400 `invalid_content`，`error.errors`）；capabilities 是作品自己的声明，不能多出类型的（400 `invalid_capabilities`，`error.capability`）。
+///
+/// `POST /api/v1/workspaces/{ws}/artifacts`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsCreateRequest {
+    client: Client,
+    ws: String,
+    body: CreateArtifactBody,
+}
+
+impl ArtifactsCreateRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/workspaces/{}/artifacts", enc(&self.ws)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsCreateRequest {
+    type Output = Result<ArtifactView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.import` 的请求：导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。给了 type 是导入成类型作品：zip 里的文件都要在类型的 content.root 下（没有一个在的话整体放进 content.root），单个文件存成主内容文件，再盖在类型的模板上。
+///
+/// `POST /api/v1/workspaces/{ws}/artifacts/import`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsImportRequest {
+    client: Client,
+    ws: String,
+    title: Option<String>,
+    parent_id: Option<String>,
+    r#type: Option<String>,
+    data: bytes::Bytes,
+    content_type: Option<String>,
+}
+
+impl ArtifactsImportRequest {
+    /// 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）（查询参数 `title`）
+    pub fn title(mut self, v: impl Into<String>) -> Self {
+        self.title = Some(v.into());
+        self
+    }
+
+    /// 放在哪个页面下面（查询参数 `parent_id`）
+    pub fn parent_id(mut self, v: impl Into<String>) -> Self {
+        self.parent_id = Some(v.into());
+        self
+    }
+
+    /// 导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件）（查询参数 `type`）
+    pub fn r#type(mut self, v: impl Into<String>) -> Self {
+        self.r#type = Some(v.into());
+        self
+    }
+
+    /// 请求体的类型（`Content-Type`），不设是 `application/octet-stream`
+    pub fn content_type(mut self, v: impl Into<String>) -> Self {
+        self.content_type = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/workspaces/{}/artifacts/import", enc(&self.ws)),
+        );
+        if let Some(v) = &self.title {
+            spec.query("title", v.to_string());
+        }
+        if let Some(v) = &self.parent_id {
+            spec.query("parent_id", v.to_string());
+        }
+        if let Some(v) = &self.r#type {
+            spec.query("type", v.to_string());
+        }
+        spec.raw(
+            self.content_type
+                .clone()
+                .unwrap_or_else(|| "application/octet-stream".into()),
+            self.data.clone(),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsImportRequest {
+    type Output = Result<ArtifactView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.get` 的请求：`GET /api/v1/artifacts/{id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsGetRequest {
+    client: Client,
+    id: String,
+}
+
+impl ArtifactsGetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}", enc(&self.id)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsGetRequest {
+    type Output = Result<ArtifactView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.publish` 的请求：发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。类型作品只能动类型的 content.root 下的文件（不然 400 `path_reserved_by_type`）；写了主内容文件要符合类型的 schema（400 `invalid_content`）；类型不可用（被卸载、没有这个大版本）时 409 `type_unavailable`，可以用 type_major 换到装着的大版本。
+///
+/// `POST /api/v1/artifacts/{id}/versions`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsPublishRequest {
+    client: Client,
+    id: String,
+    body: PublishArtifactBody,
+}
+
+impl ArtifactsPublishRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/artifacts/{}/versions", enc(&self.id)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsPublishRequest {
+    type Output = Result<VersionView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.edit` 的请求：按顺序替换，每段 old_text 必须在当时的文件里恰好出现一次，有一处不满足就整次不生效：422，`error.code = edit_not_applied`，`error.index`（第几段，从 0 数）、`error.reason`（not_found / ambiguous）。base_version 不是最新版：409 `version_conflict`。
+///
+/// `POST /api/v1/artifacts/{id}/edit`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsEditRequest {
+    client: Client,
+    id: String,
+    body: EditArtifactBody,
+}
+
+impl ArtifactsEditRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/artifacts/{}/edit", enc(&self.id)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsEditRequest {
+    type Output = Result<VersionView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.declare_capabilities` 的请求：`PUT /api/v1/artifacts/{id}/capabilities`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsDeclareCapabilitiesRequest {
+    client: Client,
+    id: String,
+    body: CapabilitiesBody,
+}
+
+impl ArtifactsDeclareCapabilitiesRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::PUT,
+            format!("/artifacts/{}/capabilities", enc(&self.id)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsDeclareCapabilitiesRequest {
+    type Output = Result<ArtifactView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.ticket` 的请求：内容票据。`url` 是 `{内容域名}/c/{票据}/index.html`（iframe 的 src，sandbox 见 docs/m1-contract.md §4），`channel` 给宿主桥认运行时。票据只对这个作品的这一版有效。
+///
+/// `GET /api/v1/artifacts/{id}/ticket`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsTicketRequest {
+    client: Client,
+    id: String,
+    version: Option<i64>,
+}
+
+impl ArtifactsTicketRequest {
+    /// 版本号，不给是最新版（查询参数 `version`）
+    pub fn version(mut self, v: i64) -> Self {
+        self.version = Some(v);
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/ticket", enc(&self.id)),
+        );
+        if let Some(v) = &self.version {
+            spec.query("version", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsTicketRequest {
+    type Output = Result<Ticket>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.archive` 的请求：`GET /api/v1/artifacts/{id}/archive.zip`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsArchiveRequest {
+    client: Client,
+    id: String,
+    version: Option<i64>,
+}
+
+impl ArtifactsArchiveRequest {
+    /// 版本号，不给是最新版（查询参数 `version`）
+    pub fn version(mut self, v: i64) -> Self {
+        self.version = Some(v);
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/archive.zip", enc(&self.id)),
+        );
+        if let Some(v) = &self.version {
+            spec.query("version", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsArchiveRequest {
+    type Output = Result<bytes::Bytes>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_bytes(spec?).await })
+    }
+}
+
+impl ArtifactsApi {
+    /// `artifacts.assets.*` 的接口
+    pub fn assets(&self) -> ArtifactsAssetsApi {
+        ArtifactsAssetsApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// `artifacts.files.*` 的接口
+    pub fn files(&self) -> ArtifactsFilesApi {
+        ArtifactsFilesApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// `artifacts.rows.*` 的接口
+    pub fn rows(&self) -> ArtifactsRowsApi {
+        ArtifactsRowsApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// `artifacts.state.*` 的接口
+    pub fn state(&self) -> ArtifactsStateApi {
+        ArtifactsStateApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// `artifacts.versions.*` 的接口
+    pub fn versions(&self) -> ArtifactsVersionsApi {
+        ArtifactsVersionsApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// 工作区里的作品（不含回收站里的），最近更新的在前；能看工作区就能列。每项和 get_artifact 一样（最新版带文件清单），`creator` 是创建者（带名字）。`cursor` 不是 null 时还有下一页，原样传回来接着取。
+    ///
+    /// `GET /api/v1/workspaces/{ws}/artifacts`。一页；逐条取完所有页用 `list_all` 或 `.into_stream()`
+    pub fn list(&self, ws: impl Into<String>) -> ArtifactsListRequest {
+        ArtifactsListRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            sort: None,
+            r#type: None,
+            q: None,
+            cursor: None,
+            limit: None,
+        }
+    }
+
+    /// 和 [`list`](Self::list) 一样，但逐条取完所有页：返回 `Stream<Item = Result<条目>>`，停止条件是没有下一页、这页是空的或游标没变。
+    pub fn list_all(&self, ws: impl Into<String>) -> crate::ListAll<ArtifactsListRequest> {
+        self.list(ws).into_stream()
+    }
+
+    /// 建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。给了 type 是从类型建：文件是类型的模板（template/）盖上给的 files，路径都要在类型的 content.root 下（不然 400 `path_reserved_by_type`），要有主内容文件 content.index、符合类型的 schema（不然 400 `invalid_content`，`error.errors`）；capabilities 是作品自己的声明，不能多出类型的（400 `invalid_capabilities`，`error.capability`）。
+    ///
+    /// `POST /api/v1/workspaces/{ws}/artifacts`
+    pub fn create(
+        &self,
+        ws: impl Into<String>,
+        body: CreateArtifactBody,
+    ) -> ArtifactsCreateRequest {
+        ArtifactsCreateRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            body,
+        }
+    }
+
+    /// 导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。给了 type 是导入成类型作品：zip 里的文件都要在类型的 content.root 下（没有一个在的话整体放进 content.root），单个文件存成主内容文件，再盖在类型的模板上。
+    ///
+    /// `POST /api/v1/workspaces/{ws}/artifacts/import`
+    pub fn import(
+        &self,
+        ws: impl Into<String>,
+        data: impl Into<bytes::Bytes>,
+    ) -> ArtifactsImportRequest {
+        ArtifactsImportRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            title: None,
+            parent_id: None,
+            r#type: None,
+            data: data.into(),
+            content_type: None,
+        }
+    }
+
+    /// `GET /api/v1/artifacts/{id}`
+    pub fn get(&self, id: impl Into<String>) -> ArtifactsGetRequest {
+        ArtifactsGetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+        }
+    }
+
+    /// 发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。类型作品只能动类型的 content.root 下的文件（不然 400 `path_reserved_by_type`）；写了主内容文件要符合类型的 schema（400 `invalid_content`）；类型不可用（被卸载、没有这个大版本）时 409 `type_unavailable`，可以用 type_major 换到装着的大版本。
+    ///
+    /// `POST /api/v1/artifacts/{id}/versions`
+    pub fn publish(
+        &self,
+        id: impl Into<String>,
+        body: PublishArtifactBody,
+    ) -> ArtifactsPublishRequest {
+        ArtifactsPublishRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            body,
+        }
+    }
+
+    /// 按顺序替换，每段 old_text 必须在当时的文件里恰好出现一次，有一处不满足就整次不生效：422，`error.code = edit_not_applied`，`error.index`（第几段，从 0 数）、`error.reason`（not_found / ambiguous）。base_version 不是最新版：409 `version_conflict`。
+    ///
+    /// `POST /api/v1/artifacts/{id}/edit`
+    pub fn edit(&self, id: impl Into<String>, body: EditArtifactBody) -> ArtifactsEditRequest {
+        ArtifactsEditRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            body,
+        }
+    }
+
+    /// `PUT /api/v1/artifacts/{id}/capabilities`
+    pub fn declare_capabilities(
+        &self,
+        id: impl Into<String>,
+        body: CapabilitiesBody,
+    ) -> ArtifactsDeclareCapabilitiesRequest {
+        ArtifactsDeclareCapabilitiesRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            body,
+        }
+    }
+
+    /// 内容票据。`url` 是 `{内容域名}/c/{票据}/index.html`（iframe 的 src，sandbox 见 docs/m1-contract.md §4），`channel` 给宿主桥认运行时。票据只对这个作品的这一版有效。
+    ///
+    /// `GET /api/v1/artifacts/{id}/ticket`
+    pub fn ticket(&self, id: impl Into<String>) -> ArtifactsTicketRequest {
+        ArtifactsTicketRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            version: None,
+        }
+    }
+
+    /// `GET /api/v1/artifacts/{id}/archive.zip`
+    pub fn archive(&self, id: impl Into<String>) -> ArtifactsArchiveRequest {
+        ArtifactsArchiveRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            version: None,
+        }
+    }
+}
+
+/// `artifacts.assets.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct ArtifactsAssetsApi {
+    pub(crate) client: Client,
+}
+
+/// `artifacts.assets.upload` 的请求：上传资源：请求体是文件。返回的 url 是页面里可用的相对地址 `__oaa/files/{id}/{name}`。作品没声明 assets 时网页会话得到 403 `capability_not_declared`。
+///
+/// `POST /api/v1/artifacts/{id}/assets`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsAssetsUploadRequest {
+    client: Client,
+    id: String,
+    name: Option<String>,
+    data: bytes::Bytes,
+    content_type: Option<String>,
+}
+
+impl ArtifactsAssetsUploadRequest {
+    /// 文件名（默认 file）（查询参数 `name`）
+    pub fn name(mut self, v: impl Into<String>) -> Self {
+        self.name = Some(v.into());
+        self
+    }
+
+    /// 请求体的类型（`Content-Type`），不设是 `application/octet-stream`
+    pub fn content_type(mut self, v: impl Into<String>) -> Self {
+        self.content_type = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/artifacts/{}/assets", enc(&self.id)),
+        );
+        if let Some(v) = &self.name {
+            spec.query("name", v.to_string());
+        }
+        spec.raw(
+            self.content_type
+                .clone()
+                .unwrap_or_else(|| "application/octet-stream".into()),
+            self.data.clone(),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsAssetsUploadRequest {
+    type Output = Result<AssetView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+impl ArtifactsAssetsApi {
+    /// 上传资源：请求体是文件。返回的 url 是页面里可用的相对地址 `__oaa/files/{id}/{name}`。作品没声明 assets 时网页会话得到 403 `capability_not_declared`。
+    ///
+    /// `POST /api/v1/artifacts/{id}/assets`
+    pub fn upload(
+        &self,
+        id: impl Into<String>,
+        data: impl Into<bytes::Bytes>,
+    ) -> ArtifactsAssetsUploadRequest {
+        ArtifactsAssetsUploadRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            name: None,
+            data: data.into(),
+            content_type: None,
+        }
+    }
+}
+
+/// `artifacts.files.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct ArtifactsFilesApi {
+    pub(crate) client: Client,
+}
+
+/// `artifacts.files.list` 的请求：`GET /api/v1/artifacts/{id}/files`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsFilesListRequest {
+    client: Client,
+    id: String,
+    version: Option<i64>,
+}
+
+impl ArtifactsFilesListRequest {
+    /// 版本号，不给是最新版（查询参数 `version`）
+    pub fn version(mut self, v: i64) -> Self {
+        self.version = Some(v);
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/files", enc(&self.id)),
+        );
+        if let Some(v) = &self.version {
+            spec.query("version", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsFilesListRequest {
+    type Output = Result<ArtifactFileList>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.files.get` 的请求：文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 Range、ETag。
+///
+/// `GET /api/v1/artifacts/{id}/files/{path}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsFilesGetRequest {
+    client: Client,
+    id: String,
+    path: String,
+    version: Option<i64>,
+}
+
+impl ArtifactsFilesGetRequest {
+    /// 版本号，不给是最新版（查询参数 `version`）
+    pub fn version(mut self, v: i64) -> Self {
+        self.version = Some(v);
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/files/{}", enc(&self.id), enc(&self.path)),
+        );
+        if let Some(v) = &self.version {
+            spec.query("version", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsFilesGetRequest {
+    type Output = Result<bytes::Bytes>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_bytes(spec?).await })
+    }
+}
+
+impl ArtifactsFilesApi {
+    /// `GET /api/v1/artifacts/{id}/files`
+    pub fn list(&self, id: impl Into<String>) -> ArtifactsFilesListRequest {
+        ArtifactsFilesListRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            version: None,
+        }
+    }
+
+    /// 文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 Range、ETag。
+    ///
+    /// `GET /api/v1/artifacts/{id}/files/{path}`
+    pub fn get(&self, id: impl Into<String>, path: impl Into<String>) -> ArtifactsFilesGetRequest {
+        ArtifactsFilesGetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            path: path.into(),
+            version: None,
+        }
+    }
+}
+
+/// `artifacts.rows.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct ArtifactsRowsApi {
+    pub(crate) client: Client,
+}
+
+/// `artifacts.rows.list` 的请求：读一页行。网页会话：集合要在 `db` 声明里（否则 403 `capability_not_declared`，`error.capability` 是 `db:<集合>`），按 read 规则：all 都能读；own 只看到自己建的（对作品有编辑权限的人看到全部）；editors、none 读不了是 403 forbidden。agent 不受规则限制。
+///
+/// `GET /api/v1/artifacts/{id}/db/{collection}`。一页；逐条取完所有页用 `list_all` 或 `.into_stream()`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsRowsListRequest {
+    client: Client,
+    id: String,
+    collection: String,
+    r#where: Option<String>,
+    order: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+impl crate::Paginated for ArtifactsRowsListRequest {
+    type Item = RowView;
+
+    fn cursor(&self) -> Option<String> {
+        self.cursor.clone()
+    }
+
+    fn with_cursor(&self, cursor: Option<String>) -> Self {
+        let mut r = self.clone();
+        r.cursor = cursor;
+        r
+    }
+
+    fn fetch(self) -> crate::pagination::PageFuture<RowView> {
+        Box::pin(async move {
+            let p: RowList = self.await?;
+            Ok((p.rows, p.cursor))
+        })
+    }
+}
+
+impl crate::ListAll<ArtifactsRowsListRequest> {
+    /// 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的
+    pub fn r#where(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.r#where(v.into()))
+    }
+
+    /// 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后
+    pub fn order(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.order(v.into()))
+    }
+
+    /// 一页几行（默认 100，最多 500）
+    pub fn limit(self, v: i64) -> Self {
+        self.map_request(|r| r.limit(v))
+    }
+
+    /// 上一页返回的 cursor
+    pub fn cursor(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.cursor(v.into()))
+    }
+}
+
+impl ArtifactsRowsListRequest {
+    /// 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的（查询参数 `where`）
+    pub fn r#where(mut self, v: impl Into<String>) -> Self {
+        self.r#where = Some(v.into());
+        self
+    }
+
+    /// 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后（查询参数 `order`）
+    pub fn order(mut self, v: impl Into<String>) -> Self {
+        self.order = Some(v.into());
+        self
+    }
+
+    /// 一页几行（默认 100，最多 500）（查询参数 `limit`）
+    pub fn limit(mut self, v: i64) -> Self {
+        self.limit = Some(v);
+        self
+    }
+
+    /// 上一页返回的 cursor（查询参数 `cursor`）
+    pub fn cursor(mut self, v: impl Into<String>) -> Self {
+        self.cursor = Some(v.into());
+        self
+    }
+
+    /// 逐条取完所有页（自动带 `cursor`）。
+    pub fn into_stream(self) -> crate::ListAll<Self> {
+        crate::ListAll::new(self)
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/db/{}", enc(&self.id), enc(&self.collection)),
+        );
+        if let Some(v) = &self.r#where {
+            spec.query("where", v.to_string());
+        }
+        if let Some(v) = &self.order {
+            spec.query("order", v.to_string());
+        }
+        if let Some(v) = &self.limit {
+            spec.query("limit", v.to_string());
+        }
+        if let Some(v) = &self.cursor {
+            spec.query("cursor", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsRowsListRequest {
+    type Output = Result<RowList>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.rows.get` 的请求：`GET /api/v1/artifacts/{id}/db/{collection}/{row}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsRowsGetRequest {
+    client: Client,
+    id: String,
+    collection: String,
+    row: String,
+}
+
+impl ArtifactsRowsGetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!(
+                "/artifacts/{}/db/{}/{}",
+                enc(&self.id),
+                enc(&self.collection),
+                enc(&self.row)
+            ),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsRowsGetRequest {
+    type Output = Result<RowView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.rows.insert` 的请求：新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+///
+/// `POST /api/v1/artifacts/{id}/db/{collection}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsRowsInsertRequest {
+    client: Client,
+    id: String,
+    collection: String,
+    body: InsertRowBody,
+}
+
+impl ArtifactsRowsInsertRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/artifacts/{}/db/{}", enc(&self.id), enc(&self.collection)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsRowsInsertRequest {
+    type Output = Result<RowView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.rows.update` 的请求：浅合并：data 里的字段盖上去，值为 null 的删掉。if_rev 对不上：409 `rev_conflict`，`error.current` 是现在那一行（读不到时 null）。write 规则是 own 时只能改自己建的（否则 403 forbidden）。
+///
+/// `PATCH /api/v1/artifacts/{id}/db/{collection}/{row}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsRowsUpdateRequest {
+    client: Client,
+    id: String,
+    collection: String,
+    row: String,
+    body: WriteRowBody,
+}
+
+impl ArtifactsRowsUpdateRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::PATCH,
+            format!(
+                "/artifacts/{}/db/{}/{}",
+                enc(&self.id),
+                enc(&self.collection),
+                enc(&self.row)
+            ),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsRowsUpdateRequest {
+    type Output = Result<RowView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.rows.replace` 的请求：整行替换；行不存在就建（if_rev 给 0 表示必须是新建）。冲突、规则、限额同 PATCH 和 POST。
+///
+/// `PUT /api/v1/artifacts/{id}/db/{collection}/{row}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsRowsReplaceRequest {
+    client: Client,
+    id: String,
+    collection: String,
+    row: String,
+    body: WriteRowBody,
+}
+
+impl ArtifactsRowsReplaceRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::PUT,
+            format!(
+                "/artifacts/{}/db/{}/{}",
+                enc(&self.id),
+                enc(&self.collection),
+                enc(&self.row)
+            ),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsRowsReplaceRequest {
+    type Output = Result<RowView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.rows.delete` 的请求：删一行（本来就没有也算成功）。if_rev 对不上：409 `rev_conflict`。
+///
+/// `DELETE /api/v1/artifacts/{id}/db/{collection}/{row}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsRowsDeleteRequest {
+    client: Client,
+    id: String,
+    collection: String,
+    row: String,
+    if_rev: Option<i64>,
+}
+
+impl ArtifactsRowsDeleteRequest {
+    /// 要对上的修订号（查询参数 `if_rev`）
+    pub fn if_rev(mut self, v: i64) -> Self {
+        self.if_rev = Some(v);
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::DELETE,
+            format!(
+                "/artifacts/{}/db/{}/{}",
+                enc(&self.id),
+                enc(&self.collection),
+                enc(&self.row)
+            ),
+        );
+        if let Some(v) = &self.if_rev {
+            spec.query("if_rev", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsRowsDeleteRequest {
+    type Output = Result<()>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_empty(spec?).await })
+    }
+}
+
+impl ArtifactsRowsApi {
+    /// 读一页行。网页会话：集合要在 `db` 声明里（否则 403 `capability_not_declared`，`error.capability` 是 `db:<集合>`），按 read 规则：all 都能读；own 只看到自己建的（对作品有编辑权限的人看到全部）；editors、none 读不了是 403 forbidden。agent 不受规则限制。
+    ///
+    /// `GET /api/v1/artifacts/{id}/db/{collection}`。一页；逐条取完所有页用 `list_all` 或 `.into_stream()`
+    pub fn list(
+        &self,
+        id: impl Into<String>,
+        collection: impl Into<String>,
+    ) -> ArtifactsRowsListRequest {
+        ArtifactsRowsListRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            collection: collection.into(),
+            r#where: None,
+            order: None,
+            limit: None,
+            cursor: None,
+        }
+    }
+
+    /// 和 [`list`](Self::list) 一样，但逐条取完所有页：返回 `Stream<Item = Result<条目>>`，停止条件是没有下一页、这页是空的或游标没变。
+    pub fn list_all(
+        &self,
+        id: impl Into<String>,
+        collection: impl Into<String>,
+    ) -> crate::ListAll<ArtifactsRowsListRequest> {
+        self.list(id, collection).into_stream()
+    }
+
+    /// `GET /api/v1/artifacts/{id}/db/{collection}/{row}`
+    pub fn get(
+        &self,
+        id: impl Into<String>,
+        collection: impl Into<String>,
+        row: impl Into<String>,
+    ) -> ArtifactsRowsGetRequest {
+        ArtifactsRowsGetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            collection: collection.into(),
+            row: row.into(),
+        }
+    }
+
+    /// 新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+    ///
+    /// `POST /api/v1/artifacts/{id}/db/{collection}`
+    pub fn insert(
+        &self,
+        id: impl Into<String>,
+        collection: impl Into<String>,
+        body: InsertRowBody,
+    ) -> ArtifactsRowsInsertRequest {
+        ArtifactsRowsInsertRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            collection: collection.into(),
+            body,
+        }
+    }
+
+    /// 浅合并：data 里的字段盖上去，值为 null 的删掉。if_rev 对不上：409 `rev_conflict`，`error.current` 是现在那一行（读不到时 null）。write 规则是 own 时只能改自己建的（否则 403 forbidden）。
+    ///
+    /// `PATCH /api/v1/artifacts/{id}/db/{collection}/{row}`
+    pub fn update(
+        &self,
+        id: impl Into<String>,
+        collection: impl Into<String>,
+        row: impl Into<String>,
+        body: WriteRowBody,
+    ) -> ArtifactsRowsUpdateRequest {
+        ArtifactsRowsUpdateRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            collection: collection.into(),
+            row: row.into(),
+            body,
+        }
+    }
+
+    /// 整行替换；行不存在就建（if_rev 给 0 表示必须是新建）。冲突、规则、限额同 PATCH 和 POST。
+    ///
+    /// `PUT /api/v1/artifacts/{id}/db/{collection}/{row}`
+    pub fn replace(
+        &self,
+        id: impl Into<String>,
+        collection: impl Into<String>,
+        row: impl Into<String>,
+        body: WriteRowBody,
+    ) -> ArtifactsRowsReplaceRequest {
+        ArtifactsRowsReplaceRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            collection: collection.into(),
+            row: row.into(),
+            body,
+        }
+    }
+
+    /// 删一行（本来就没有也算成功）。if_rev 对不上：409 `rev_conflict`。
+    ///
+    /// `DELETE /api/v1/artifacts/{id}/db/{collection}/{row}`
+    pub fn delete(
+        &self,
+        id: impl Into<String>,
+        collection: impl Into<String>,
+        row: impl Into<String>,
+    ) -> ArtifactsRowsDeleteRequest {
+        ArtifactsRowsDeleteRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            collection: collection.into(),
+            row: row.into(),
+            if_rev: None,
+        }
+    }
+}
+
+/// `artifacts.state.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct ArtifactsStateApi {
+    pub(crate) client: Client,
+}
+
+/// `artifacts.state.list` 的请求：共享状态。作品没声明 state 时，网页会话得到 403 `capability_not_declared`（agent 不受限）。
+///
+/// `GET /api/v1/artifacts/{id}/state`；返回响应里的 `entries`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsStateListRequest {
+    client: Client,
+    id: String,
+    prefix: Option<String>,
+}
+
+impl ArtifactsStateListRequest {
+    /// 键的前缀，不给是全部（查询参数 `prefix`）
+    pub fn prefix(mut self, v: impl Into<String>) -> Self {
+        self.prefix = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/state", enc(&self.id)),
+        );
+        if let Some(v) = &self.prefix {
+            spec.query("prefix", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsStateListRequest {
+    type Output = Result<Vec<StateEntry>>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move {
+            let r: ArtifactStateList = client.send_json(spec?).await?;
+            Ok(r.entries)
+        })
+    }
+}
+
+/// `artifacts.state.get` 的请求：`GET /api/v1/artifacts/{id}/state/{key}`；404 时返回 `None`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsStateGetRequest {
+    client: Client,
+    id: String,
+    key: String,
+}
+
+impl ArtifactsStateGetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/state/{}", enc(&self.id), enc(&self.key)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsStateGetRequest {
+    type Output = Result<Option<StateEntry>>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_optional(spec?).await })
+    }
+}
+
+/// `artifacts.state.set` 的请求：写一个键（rev 加一；新建时记下建的人 created_by）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。网页会话按声明里 state 的写入规则（`write`、`rules`：editors / own / all，默认 editors），违反了 403 `forbidden`（`error.message` 说明是哪条规则）；agent 不受规则限制。值太大、键太多、合计太大：413 too_large。
+///
+/// `PUT /api/v1/artifacts/{id}/state/{key}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsStateSetRequest {
+    client: Client,
+    id: String,
+    key: String,
+    body: PutStateBody,
+}
+
+impl ArtifactsStateSetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::PUT,
+            format!("/artifacts/{}/state/{}", enc(&self.id), enc(&self.key)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsStateSetRequest {
+    type Output = Result<StateEntry>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.state.delete` 的请求：删一个键（本来就没有也算成功）。写入规则和写一样：违反了 403 `forbidden`；if_rev 对不上 409 `rev_conflict`。
+///
+/// `DELETE /api/v1/artifacts/{id}/state/{key}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsStateDeleteRequest {
+    client: Client,
+    id: String,
+    key: String,
+    if_rev: Option<i64>,
+}
+
+impl ArtifactsStateDeleteRequest {
+    /// 要对上的修订号（0 = 必须不存在）（查询参数 `if_rev`）
+    pub fn if_rev(mut self, v: i64) -> Self {
+        self.if_rev = Some(v);
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::DELETE,
+            format!("/artifacts/{}/state/{}", enc(&self.id), enc(&self.key)),
+        );
+        if let Some(v) = &self.if_rev {
+            spec.query("if_rev", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsStateDeleteRequest {
+    type Output = Result<()>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_empty(spec?).await })
+    }
+}
+
+impl ArtifactsStateApi {
+    /// 共享状态。作品没声明 state 时，网页会话得到 403 `capability_not_declared`（agent 不受限）。
+    ///
+    /// `GET /api/v1/artifacts/{id}/state`；返回响应里的 `entries`
+    pub fn list(&self, id: impl Into<String>) -> ArtifactsStateListRequest {
+        ArtifactsStateListRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            prefix: None,
+        }
+    }
+
+    /// `GET /api/v1/artifacts/{id}/state/{key}`；404 时返回 `None`
+    pub fn get(&self, id: impl Into<String>, key: impl Into<String>) -> ArtifactsStateGetRequest {
+        ArtifactsStateGetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            key: key.into(),
+        }
+    }
+
+    /// 写一个键（rev 加一；新建时记下建的人 created_by）。if_rev 对不上：409，`error.code = rev_conflict`，`error.current` 是现在的条目（不存在是 null）。网页会话按声明里 state 的写入规则（`write`、`rules`：editors / own / all，默认 editors），违反了 403 `forbidden`（`error.message` 说明是哪条规则）；agent 不受规则限制。值太大、键太多、合计太大：413 too_large。
+    ///
+    /// `PUT /api/v1/artifacts/{id}/state/{key}`
+    pub fn set(
+        &self,
+        id: impl Into<String>,
+        key: impl Into<String>,
+        body: PutStateBody,
+    ) -> ArtifactsStateSetRequest {
+        ArtifactsStateSetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            key: key.into(),
+            body,
+        }
+    }
+
+    /// 删一个键（本来就没有也算成功）。写入规则和写一样：违反了 403 `forbidden`；if_rev 对不上 409 `rev_conflict`。
+    ///
+    /// `DELETE /api/v1/artifacts/{id}/state/{key}`
+    pub fn delete(
+        &self,
+        id: impl Into<String>,
+        key: impl Into<String>,
+    ) -> ArtifactsStateDeleteRequest {
+        ArtifactsStateDeleteRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            key: key.into(),
+            if_rev: None,
+        }
+    }
+}
+
+/// `artifacts.versions.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct ArtifactsVersionsApi {
+    pub(crate) client: Client,
+}
+
+/// `artifacts.versions.list` 的请求：`GET /api/v1/artifacts/{id}/versions`；返回响应里的 `versions`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsVersionsListRequest {
+    client: Client,
+    id: String,
+}
+
+impl ArtifactsVersionsListRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/versions", enc(&self.id)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsVersionsListRequest {
+    type Output = Result<Vec<VersionView>>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move {
+            let r: ArtifactVersionList = client.send_json(spec?).await?;
+            Ok(r.versions)
+        })
+    }
+}
+
+/// `artifacts.versions.get` 的请求：`GET /api/v1/artifacts/{id}/versions/{seq}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsVersionsGetRequest {
+    client: Client,
+    id: String,
+    seq: i64,
+}
+
+impl ArtifactsVersionsGetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/artifacts/{}/versions/{}", enc(&self.id), self.seq),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsVersionsGetRequest {
+    type Output = Result<VersionView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `artifacts.versions.restore` 的请求：`POST /api/v1/artifacts/{id}/versions/{seq}/restore`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct ArtifactsVersionsRestoreRequest {
+    client: Client,
+    id: String,
+    seq: i64,
+    body: RestoreArtifactBody,
+}
+
+impl ArtifactsVersionsRestoreRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/artifacts/{}/versions/{}/restore", enc(&self.id), self.seq),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for ArtifactsVersionsRestoreRequest {
+    type Output = Result<VersionView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+impl ArtifactsVersionsApi {
+    /// `GET /api/v1/artifacts/{id}/versions`；返回响应里的 `versions`
+    pub fn list(&self, id: impl Into<String>) -> ArtifactsVersionsListRequest {
+        ArtifactsVersionsListRequest {
+            client: self.client.clone(),
+            id: id.into(),
+        }
+    }
+
+    /// `GET /api/v1/artifacts/{id}/versions/{seq}`
+    pub fn get(&self, id: impl Into<String>, seq: i64) -> ArtifactsVersionsGetRequest {
+        ArtifactsVersionsGetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            seq,
+        }
+    }
+
+    /// `POST /api/v1/artifacts/{id}/versions/{seq}/restore`
+    pub fn restore(
+        &self,
+        id: impl Into<String>,
+        seq: i64,
+        body: RestoreArtifactBody,
+    ) -> ArtifactsVersionsRestoreRequest {
+        ArtifactsVersionsRestoreRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            seq,
+            body,
         }
     }
 }
@@ -3033,6 +4661,120 @@ impl IntoFuture for PagesAuthorsRequest {
     }
 }
 
+/// `pages.export` 的请求：`GET /api/v1/pages/{id}/export`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesExportRequest {
+    client: Client,
+    id: String,
+    format: Option<String>,
+}
+
+impl PagesExportRequest {
+    /// md（默认）/ html / docx（查询参数 `format`）
+    pub fn format(mut self, v: impl Into<String>) -> Self {
+        self.format = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/pages/{}/export", enc(&self.id)),
+        );
+        if let Some(v) = &self.format {
+            spec.query("format", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesExportRequest {
+    type Output = Result<bytes::Bytes>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_bytes(spec?).await })
+    }
+}
+
+/// `pages.import` 的请求：`POST /api/v1/workspaces/{ws}/import`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesImportRequest {
+    client: Client,
+    ws: String,
+    parent_id: Option<String>,
+    title: Option<String>,
+    filename: Option<String>,
+    data: bytes::Bytes,
+    content_type: Option<String>,
+}
+
+impl PagesImportRequest {
+    /// 放在哪个页面下（不给放在根上）（查询参数 `parent_id`）
+    pub fn parent_id(mut self, v: impl Into<String>) -> Self {
+        self.parent_id = Some(v.into());
+        self
+    }
+
+    /// 标题（不给用文档里的标题：Word 的 Title 样式、最前面的一级标题，再没有用文件名）（查询参数 `title`）
+    pub fn title(mut self, v: impl Into<String>) -> Self {
+        self.title = Some(v.into());
+        self
+    }
+
+    /// 文件名（Content-Type 认不出格式时按扩展名 .md / .docx 认，也用来当标题）（查询参数 `filename`）
+    pub fn filename(mut self, v: impl Into<String>) -> Self {
+        self.filename = Some(v.into());
+        self
+    }
+
+    /// 请求体的类型（`Content-Type`），不设是 `application/octet-stream`
+    pub fn content_type(mut self, v: impl Into<String>) -> Self {
+        self.content_type = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/workspaces/{}/import", enc(&self.ws)),
+        );
+        if let Some(v) = &self.parent_id {
+            spec.query("parent_id", v.to_string());
+        }
+        if let Some(v) = &self.title {
+            spec.query("title", v.to_string());
+        }
+        if let Some(v) = &self.filename {
+            spec.query("filename", v.to_string());
+        }
+        spec.raw(
+            self.content_type
+                .clone()
+                .unwrap_or_else(|| "application/octet-stream".into()),
+            self.data.clone(),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesImportRequest {
+    type Output = Result<Page>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
 impl PagesApi {
     /// `pages.blocks.*` 的接口
     pub fn blocks(&self) -> PagesBlocksApi {
@@ -3051,6 +4793,13 @@ impl PagesApi {
     /// `pages.share.*` 的接口
     pub fn share(&self) -> PagesShareApi {
         PagesShareApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// `pages.suggestions.*` 的接口
+    pub fn suggestions(&self) -> PagesSuggestionsApi {
+        PagesSuggestionsApi {
             client: self.client.clone(),
         }
     }
@@ -3109,6 +4858,32 @@ impl PagesApi {
         PagesAuthorsRequest {
             client: self.client.clone(),
             id: id.into(),
+        }
+    }
+
+    /// `GET /api/v1/pages/{id}/export`
+    pub fn export(&self, id: impl Into<String>) -> PagesExportRequest {
+        PagesExportRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            format: None,
+        }
+    }
+
+    /// `POST /api/v1/workspaces/{ws}/import`
+    pub fn import(
+        &self,
+        ws: impl Into<String>,
+        data: impl Into<bytes::Bytes>,
+    ) -> PagesImportRequest {
+        PagesImportRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            parent_id: None,
+            title: None,
+            filename: None,
+            data: data.into(),
+            content_type: None,
         }
     }
 }
@@ -3532,6 +5307,193 @@ impl PagesShareApi {
         PagesShareDisableRequest {
             client: self.client.clone(),
             id: id.into(),
+        }
+    }
+}
+
+/// `pages.suggestions.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct PagesSuggestionsApi {
+    pub(crate) client: Client,
+}
+
+/// `pages.suggestions.list` 的请求：`GET /api/v1/pages/{id}/suggestions`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesSuggestionsListRequest {
+    client: Client,
+    id: String,
+}
+
+impl PagesSuggestionsListRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/pages/{}/suggestions", enc(&self.id)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesSuggestionsListRequest {
+    type Output = Result<Vec<SuggestionView>>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `pages.suggestions.accept` 的请求：`POST /api/v1/pages/{id}/suggestions/{sid}/accept`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesSuggestionsAcceptRequest {
+    client: Client,
+    id: String,
+    sid: String,
+}
+
+impl PagesSuggestionsAcceptRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!(
+                "/pages/{}/suggestions/{}/accept",
+                enc(&self.id),
+                enc(&self.sid)
+            ),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesSuggestionsAcceptRequest {
+    type Output = Result<Resolved>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `pages.suggestions.reject` 的请求：`POST /api/v1/pages/{id}/suggestions/{sid}/reject`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesSuggestionsRejectRequest {
+    client: Client,
+    id: String,
+    sid: String,
+}
+
+impl PagesSuggestionsRejectRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!(
+                "/pages/{}/suggestions/{}/reject",
+                enc(&self.id),
+                enc(&self.sid)
+            ),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesSuggestionsRejectRequest {
+    type Output = Result<Resolved>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `pages.suggestions.resolve` 的请求：`POST /api/v1/pages/{id}/suggestions/resolve`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesSuggestionsResolveRequest {
+    client: Client,
+    id: String,
+    body: ResolveAll,
+}
+
+impl PagesSuggestionsResolveRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/pages/{}/suggestions/resolve", enc(&self.id)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesSuggestionsResolveRequest {
+    type Output = Result<Resolved>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+impl PagesSuggestionsApi {
+    /// `GET /api/v1/pages/{id}/suggestions`
+    pub fn list(&self, id: impl Into<String>) -> PagesSuggestionsListRequest {
+        PagesSuggestionsListRequest {
+            client: self.client.clone(),
+            id: id.into(),
+        }
+    }
+
+    /// `POST /api/v1/pages/{id}/suggestions/{sid}/accept`
+    pub fn accept(
+        &self,
+        id: impl Into<String>,
+        sid: impl Into<String>,
+    ) -> PagesSuggestionsAcceptRequest {
+        PagesSuggestionsAcceptRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            sid: sid.into(),
+        }
+    }
+
+    /// `POST /api/v1/pages/{id}/suggestions/{sid}/reject`
+    pub fn reject(
+        &self,
+        id: impl Into<String>,
+        sid: impl Into<String>,
+    ) -> PagesSuggestionsRejectRequest {
+        PagesSuggestionsRejectRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            sid: sid.into(),
+        }
+    }
+
+    /// `POST /api/v1/pages/{id}/suggestions/resolve`
+    pub fn resolve(
+        &self,
+        id: impl Into<String>,
+        body: ResolveAll,
+    ) -> PagesSuggestionsResolveRequest {
+        PagesSuggestionsResolveRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            body,
         }
     }
 }
@@ -4182,6 +6144,277 @@ impl TrashApi {
         TrashPurgeRequest {
             client: self.client.clone(),
             id: id.into(),
+        }
+    }
+}
+
+/// `types.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct TypesApi {
+    pub(crate) client: Client,
+}
+
+/// `types.list` 的请求：`GET /api/v1/workspaces/{ws}/types`；返回响应里的 `types`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct TypesListRequest {
+    client: Client,
+    ws: String,
+}
+
+impl TypesListRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/workspaces/{}/types", enc(&self.ws)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for TypesListRequest {
+    type Output = Result<Vec<TypeSummary>>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move {
+            let r: TypeList = client.send_json(spec?).await?;
+            Ok(r.types)
+        })
+    }
+}
+
+/// `types.get` 的请求：类型的详情。原生类型（doc、database）没有 meta、文件，skill 是一段说明。
+///
+/// `GET /api/v1/workspaces/{ws}/types/{id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct TypesGetRequest {
+    client: Client,
+    ws: String,
+    id: String,
+    version: Option<String>,
+}
+
+impl TypesGetRequest {
+    /// 哪个版本（不给是最新的）（查询参数 `version`）
+    pub fn version(mut self, v: impl Into<String>) -> Self {
+        self.version = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/workspaces/{}/types/{}", enc(&self.ws), enc(&self.id)),
+        );
+        if let Some(v) = &self.version {
+            spec.query("version", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for TypesGetRequest {
+    type Output = Result<TypeDetail>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `types.file` 的请求：类型的文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 ETag。
+///
+/// `GET /api/v1/workspaces/{ws}/types/{id}/files/{path}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct TypesFileRequest {
+    client: Client,
+    ws: String,
+    id: String,
+    path: String,
+    version: Option<String>,
+}
+
+impl TypesFileRequest {
+    /// 哪个版本（不给是最新的）（查询参数 `version`）
+    pub fn version(mut self, v: impl Into<String>) -> Self {
+        self.version = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!(
+                "/workspaces/{}/types/{}/files/{}",
+                enc(&self.ws),
+                enc(&self.id),
+                enc(&self.path)
+            ),
+        );
+        if let Some(v) = &self.version {
+            spec.query("version", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for TypesFileRequest {
+    type Output = Result<bytes::Bytes>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_bytes(spec?).await })
+    }
+}
+
+/// `types.install` 的请求：装一个类型（工作区管理员才行）。请求体是 zip（`application/zip`），或 JSON `{ "url": "https://…/x.zip" }`（不连内网地址，大小上限同作品）。zip 里所有文件都在同一个顶层目录下时去掉这一层。类型不合规 400 `invalid_type`（message 说明是哪一项），运行时版本不认识 400 `unsupported_runtime`；同一 id、同一版本已装，或者和内置类型重名，409 `type_exists`。
+///
+/// `POST /api/v1/workspaces/{ws}/types`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct TypesInstallRequest {
+    client: Client,
+    ws: String,
+    body: InstallTypeBody,
+}
+
+impl TypesInstallRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/workspaces/{}/types", enc(&self.ws)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for TypesInstallRequest {
+    type Output = Result<TypeSummary>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `types.uninstall` 的请求：卸载：给了 version 只卸这一版，否则所有版本。还有作品（不算回收站里的）在用要卸掉的大版本（同一大版本没有别的版本留下）时 409 `type_in_use`，`error.count` 是作品数。内置、原生类型不能卸（400）。卸掉以后不再被引用的文件会被回收。
+///
+/// `DELETE /api/v1/workspaces/{ws}/types/{id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct TypesUninstallRequest {
+    client: Client,
+    ws: String,
+    id: String,
+    version: Option<String>,
+}
+
+impl TypesUninstallRequest {
+    /// 哪个版本（不给是最新的）（查询参数 `version`）
+    pub fn version(mut self, v: impl Into<String>) -> Self {
+        self.version = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::DELETE,
+            format!("/workspaces/{}/types/{}", enc(&self.ws), enc(&self.id)),
+        );
+        if let Some(v) = &self.version {
+            spec.query("version", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for TypesUninstallRequest {
+    type Output = Result<TypeRemoved>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+impl TypesApi {
+    /// `GET /api/v1/workspaces/{ws}/types`；返回响应里的 `types`
+    pub fn list(&self, ws: impl Into<String>) -> TypesListRequest {
+        TypesListRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+        }
+    }
+
+    /// 类型的详情。原生类型（doc、database）没有 meta、文件，skill 是一段说明。
+    ///
+    /// `GET /api/v1/workspaces/{ws}/types/{id}`
+    pub fn get(&self, ws: impl Into<String>, id: impl Into<String>) -> TypesGetRequest {
+        TypesGetRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            id: id.into(),
+            version: None,
+        }
+    }
+
+    /// 类型的文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 ETag。
+    ///
+    /// `GET /api/v1/workspaces/{ws}/types/{id}/files/{path}`
+    pub fn file(
+        &self,
+        ws: impl Into<String>,
+        id: impl Into<String>,
+        path: impl Into<String>,
+    ) -> TypesFileRequest {
+        TypesFileRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            id: id.into(),
+            path: path.into(),
+            version: None,
+        }
+    }
+
+    /// 装一个类型（工作区管理员才行）。请求体是 zip（`application/zip`），或 JSON `{ "url": "https://…/x.zip" }`（不连内网地址，大小上限同作品）。zip 里所有文件都在同一个顶层目录下时去掉这一层。类型不合规 400 `invalid_type`（message 说明是哪一项），运行时版本不认识 400 `unsupported_runtime`；同一 id、同一版本已装，或者和内置类型重名，409 `type_exists`。
+    ///
+    /// `POST /api/v1/workspaces/{ws}/types`
+    pub fn install(&self, ws: impl Into<String>, body: InstallTypeBody) -> TypesInstallRequest {
+        TypesInstallRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            body,
+        }
+    }
+
+    /// 卸载：给了 version 只卸这一版，否则所有版本。还有作品（不算回收站里的）在用要卸掉的大版本（同一大版本没有别的版本留下）时 409 `type_in_use`，`error.count` 是作品数。内置、原生类型不能卸（400）。卸掉以后不再被引用的文件会被回收。
+    ///
+    /// `DELETE /api/v1/workspaces/{ws}/types/{id}`
+    pub fn uninstall(&self, ws: impl Into<String>, id: impl Into<String>) -> TypesUninstallRequest {
+        TypesUninstallRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            id: id.into(),
+            version: None,
         }
     }
 }
