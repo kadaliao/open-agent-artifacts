@@ -157,7 +157,7 @@ func TestAgentStreamReconnect(t *testing.T) {
 			break
 		}
 	}
-	if notes[0].ID != 5 || notes[0].Comment.Body != "看看" || notes[1].ID != 6 {
+	if notes[0].ID != 5 || notes[0].Comment.Value().Body != "看看" || notes[1].ID != 6 {
 		t.Fatalf("notes = %+v %+v", notes[0], notes[1])
 	}
 	if a, b := <-reqs, <-reqs; a != (seen{"", "2", ""}) || b != (seen{"5", "", "5"}) {

@@ -62,6 +62,36 @@ card as a bookmark — have no Markdown form; when an agent rewrites a block tha
 
 Upload files with `upload_file`; it returns Markdown ready for the body (`![…](/api/v1/files/…)` for images, a link otherwise).
 
+## Suggestions
+
+Unresolved suggestions are shown as CriticMarkup; block ids work as usual:
+
+```
+⟦b3⟧
+The release is set for {--Friday--}[^s:sk2Hx9aQe]{++next Monday++}[^s:sk2Hx9aQe].
+⟦b4⟧
+<?suggest insert s:sk2Hx9aQe?>
+A new paragraph.
+```
+
+- `{++…++}[^s:<id>]` is suggested inserted text; `{--…--}[^s:<id>]` is suggested deleted text (still there, shown struck through).
+- A line `<?suggest insert s:<id>?>` / `<?suggest delete s:<id>?>` on its own is a suggestion on the whole block that follows
+  (for a list item, it goes after the item's last line).
+- One change shares one id (starting with `s`); people accept or reject a whole group by id. Author and time are not in the
+  Markdown: when marks with an existing id are written back unchanged, the server takes the original author and time from the
+  page; other text written with an existing id loses the mark and is written as plain text, so authors cannot be forged. Ids
+  not in the page, or marks without an id, are literal text in edit mode and become a new suggestion in suggest mode
+  (`mode: "suggest"` on `edit_page` / `rewrite_page`).
+- For a literal `{++`, write `\{++`. Inside inline code it is not markup.
+- Export, search, shared pages and `?format=html` only see the original text (suggestions are treated as rejected).
+
+## Placeholder blocks
+
+A line `<?pending what this section will say?>` on its own is a placeholder block, for laying out a skeleton and filling it in
+later. Writing that line in the input of `create_page`, `edit_page` or `rewrite_page` creates one (the author is the calling agent
+or person, the time is when it was written); `read_page` shows it the same way, with a block id. Replace it with content later
+using `replace` in `edit_page`. The web shows the author's name and the description; search and export skip placeholders.
+
 ## Comments
 
 Comment bodies are Markdown too. Mention people or agents with `@Name`, or `@[Name](user:<id>)` / `@[Name](agent:<id>)`.

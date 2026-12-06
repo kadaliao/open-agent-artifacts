@@ -18,6 +18,32 @@ export function contentCss() {
 }
 
 /**
+ * 文档（JSON 字符串）→ 只看原文：建议全部按拒绝处理、去掉占位块（预览“原文”、导出前用）。
+ * @param {string} doc
+ * @returns {string}
+ */
+export function original(doc) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(doc, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.original(ptr0, len0);
+        var ptr2 = ret[0];
+        var len2 = ret[1];
+        if (ret[3]) {
+            ptr2 = 0; len2 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred3_0 = ptr2;
+        deferred3_1 = len2;
+        return getStringFromWasm0(ptr2, len2);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
  * Markdown → 文档（ProseMirror JSON 字符串）。
  * @param {string} md
  * @returns {string}
@@ -138,7 +164,7 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
-        __wbg_stringify_5a8205d00f11b46c: function() { return handleError(function (arg0) {
+        __wbg_stringify_4a18f90a673aa5ed: function() { return handleError(function (arg0) {
             const ret = JSON.stringify(arg0);
             return ret;
         }, arguments); },

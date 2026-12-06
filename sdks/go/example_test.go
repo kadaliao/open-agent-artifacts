@@ -115,8 +115,8 @@ func ExampleAgentNotificationsService_Stream() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println(note.Page.Title, note.Comment.Body)
-		if _, err := agent.Threads.Reply(ctx, note.ThreadID, oad.ThreadsReplyParams{Body: "收到，在看"}); err != nil {
+		fmt.Println(note.Page.Title, note.Comment.Value().Body)
+		if _, err := agent.Threads.Reply(ctx, note.ThreadID.Value(), oad.ThreadsReplyParams{Body: "收到，在看"}); err != nil {
 			log.Println(err)
 			continue
 		}
@@ -170,7 +170,7 @@ func ExampleVerifyWebhookAt() {
 
 func ExampleWebhookHandler() {
 	http.Handle("/oad/webhook", oad.WebhookHandler(os.Getenv("OAD_WEBHOOK_SECRET"), func(ctx context.Context, n *oad.AgentNotification) error {
-		log.Printf("%s 叫我：%s", n.Comment.Body, n.Page.URL)
+		log.Printf("%s 叫我：%s", n.Comment.Value().Body, n.Page.URL)
 		return nil // 返回错误时回 500，服务器过一会儿重发
 	}))
 }

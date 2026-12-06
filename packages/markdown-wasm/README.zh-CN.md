@@ -16,4 +16,6 @@ el.innerHTML = toHtml('# 标题\n\n正文', { baseUrl: 'https://docs.example.com
 `toHtml(input, options?)`：`input` 是 Markdown 字符串或文档 JSON；`baseUrl` 给了时，以 `/` 开头的链接（文件、页面）拼成完整地址。
 输出只有白名单里的标签和属性，不会有脚本。
 
+`original(docJson)`：文档里有修订建议、占位块时，返回“只看原文”的文档（建议全部按拒绝处理、去掉占位块），和服务器导出、搜索用的一样。
+
 更多：[嵌入到自己的应用](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/embedding.md)（[English](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/embedding.md)）

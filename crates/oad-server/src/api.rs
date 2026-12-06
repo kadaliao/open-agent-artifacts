@@ -56,6 +56,8 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::trash::routes())
         .merge(crate::share::api_routes())
         .merge(crate::members::routes())
+        .merge(crate::suggestions::routes())
+        .merge(crate::transfer::routes())
         .fallback(|| async { ApiError::not_found("没有这个接口") })
 }
 
@@ -514,6 +516,8 @@ pub(crate) async fn get_content(
             total,
         })),
         Some("html") => {
+            // 只读 HTML 给外面嵌入用：看原文（修订建议按全部拒绝，占位块不显示）
+            let doc = oad_markdown::suggest::original(&doc);
             // 本站的图片、文件带上签名（<img> 带不了 token），只签调用者看得到的
             let mut urls = Vec::new();
             asset_urls(&doc, &mut urls);

@@ -161,29 +161,41 @@ func (m AgentNotes) MarshalJSON() ([]byte, error) {
 
 // AgentNotification Agent 收到的一条通知（webhook 的正文；长轮询 / SSE 取到的也是这样）。
 type AgentNotification struct {
-	Agent NoteAgent `json:"agent"`
+	// Action type 是 suggestion 时才有：accept / reject
+	Action Opt[string] `json:"action"`
+	Agent  NoteAgent   `json:"agent"`
 	// Anchor 评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null
 	Anchor   Opt[map[string]any] `json:"anchor"`
 	Artifact Opt[NoteArtifact]   `json:"artifact"`
 	// BlockID 评论挂在哪一块上（对整页的评论是 null）
-	BlockID   Opt[string] `json:"block_id"`
-	Comment   NoteComment `json:"comment"`
-	CreatedAt int64       `json:"created_at"`
+	BlockID Opt[string] `json:"block_id"`
+	// By type 是 suggestion 时才有：谁处理的，`{ kind, id, name }`
+	By        Opt[map[string]any] `json:"by"`
+	Comment   Opt[NoteComment]    `json:"comment"`
+	CreatedAt int64               `json:"created_at"`
 	// ID 通知编号（处理完带回来当 after / cursor）
-	ID   int64    `json:"id"`
-	Page NotePage `json:"page"`
+	ID int64 `json:"id"`
+	// IDs type 是 suggestion 时才有：这次处理了它提的哪些建议（编号）
+	IDs  Opt[[]string] `json:"ids"`
+	Page NotePage      `json:"page"`
+	// PageID type 是 suggestion 时才有：哪一页
+	PageID Opt[string] `json:"page_id"`
 	// Prompt 一段可以直接当消息发给 Agent 的话（按 Agent 的语言）
 	Prompt string `json:"prompt"`
 	// Quote 选中的原文
-	Quote    Opt[string] `json:"quote"`
-	ThreadID string      `json:"thread_id"`
-	// Type comment
+	Quote Opt[string] `json:"quote"`
+	// ThreadID 评论串（type 是 comment 时才有）
+	ThreadID Opt[string] `json:"thread_id"`
+	// Type comment（评论、页面请求）/ suggestion（它提的修订建议被接受或拒绝了）
 	Type string `json:"type"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m AgentNotification) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 12)
+	o := make(map[string]any, 16)
+	if m.Action.IsSet() {
+		o["action"] = m.Action
+	}
 	o["agent"] = m.Agent
 	if m.Anchor.IsSet() {
 		o["anchor"] = m.Anchor
@@ -194,15 +206,28 @@ func (m AgentNotification) MarshalJSON() ([]byte, error) {
 	if m.BlockID.IsSet() {
 		o["block_id"] = m.BlockID
 	}
-	o["comment"] = m.Comment
+	if m.By.IsSet() {
+		o["by"] = m.By
+	}
+	if m.Comment.IsSet() {
+		o["comment"] = m.Comment
+	}
 	o["created_at"] = m.CreatedAt
 	o["id"] = m.ID
+	if m.IDs.IsSet() {
+		o["ids"] = m.IDs
+	}
 	o["page"] = m.Page
+	if m.PageID.IsSet() {
+		o["page_id"] = m.PageID
+	}
 	o["prompt"] = m.Prompt
 	if m.Quote.IsSet() {
 		o["quote"] = m.Quote
 	}
-	o["thread_id"] = m.ThreadID
+	if m.ThreadID.IsSet() {
+		o["thread_id"] = m.ThreadID
+	}
 	o["type"] = m.Type
 	return json.Marshal(o)
 }
@@ -1641,6 +1666,16 @@ func (m ErrorInfo) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// ExportFormat 导出格式。
+type ExportFormat string
+
+// ExportFormat 的取值。
+const (
+	ExportFormatMd   ExportFormat = "md"
+	ExportFormatHTML ExportFormat = "html"
+	ExportFormatDocx ExportFormat = "docx"
+)
+
 // Features 服务器这边配没配的功能。
 type Features struct {
 	// Sample 配了模型（`OAD_LLM_*`），`sample` 能用
@@ -2311,6 +2346,54 @@ func (m PagePurgedEvent) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// PageSuggestionsEvent 是接口里的一个模型（docs/openapi.json）。
+type PageSuggestionsEvent struct {
+	Action Opt[string]                 `json:"action"`
+	By     Opt[PageSuggestionsEventBy] `json:"by"`
+	IDs    Opt[[]string]               `json:"ids"`
+	PageID Opt[string]                 `json:"page_id"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m PageSuggestionsEvent) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 4)
+	if m.Action.IsSet() {
+		o["action"] = m.Action
+	}
+	if m.By.IsSet() {
+		o["by"] = m.By
+	}
+	if m.IDs.IsSet() {
+		o["ids"] = m.IDs
+	}
+	if m.PageID.IsSet() {
+		o["page_id"] = m.PageID
+	}
+	return json.Marshal(o)
+}
+
+// PageSuggestionsEventBy 是接口里的一个模型（docs/openapi.json）。
+type PageSuggestionsEventBy struct {
+	ID   Opt[string] `json:"id"`
+	Kind Opt[string] `json:"kind"`
+	Name Opt[string] `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m PageSuggestionsEventBy) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.ID.IsSet() {
+		o["id"] = m.ID
+	}
+	if m.Kind.IsSet() {
+		o["kind"] = m.Kind
+	}
+	if m.Name.IsSet() {
+		o["name"] = m.Name
+	}
+	return json.Marshal(o)
+}
+
 // PasswordBody 是接口里的一个模型（docs/openapi.json）。
 type PasswordBody struct {
 	// Current 现在的密码
@@ -2813,6 +2896,38 @@ func (m Reply) MarshalJSON() ([]byte, error) {
 	if m.Notify.IsSet() {
 		o["notify"] = m.Notify
 	}
+	return json.Marshal(o)
+}
+
+// ResolveAll 一起处理。
+type ResolveAll struct {
+	Action SuggestAction `json:"action"`
+	// Author 只处理这个人或 agent（编号）提的；不给是全部
+	Author Opt[string] `json:"author"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ResolveAll) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["action"] = m.Action
+	if m.Author.IsSet() {
+		o["author"] = m.Author
+	}
+	return json.Marshal(o)
+}
+
+// Resolved 处理了哪些建议。
+type Resolved struct {
+	Action SuggestAction `json:"action"`
+	// IDs 处理了的建议编号（没有要处理的是空的）
+	IDs []string `json:"ids"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m Resolved) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["action"] = m.Action
+	o["ids"] = nonNilSlice(m.IDs)
 	return json.Marshal(o)
 }
 
@@ -3333,6 +3448,43 @@ func (m StateEntry) MarshalJSON() ([]byte, error) {
 		o["updated_by"] = m.UpdatedBy
 	}
 	o["value"] = nonNilMap(m.Value)
+	return json.Marshal(o)
+}
+
+// SuggestAction 接受还是拒绝。
+type SuggestAction string
+
+// SuggestAction 的取值。
+const (
+	SuggestActionAccept SuggestAction = "accept"
+	SuggestActionReject SuggestAction = "reject"
+)
+
+// SuggestionView 一组建议（同一次改动）。
+type SuggestionView struct {
+	// Author 提建议的人或 agent：`{ id, name, kind }`
+	Author AuthorRef `json:"author"`
+	// Blocks 涉及的顶层块编号
+	Blocks []string `json:"blocks"`
+	// CreatedAt 毫秒时间戳
+	CreatedAt int64 `json:"created_at"`
+	// Deleted 删除的字（同上）
+	Deleted string `json:"deleted"`
+	// ID 建议编号（`s` 开头）
+	ID string `json:"id"`
+	// Inserted 插入的字（最多 200 字；不连着的几处用“ … ”隔开）
+	Inserted string `json:"inserted"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m SuggestionView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	o["author"] = m.Author
+	o["blocks"] = nonNilSlice(m.Blocks)
+	o["created_at"] = m.CreatedAt
+	o["deleted"] = m.Deleted
+	o["id"] = m.ID
+	o["inserted"] = m.Inserted
 	return json.Marshal(o)
 }
 

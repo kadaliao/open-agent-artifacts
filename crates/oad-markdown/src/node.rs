@@ -8,6 +8,14 @@
 //! linkMention{url}（行内提及，Markdown 写成 `<url>`）。
 //! 每个块级节点可以有 attrs.id（块编号），这里不生成，由调用方分配。
 //!
+//! 修订建议和占位块（见 [`crate::suggest`]）：
+//! - 行内标记 `suggestInsert` / `suggestDelete`，属性 `{ id, author: { id, name, kind }, created_at }`。
+//!   Markdown 写成 CriticMarkup：`{++插入的字++}[^s:<id>]`、`{--删除的字--}[^s:<id>]`。
+//! - 任何块级节点都可以带属性 `suggestion: { id, kind: "insert" | "delete", author, created_at }`（整块的建议）。
+//!   Markdown 写成块前单独一行 `<?suggest insert s:<id>?>`；列表项的写在这一项的最后一行。
+//! - 占位块 `pending{intent, author, created_at}`（原子块，没有内容），Markdown 写成单独一行 `<?pending 这一节要写什么?>`。
+//! - Markdown 里没有作者和时间：从 Markdown 解析出来的只带 `id`（占位块只带 `intent`），由服务器按页面里现有的补上。
+//!
 //! **展示属性**（[`PRESENTATION_ATTRS`]）：只影响显示、Markdown 里没有的属性。从 Markdown 解析出来的节点不带它们；
 //! 服务器按 Markdown 改写时，沿用了编号的块保留旧的展示属性（见 oad-doc 的 reconcile）。
 //! - `embed.view`：`"embed"`（默认，按网站画富卡片 / 播放器）| `"bookmark"`（书签卡片）
@@ -182,17 +190,19 @@ pub fn merge_texts(nodes: Vec<Node>) -> Vec<Node> {
     out
 }
 
-/// mark 在一串 marks 里的固定顺序（链接在最外层，行内代码在最里层），比较和输出都按这个排。
+/// mark 在一串 marks 里的固定顺序（建议在最外层，其次是链接，行内代码在最里层），比较和输出都按这个排。
 pub fn mark_rank(ty: &str) -> u8 {
     match ty {
-        "link" => 0,
-        "bold" => 1,
-        "italic" => 2,
-        "strike" => 3,
-        "underline" => 4,
-        "highlight" => 5,
-        "code" => 9,
-        _ => 8,
+        "suggestDelete" => 0,
+        "suggestInsert" => 1,
+        "link" => 2,
+        "bold" => 3,
+        "italic" => 4,
+        "strike" => 5,
+        "underline" => 6,
+        "highlight" => 7,
+        "code" => 11,
+        _ => 10,
     }
 }
 

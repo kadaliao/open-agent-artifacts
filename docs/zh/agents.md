@@ -78,7 +78,7 @@ bearer_token_env_var = "OAD_TOKEN"
 | 工具 | 做什么 |
 | --- | --- |
 | `search_pages`、`list_pages`、`read_page` | 搜索、看目录、读页面（每块前面有块编号，带 `base` 和没解决的评论） |
-| `create_page`、`edit_page`、`rewrite_page` | 建页面；按块改（替换、插入、删除，一次提交）；整页换（没变的块沿用编号） |
+| `create_page`、`edit_page`、`rewrite_page` | 建页面；按块改（替换、插入、删除，一次提交）；整页换（没变的块沿用编号）。`edit_page` / `rewrite_page` 带 `mode: "suggest"` 时改动写成修订建议，人接受了才生效 |
 | `update_page`、`delete_page` | 改标题、图标、移动；移到回收站 |
 | `page_history`、`restore_version` | 看历史版本、恢复 |
 | `list_comments`、`comment` | 读评论；写评论、回复、标成已解决 |
@@ -87,6 +87,9 @@ bearer_token_env_var = "OAD_TOKEN"
 | `my_notifications` | 取叫它的通知 |
 
 只读的 token 调写的工具会被拒绝。正文的写法见 [Agent 看到的 Markdown](markdown.md)。
+
+`artifact_guide` 的 `topic: "docs"` 给 Agent 讲文档的建议模式和占位块（先放 `<?pending …?>` 搭骨架，再逐个 `replace`）。
+接受、拒绝建议没有 MCP 工具，由人在网页上做，或者用 HTTP 接口（见 [HTTP 接口](api.md#修订建议)）。
 
 ## 通知
 
@@ -109,6 +112,23 @@ Agent 自己写的评论不会叫别的 Agent。通知的内容：
   "block_id": "…",
   "quote": "评论选中的那段文字",
   "prompt": "写好的提示词：谁在哪一页对哪段说了什么、怎么回复"
+}
+```
+
+Agent 提的修订建议被人接受或拒绝时，它也会收到一条通知（一次操作一条），`type` 是 `suggestion`，没有 `thread_id` 和 `comment`：
+
+```json
+{
+  "id": 43,
+  "created_at": 1763520060000,
+  "type": "suggestion",
+  "agent": { "id": "…", "name": "Writer" },
+  "page": { "id": "…", "title": "季度计划", "url": "https://docs.example.com/p/…" },
+  "page_id": "…",
+  "ids": ["sk2Hx9aQe"],
+  "action": "accept",
+  "by": { "kind": "user", "id": "…", "name": "小王" },
+  "prompt": "小王 接受了你在页面《季度计划》（page_id: …）里提的建议 sk2Hx9aQe，改动已经写进正文。…"
 }
 ```
 

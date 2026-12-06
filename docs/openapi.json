@@ -190,6 +190,13 @@
       "AgentNotification": {
         "description": "Agent 收到的一条通知（webhook 的正文；长轮询 / SSE 取到的也是这样）。",
         "properties": {
+          "action": {
+            "description": "type 是 suggestion 时才有：accept / reject",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "agent": {
             "$ref": "#/components/schemas/NoteAgent"
           },
@@ -218,8 +225,23 @@
               "null"
             ]
           },
+          "by": {
+            "description": "type 是 suggestion 时才有：谁处理的，`{ kind, id, name }`",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "comment": {
-            "$ref": "#/components/schemas/NoteComment"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoteComment",
+                "description": "评论（type 是 comment 时才有）"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "format": "int64",
@@ -230,8 +252,25 @@
             "format": "int64",
             "type": "integer"
           },
+          "ids": {
+            "description": "type 是 suggestion 时才有：这次处理了它提的哪些建议（编号）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "page": {
             "$ref": "#/components/schemas/NotePage"
+          },
+          "page_id": {
+            "description": "type 是 suggestion 时才有：哪一页",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "prompt": {
             "description": "一段可以直接当消息发给 Agent 的话（按 Agent 的语言）",
@@ -245,10 +284,14 @@
             ]
           },
           "thread_id": {
-            "type": "string"
+            "description": "评论串（type 是 comment 时才有）",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "type": {
-            "description": "comment",
+            "description": "comment（评论、页面请求）/ suggestion（它提的修订建议被接受或拒绝了）",
             "type": "string"
           }
         },
@@ -258,8 +301,6 @@
           "type",
           "agent",
           "page",
-          "thread_id",
-          "comment",
           "prompt"
         ],
         "type": "object"
@@ -1719,6 +1760,15 @@
         ],
         "type": "object"
       },
+      "ExportFormat": {
+        "description": "导出格式。",
+        "enum": [
+          "md",
+          "html",
+          "docx"
+        ],
+        "type": "string"
+      },
       "Features": {
         "description": "服务器这边配没配的功能。",
         "properties": {
@@ -3149,6 +3199,45 @@
         ],
         "type": "object"
       },
+      "ResolveAll": {
+        "description": "一起处理。",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/SuggestAction"
+          },
+          "author": {
+            "description": "只处理这个人或 agent（编号）提的；不给是全部",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "Resolved": {
+        "description": "处理了哪些建议。",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/SuggestAction"
+          },
+          "ids": {
+            "description": "处理了的建议编号（没有要处理的是空的）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids",
+          "action"
+        ],
+        "type": "object"
+      },
       "RestoreArtifactBody": {
         "properties": {
           "base_version": {
@@ -3782,6 +3871,56 @@
           "value",
           "rev",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "SuggestAction": {
+        "description": "接受还是拒绝。",
+        "enum": [
+          "accept",
+          "reject"
+        ],
+        "type": "string"
+      },
+      "SuggestionView": {
+        "description": "一组建议（同一次改动）。",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/AuthorRef",
+            "description": "提建议的人或 agent：`{ id, name, kind }`"
+          },
+          "blocks": {
+            "description": "涉及的顶层块编号",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "description": "毫秒时间戳",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deleted": {
+            "description": "删除的字（同上）",
+            "type": "string"
+          },
+          "id": {
+            "description": "建议编号（`s` 开头）",
+            "type": "string"
+          },
+          "inserted": {
+            "description": "插入的字（最多 200 字；不连着的几处用“ … ”隔开）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "created_at",
+          "inserted",
+          "deleted",
+          "blocks"
         ],
         "type": "object"
       },
@@ -10752,6 +10891,119 @@
         ]
       }
     },
+    "/pages/{id}/export": {
+      "get": {
+        "operationId": "export_page",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "md（默认）/ html / docx",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ExportFormat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "文件",
+            "headers": {
+              "Content-Disposition": {
+                "description": "attachment; filename=\"<ASCII 名>\"; filename*=UTF-8''<标题>.<扩展名>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "是作品，不是文档"
+          }
+        },
+        "summary": "导出一页（附件下载，文件名用标题）。看到的是原文：修订建议按全部拒绝，占位块跳过；本站的相对地址（图片、文件、页面）\n拼成绝对地址。`docx` 是服务器生成的 Word：图片从存储里取（取不到的写成链接），内嵌的数据库视图导出成表格（最多 1000 行）。",
+        "tags": [
+          "content"
+        ]
+      }
+    },
     "/pages/{id}/share": {
       "delete": {
         "description": "关掉分享，链接马上失效。",
@@ -10953,6 +11205,301 @@
         "summary": "打开分享或改设置（已经分享了的，链接不变）。",
         "tags": [
           "share"
+        ]
+      }
+    },
+    "/pages/{id}/suggestions": {
+      "get": {
+        "operationId": "list_suggestions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SuggestionView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "是作品，不是文档"
+          }
+        },
+        "summary": "页面里的建议（一次改动一组），按在文档里第一次出现的位置排。",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/pages/{id}/suggestions/resolve": {
+      "post": {
+        "operationId": "resolve_suggestions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveAll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resolved"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "全部（或某个人、某个 agent 提的全部）建议一起接受或拒绝，一次编辑。返回处理了哪些编号。",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/pages/{id}/suggestions/{sid}/accept": {
+      "post": {
+        "operationId": "accept_suggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "建议编号",
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resolved"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "页面或建议不存在"
+          }
+        },
+        "summary": "接受一组建议：插入的字留下、删除的字和块去掉。是一次正常的编辑（网页上实时看到，进历史）；\n发 SSE `page.suggestions`，建议是 agent 提的就给它发一条 `suggestion` 通知。要能编辑这一页。",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/pages/{id}/suggestions/{sid}/reject": {
+      "post": {
+        "operationId": "reject_suggestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "建议编号",
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resolved"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "页面或建议不存在"
+          }
+        },
+        "summary": "拒绝一组建议：插入的字和块去掉、删除的字留下。其他同接受。",
+        "tags": [
+          "content"
         ]
       }
     },
@@ -12730,6 +13277,141 @@
         ]
       }
     },
+    "/workspaces/{ws}/import": {
+      "post": {
+        "operationId": "import_page",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "放在哪个页面下（不给放在根上）",
+            "in": "query",
+            "name": "parent_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "标题（不给用文档里的标题：Word 的 Title 样式、最前面的一级标题，再没有用文件名）",
+            "in": "query",
+            "name": "title",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "文件名（Content-Type 认不出格式时按扩展名 .md / .docx 认，也用来当标题）",
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+              "schema": {
+                "items": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportForm"
+              }
+            },
+            "text/markdown": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "Markdown 或 Word 文件（原始正文），或 multipart 的 file 字段；最大 20 MB",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "格式认不出（bad_request）或读不了（invalid_document）"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          }
+        },
+        "summary": "导入 Markdown 或 Word，建出一个新文档，返回页面（同新建页面）。请求体是文件本身（按 Content-Type 认格式，\n认不出按 `filename` 的扩展名），也可以是 multipart 的 `file` 字段。Word 里的图片存成这一页的附件。\n最大 20 MB（超了 413 `too_large`）；读不了 400 `invalid_document`。",
+        "tags": [
+          "pages"
+        ]
+      }
+    },
     "/workspaces/{ws}/invites": {
       "get": {
         "operationId": "list_invites",
@@ -14380,6 +15062,58 @@
           }
         },
         "summary": "SSE：页面彻底删了"
+      }
+    },
+    "page.suggestions": {
+      "post": {
+        "operationId": "page_suggestions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "accept",
+                      "reject"
+                    ],
+                    "type": "string"
+                  },
+                  "by": {
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "ids": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "page_id": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "收到"
+          }
+        },
+        "summary": "SSE：页面的修订建议被接受或拒绝了（ids 是处理了的建议编号，action 是 accept / reject）"
       }
     },
     "page.updated": {

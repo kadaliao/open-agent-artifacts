@@ -17,7 +17,11 @@ async fn hook(State(secret): State<Arc<String>>, headers: HeaderMap, body: Bytes
         Ok(note) => {
             println!(
                 "#{} {} 在《{}》里叫了 {}：{}",
-                note.id, note.comment.body, note.page.title, note.agent.name, note.prompt
+                note.id,
+                note.comment.as_ref().map_or("", |c| c.body.as_str()),
+                note.page.title,
+                note.agent.name,
+                note.prompt
             );
             // 处理完了。webhook 送到（回了 2xx）就算这条处理过了，不用再 ack
             StatusCode::OK

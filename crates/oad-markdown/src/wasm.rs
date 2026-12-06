@@ -23,6 +23,14 @@ pub fn serialize_block(block: &str) -> Result<String, JsError> {
     Ok(crate::serialize_block(&n))
 }
 
+/// 文档（JSON 字符串）→ 只看原文：建议全部按拒绝处理、去掉占位块（预览“原文”、导出前用）。
+#[wasm_bindgen]
+pub fn original(doc: &str) -> Result<String, JsError> {
+    let n: crate::Node =
+        serde_json::from_str(doc).map_err(|e| JsError::new(&format!("文档格式不对：{e}")))?;
+    serde_json::to_string(&crate::suggest::original(&n)).map_err(|e| JsError::new(&e.to_string()))
+}
+
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = JSON, js_name = stringify, catch)]

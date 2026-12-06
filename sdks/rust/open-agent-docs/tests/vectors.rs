@@ -101,7 +101,7 @@ fn webhook_parses_notification() {
     let note =
         oad::verify_webhook_at(secret, &signed(&body), &body, now, oad::DEFAULT_TOLERANCE).unwrap();
     assert_eq!(note.id, 42);
-    assert_eq!(note.comment.body, "@Writer 写清楚一点");
+    assert_eq!(note.comment.as_ref().unwrap().body, "@Writer 写清楚一点");
     // 签名不对
     let e = oad::verify_webhook_at(secret, &signed(&body), "{}", now, oad::DEFAULT_TOLERANCE)
         .unwrap_err();

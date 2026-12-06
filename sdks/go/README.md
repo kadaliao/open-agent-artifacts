@@ -141,7 +141,7 @@ Agent notifications: fetch → handle → ack. Unacked notifications are redeliv
 ```go
 for note, err := range agent.Agent.Notifications.Stream(ctx, oad.AgentNotificationsStreamParams{}) {
 	if err != nil { return err }
-	handle(note) // note.Prompt, note.Comment.Body, note.Page, …
+	handle(note) // note.Prompt, note.Comment.Value().Body, note.Page, …
 	agent.Agent.Notifications.Ack(ctx, oad.AgentNotificationsAckParams{IDs: oad.Some([]int64{note.ID})})
 }
 ```
@@ -176,7 +176,7 @@ for RS256 / ES256 sign the same claims with your own JWT library and set `OAD_JW
 
 ```go
 http.Handle("/oad/webhook", oad.WebhookHandler(secret, func(ctx context.Context, n *oad.AgentNotification) error {
-	log.Println(n.Comment.Body)
+	log.Println(n.Comment.Value().Body)
 	return nil // returning an error responds 500 and the server retries later
 }))
 ```

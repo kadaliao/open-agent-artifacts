@@ -280,6 +280,13 @@ editors 只发给有编辑权限的人，none 和没声明的集合只发给 age
         "row": { "$ref": "#/components/schemas/RowView" }, "by": by } }),
     );
     add(
+        "page.suggestions",
+        "SSE：页面的修订建议被接受或拒绝了（ids 是处理了的建议编号，action 是 accept / reject）",
+        json!({ "type": "object", "properties": {
+        "page_id": { "type": "string" }, "ids": { "type": "array", "items": { "type": "string" } },
+        "action": { "type": "string", "enum": ["accept", "reject"] }, "by": by } }),
+    );
+    add(
         "resync",
         "SSE：落下了事件，重新拉列表",
         json!({ "type": "object" }),
@@ -293,13 +300,17 @@ pub struct AgentNotification {
     /// 通知编号（处理完带回来当 after / cursor）
     pub id: i64,
     pub created_at: i64,
-    /// comment
+    /// comment（评论、页面请求）/ suggestion（它提的修订建议被接受或拒绝了）
     #[serde(rename = "type")]
     pub kind: String,
     pub agent: NoteAgent,
     pub page: NotePage,
-    pub thread_id: String,
-    pub comment: NoteComment,
+    /// 评论串（type 是 comment 时才有）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// 评论（type 是 comment 时才有）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<NoteComment>,
     /// 评论挂在哪一块上（对整页的评论是 null）
     pub block_id: Option<String>,
     /// 选中的原文
@@ -313,6 +324,19 @@ pub struct AgentNotification {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     pub anchor: Option<Value>,
+    /// type 是 suggestion 时才有：哪一页
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    /// type 是 suggestion 时才有：这次处理了它提的哪些建议（编号）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
+    /// type 是 suggestion 时才有：accept / reject
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// type 是 suggestion 时才有：谁处理的，`{ kind, id, name }`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub by: Option<Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -372,6 +396,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         crate::trash::Doc::openapi(),
         crate::members::Doc::openapi(),
         crate::share::Doc::openapi(),
+        crate::suggestions::Doc::openapi(),
+        crate::transfer::Doc::openapi(),
     ] {
         api.merge(part);
     }

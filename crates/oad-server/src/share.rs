@@ -273,6 +273,8 @@ async fn build(
         return artifact_page(s, token, &share, &root, &target, lang, h).await;
     }
     let (doc, _) = core.hub.content(&target.id).await?;
+    // 分享出去的是原文：修订建议按全部拒绝，占位块不显示
+    let doc = oad_markdown::suggest::original(&doc);
     let mut cx = Ctx {
         token: token.to_string(),
         share: share.clone(),

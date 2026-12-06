@@ -141,7 +141,7 @@ Agent 的通知：取 → 处理 → 确认。没确认的断线重连、重启�
 ```go
 for note, err := range agent.Agent.Notifications.Stream(ctx, oad.AgentNotificationsStreamParams{}) {
 	if err != nil { return err }
-	handle(note) // note.Prompt、note.Comment.Body、note.Page……
+	handle(note) // note.Prompt、note.Comment.Value().Body、note.Page……
 	agent.Agent.Notifications.Ack(ctx, oad.AgentNotificationsAckParams{IDs: oad.Some([]int64{note.ID})})
 }
 ```
@@ -176,7 +176,7 @@ token 放在 `#` 后面：不进服务器日志、不进 Referer。`SignJWT` 只
 
 ```go
 http.Handle("/oad/webhook", oad.WebhookHandler(secret, func(ctx context.Context, n *oad.AgentNotification) error {
-	log.Println(n.Comment.Body)
+	log.Println(n.Comment.Value().Body)
 	return nil // 返回错误时回 500，服务器过一会儿重发
 }))
 ```

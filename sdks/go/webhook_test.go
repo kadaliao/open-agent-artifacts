@@ -45,7 +45,7 @@ func TestWebhookHandler(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w.Code
 	}
-	if c := send("POST", `{"id":3,"prompt":"hi","comment":{"id":"c","body":"看看","author":{}}}`, true); c != 204 || got == nil || got.ID != 3 || got.Comment.Body != "看看" {
+	if c := send("POST", `{"id":3,"prompt":"hi","comment":{"id":"c","body":"看看","author":{}}}`, true); c != 204 || got == nil || got.ID != 3 || got.Comment.Value().Body != "看看" {
 		t.Fatalf("code = %d, note = %+v", c, got)
 	}
 	if c := send("POST", `{"id":3}`, false); c != http.StatusUnauthorized {

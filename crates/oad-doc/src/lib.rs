@@ -7,6 +7,7 @@
 mod convert;
 mod edit;
 mod ids;
+pub mod suggest;
 
 pub use ids::{assign_ids, is_block, new_id};
 

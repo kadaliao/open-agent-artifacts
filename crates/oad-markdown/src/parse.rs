@@ -7,9 +7,15 @@
 //! - 只有图片的段落拆成 image 块。
 //! - `<details><summary>标题</summary> … </details>` 是折叠块；`<br>` 单独一行是空段落。
 //! - 不认的 HTML 当文字留着，不渲染。
+//! - 修订建议：行内的 CriticMarkup `{++…++}[^s:<id>]` / `{--…--}[^s:<id>]`（见 [`crate::critic`]）；
+//!   块前单独一行 `<?suggest insert s:<id>?>` 给紧跟的那一块加整块建议，列表项里写在最后一行的给这一项。
+//! - 单独一行 `<?pending 这一节要写什么?>` 是占位块。
+use crate::critic::{ESC, critic};
 use crate::node::{Mark, Node, merge_texts, sort_marks};
+use crate::suggest::{PENDING, SUGGESTION};
 use comrak::nodes::{AlertType, ListType, NodeValue};
 use comrak::{Arena, Options, parse_document};
+use serde_json::{Map, Value};
 
 pub fn options() -> Options<'static> {
     let mut o = Options::default();
@@ -23,6 +29,8 @@ pub fn options() -> Options<'static> {
     e.highlight = true;
     e.cjk_friendly_emphasis = true;
     o.parse.relaxed_tasklist_matching = true;
+    // 转义的字单独成节点：`\{++` 这种写法不当成建议的开头
+    o.parse.escaped_char_spans = true;
     o.render.sourcepos = true;
     o
 }
@@ -78,6 +86,49 @@ fn html_text(node: N) -> Option<String> {
     }
 }
 
+/// 建议编号：字母数字、`_`、`-`，最长 64。
+pub(crate) fn valid_sid(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// `<?suggest insert s:<id>?>` / `<?suggest delete?>` → 整块建议的属性（`{ kind, id? }`）。
+fn suggest_marker(h: &str) -> Option<Value> {
+    let t = h.trim();
+    let body = t.strip_prefix("<?suggest")?.strip_suffix("?>")?;
+    if body.contains('\n') || !body.starts_with([' ', '\t']) {
+        return None;
+    }
+    let mut parts = body.split_whitespace();
+    let kind = parts.next()?;
+    if kind != "insert" && kind != "delete" {
+        return None;
+    }
+    let mut v = Map::new();
+    if let Some(p) = parts.next() {
+        let id = p.strip_prefix("s:").filter(|id| valid_sid(id))?;
+        v.insert("id".into(), id.into());
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    v.insert("kind".into(), kind.into());
+    Some(Value::Object(v))
+}
+
+/// `<?pending 这一节要写什么?>` → 占位块。
+fn pending_marker(h: &str) -> Option<Node> {
+    let t = h.trim();
+    let body = t.strip_prefix("<?pending")?.strip_suffix("?>")?;
+    if !body.is_empty() && !body.starts_with([' ', '\t', '\n']) {
+        return None;
+    }
+    let intent = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(Node::new(PENDING).with("intent", unescape_html(&intent)))
+}
+
 impl<'s> Cx<'s> {
     /// 节点在原文里的那几行（去掉开头的列偏移）。
     fn source(&self, from: N, to: N) -> String {
@@ -98,35 +149,69 @@ impl<'s> Cx<'s> {
     }
 
     fn blocks(&self, parent: N) -> Vec<Node> {
-        let kids: Vec<N> = parent.children().collect();
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < kids.len() {
-            // <details> … </details>：找到配对的结束块，中间的原文去掉标签后再解析一遍
-            if let Some(h) = html_text(kids[i])
-                && h.trim_start().to_ascii_lowercase().starts_with("<details")
-            {
-                let mut depth = 0i32;
-                let mut j = i;
-                loop {
-                    if let Some(t) = html_text(kids[j]) {
-                        let low = t.to_ascii_lowercase();
-                        depth += low.matches("<details").count() as i32;
-                        depth -= low.matches("</details>").count() as i32;
-                    }
-                    if depth <= 0 || j + 1 == kids.len() {
-                        break;
-                    }
-                    j += 1;
-                }
-                out.push(details(&self.source(kids[i], kids[j])));
-                i = j + 1;
-                continue;
-            }
-            out.extend(self.block(kids[i]));
-            i += 1;
+        let (mut out, tail) = self.blocks_with_tail(parent);
+        // 最后多出来一行建议标记、后面没有块：当文字
+        if let Some((raw, _)) = tail {
+            out.push(Node::new("paragraph").children(hard_lines(&raw)));
         }
         out
+    }
+
+    /// 子块；最后一行是建议标记（后面没有块）时另外返回（列表项用它给这一项加建议）。
+    fn blocks_with_tail(&self, parent: N) -> (Vec<Node>, Option<(String, Value)>) {
+        let kids: Vec<N> = parent.children().collect();
+        let mut out = Vec::new();
+        let mut mark: Option<(String, Value)> = None;
+        let mut i = 0;
+        while i < kids.len() {
+            if let Some(h) = html_text(kids[i])
+                && let Some(v) = suggest_marker(&h)
+            {
+                // 连着两行标记：前一行当文字
+                if let Some((raw, _)) = mark.take() {
+                    out.push(Node::new("paragraph").children(hard_lines(&raw)));
+                }
+                mark = Some((h.trim().to_string(), v));
+                i += 1;
+                continue;
+            }
+            let start = out.len();
+            self.block_at(&kids, &mut i, &mut out);
+            if let Some((_, v)) = mark.take() {
+                for n in &mut out[start..] {
+                    n.attrs.insert(SUGGESTION.into(), v.clone());
+                }
+            }
+        }
+        (out, mark)
+    }
+
+    /// kids[*i] 开始的一块（`<details>` 可能占好几个），写进 out，*i 移到下一块。
+    fn block_at(&self, kids: &[N], i: &mut usize, out: &mut Vec<Node>) {
+        let at = *i;
+        // <details> … </details>：找到配对的结束块，中间的原文去掉标签后再解析一遍
+        if let Some(h) = html_text(kids[at])
+            && h.trim_start().to_ascii_lowercase().starts_with("<details")
+        {
+            let mut depth = 0i32;
+            let mut j = at;
+            loop {
+                if let Some(t) = html_text(kids[j]) {
+                    let low = t.to_ascii_lowercase();
+                    depth += low.matches("<details").count() as i32;
+                    depth -= low.matches("</details>").count() as i32;
+                }
+                if depth <= 0 || j + 1 == kids.len() {
+                    break;
+                }
+                j += 1;
+            }
+            out.push(details(&self.source(kids[at], kids[j])));
+            *i = j + 1;
+            return;
+        }
+        out.extend(self.block(kids[at]));
+        *i = at + 1;
     }
 
     fn block(&self, n: N) -> Vec<Node> {
@@ -151,17 +236,22 @@ impl<'s> Cx<'s> {
                             NodeValue::TaskItem(t) => t.symbol.is_some_and(|c| c != ' '),
                             _ => false,
                         };
-                        let mut body = self.blocks(item);
+                        // 这一项最后一行的建议标记是给这一项的
+                        let (mut body, tail) = self.blocks_with_tail(item);
                         if body.is_empty() || body[0].ty != "paragraph" {
                             body.insert(0, Node::new("paragraph"));
                         }
-                        if task {
+                        let mut it = if task {
                             Node::new("taskItem")
                                 .with("checked", checked)
                                 .children(body)
                         } else {
                             Node::new("listItem").children(body)
+                        };
+                        if let Some((_, v)) = tail {
+                            it.attrs.insert(SUGGESTION.into(), v);
                         }
+                        it
                     })
                     .collect();
                 let list = if task {
@@ -235,6 +325,9 @@ impl<'s> Cx<'s> {
                 vec![Node::new("table").children(rows)]
             }
             NodeValue::HtmlBlock(h) => {
+                if let Some(p) = pending_marker(&h.literal) {
+                    return vec![p];
+                }
                 let t = h.literal.trim();
                 if matches!(t.to_ascii_lowercase().as_str(), "<br>" | "<br/>" | "<br />") {
                     vec![Node::new("paragraph")]
@@ -268,7 +361,7 @@ impl<'s> Cx<'s> {
         // 图片拆出来当块，前后的文字各自成段
         let mut out = Vec::new();
         let mut cur: Vec<Node> = Vec::new();
-        for k in inline_children(n, &[]) {
+        for k in critic(inline_children(n, &[])) {
             if k.ty == "image" {
                 flush(&mut cur, &mut out);
                 out.push(k);
@@ -379,7 +472,7 @@ fn plain(n: N) -> String {
 
 /// 只能放行内内容的地方（标题、表格）：图片退成文字。
 fn inline_only(n: N) -> Vec<Node> {
-    let v = inline_children(n, &[])
+    let v = critic(inline_children(n, &[]))
         .into_iter()
         .map(|k| {
             if k.ty == "image" {
@@ -500,6 +593,8 @@ fn inline(n: N, marks: &[Mark]) -> Vec<Node> {
         NodeValue::FootnoteReference(f) => {
             vec![Node::text(format!("[^{}]", f.name), marks.to_vec())]
         }
+        // 转义的字：先带一个内部标记（建议的写法不认它们），critic 之后去掉
+        NodeValue::Escaped => inline_children(n, &with_mark(marks, Mark::new(ESC))),
         _ => inline_children(n, marks),
     }
 }

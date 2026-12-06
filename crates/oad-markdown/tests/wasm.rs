@@ -28,6 +28,9 @@ const SNIPPETS: &[&str] = &[
     "<script>alert(1)</script>",
     "[点我](javascript:alert(1)) 和 [好的](https://a.com \"标\\\"题\")",
     "![图](/api/v1/files/abc123/a.png) [页](/p/xyz) [锚](#a)",
+    "改成 {--蓝--}[^s:s1]{++红++}[^s:s1] 的，\\{++不是建议++}",
+    "<?suggest insert s:s2?>\n新的一段\n\n- a\n  <?suggest delete s:s3?>\n",
+    "<?pending 背景：为什么要做?>\n",
 ];
 
 fn corpus() -> Vec<String> {

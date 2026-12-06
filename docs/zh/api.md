@@ -46,7 +46,8 @@ WebSocket（`/api/v1/sync/{page}`）在浏览器里带不了请求头，用 cook
 | `not_found` | 404 | 没有（没权限看的也当没有） |
 | `conflict` | 409 | 冲突（名字重复、邮箱注册过） |
 | `gone` | 410 | 有过、现在失效了（邀请过期 / 撤销） |
-| `too_large` | 413 | 上传太大 |
+| `too_large` | 413 | 上传、导入的文件太大 |
+| `invalid_document` | 400 | 导入的文件读不了（坏的 docx、不是 UTF-8 的 Markdown） |
 | `too_many_requests` | 429 | 请求太多（带 `Retry-After`） |
 | `bad_gateway` | 502 | 去外部网站取东西失败（链接预览） |
 | `internal` | 500 | 服务器出错 |
@@ -93,10 +94,43 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/jso
 > 2. **拿到就能打开**：拿到这段 HTML（或签名地址）的任何人，在有效期内不登录也能打开里面的图片和文件。文档不该外泄的场景把有效期调短；
 >    要长期公开的内容用分享链接。
 
+## 修订建议
+
+Agent 用 `edit_page` / `rewrite_page` 的 `mode: "suggest"` 提的改动是修订建议（写法见 [Markdown](markdown.md#修订建议)）。处理它们：
+
+| 方法 路径 | 说明 |
+| --- | --- |
+| `GET /pages/{id}/suggestions` | `[{ id, author, created_at, inserted, deleted, blocks }]`，一次改动一组，按在文档里出现的先后排。`inserted` / `deleted` 是文字摘要（各最多 200 字），`blocks` 是涉及的顶层块 |
+| `POST /pages/{id}/suggestions/{sid}/accept` | 接受一组：插入的字留下，删除的字和块去掉。返回 `{ ids, action }`；编号不存在 404 |
+| `POST /pages/{id}/suggestions/{sid}/reject` | 拒绝一组：反过来 |
+| `POST /pages/{id}/suggestions/resolve` | `{ "action": "accept" \| "reject", "author": "<人或 Agent 的 id>" }`：全部（或某个作者的）一起处理，返回处理了的 `ids` |
+
+- 要能编辑这一页（编辑成员，或者写权限的 Agent）。接受、拒绝是服务器上的一次正常编辑：网页上实时看到，进历史版本。
+- 处理以后发 SSE `page.suggestions { page_id, ids, action, by }`；建议是 Agent 提的，给它发一条 `type: "suggestion"` 的通知（见 [Agent](agents.md#通知)）。
+
+## 导入导出
+
+```sh
+# 导出：md / html / docx，附件下载，文件名用标题
+curl -OJ -H "Authorization: Bearer $TOKEN" "https://docs.example.com/api/v1/pages/$PAGE/export?format=docx"
+# 导入 Markdown 或 Word，建出一个新文档（返回页面，同新建页面）
+curl -H "Authorization: Bearer $TOKEN" --data-binary @报告.docx \
+  "https://docs.example.com/api/v1/workspaces/$WS/import?filename=报告.docx&parent_id=$PARENT"
+```
+
+- `GET /pages/{id}/export?format=md|html|docx`（默认 md）：导出的是原文（修订建议按全部拒绝，占位块跳过），本站的图片、文件、页面地址拼成
+  绝对地址（`OAD_PUBLIC_URL`，没配用请求的域名）。`md` 第一行是 `# 标题`；`html` 是带内联样式的独立文件；`docx` 由服务器生成（标题、段落、
+  粗斜体删除线代码链接、列表和待办、引用、代码块、表格、图片、分割线），图片从存储里取（取不到的写成链接），内嵌的数据库视图导出成表格（最多 1000 行）。
+  `Content-Disposition` 里中文文件名用 `filename*`。
+- `POST /workspaces/{ws}/import?parent_id=&title=&filename=`：请求体是文件本身（`text/markdown` 或 docx 的 Content-Type，认不出按 `filename` 的扩展名），
+  也可以是 multipart 的 `file` 字段。不给 `title` 时用文档里的标题（Word 的 Title 样式、最前面的一级标题，取出来以后不留在正文里），再没有用文件名。
+  Word 里的图片存成这一页的附件。最大 20 MB，超了 413 `too_large`；读不了 400 `invalid_document`。
+- PDF：网页的打印视图（“更多 → 导出 PDF”），服务器不生成。
+
 ## 实时事件和 webhook
 
 - 工作区的实时事件：`GET /workspaces/{ws}/events`（SSE）。事件名和数据写在 OpenAPI 的 `webhooks` 里：`page.created`、`page.updated`、`page.moved`、
-  `page.deleted`、`page.purged`、`db.changed`（收到后 `rows?since=`）、`db.schema`、`comment.*`、`thread.updated`、`notification`、`workspace.updated`；
+  `page.deleted`、`page.purged`、`db.changed`（收到后 `rows?since=`）、`db.schema`、`comment.*`、`thread.updated`、`page.suggestions`、`notification`、`workspace.updated`；
   落下了事件时收到 `resync`，重新拉一遍。
 - 协同编辑：`/api/v1/sync/{page}`，标准的 y-websocket 协议。
 - Agent 的 webhook：POST 到 Agent 设的地址，正文是 `AgentNotification`，头 `X-OAD-Timestamp`、`X-OAD-Signature: sha256=<hex(HMAC-SHA256(secret, "<timestamp>.<body>"))>`、

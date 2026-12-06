@@ -315,6 +315,24 @@ pub struct EditOp {
     pub markdown: Option<String>,
 }
 
+/// 直接改，还是提修订建议。
+#[derive(Deserialize, schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Edit,
+    Suggest,
+}
+
+impl From<Mode> for oad_core::EditMode {
+    fn from(m: Mode) -> Self {
+        match m {
+            Mode::Edit => oad_core::EditMode::Edit,
+            Mode::Suggest => oad_core::EditMode::Suggest,
+        }
+    }
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct EditArgs {
     pub page_id: String,
@@ -322,6 +340,8 @@ pub struct EditArgs {
     pub base: Option<String>,
     /// 依次执行的操作；一步出错就都不改。
     pub ops: Vec<EditOp>,
+    /// edit（默认）直接改；suggest 把改动写成修订建议，人接受了才生效（同一块一次只能改一步）。
+    pub mode: Option<Mode>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -333,6 +353,8 @@ pub struct RewriteArgs {
     pub markdown: String,
     /// 顺便改标题。
     pub title: Option<String>,
+    /// edit（默认）直接改；suggest 按块对齐后把改动写成修订建议，人接受了才生效。
+    pub mode: Option<Mode>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -458,7 +480,7 @@ pub struct DbUpdateArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct GuideArgs {
-    /// pages（默认）：怎么写页面；capabilities：能力列表和 oaa.d.ts。
+    /// pages（默认）：怎么写作品页面；capabilities：能力列表和 oaa.d.ts；docs：文档的修订建议和占位块。
     pub topic: Option<String>,
 }
 
@@ -798,7 +820,8 @@ impl OadMcp {
         description = "按块改页面。ops 依次执行、一次提交（一步出错就都不改）：\
 replace{block, markdown} 换掉一块（markdown 可以是多块）；insert_after{block, markdown} / insert_before{block, markdown} 插入；\
 append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 ⟦⟧ 中的编号，只能是顶层块：改列表、表格里的一项就把整个列表 / 表格的新 Markdown 给出来。\
-一定带上 read_page 给的 base。返回每一步涉及的块编号和新的 base（接着改就用新的）。"
+一定带上 read_page 给的 base。返回每一步涉及的块编号和新的 base（接着改就用新的）。\
+mode: \"suggest\" 时改动写成修订建议（换掉的字划掉、新字标成插入，delete 只标删除），人在网页上接受了才生效，返回建议编号。"
     )]
     async fn edit_page(
         &self,
@@ -852,13 +875,25 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
             })
             .collect();
         let refs: Vec<Option<String>> = ops.iter().map(|o| o.block().map(str::to_string)).collect();
-        let results = tri!(lang, self.core.edit_blocks(&id, &who, base, ops).await);
+        let mode = a.mode.unwrap_or_default();
+        let (results, sid) = tri!(
+            lang,
+            self.core
+                .edit_blocks_mode(&id, &who, base, ops, mode.into())
+                .await
+        );
         let base = self.new_base(&id, &who).await;
-        ok(render_edit(lang, &kinds, &refs, &results, &base))
+        let mut out = render_edit(lang, &kinds, &refs, &results, &base);
+        if mode == Mode::Suggest {
+            out.push('\n');
+            out.push_str(&render_suggested(lang, sid.as_deref()));
+        }
+        ok(out)
     }
 
     #[tool(
-        description = "整页换成新的 Markdown（大改时用；小改用 edit_page）。没变的块沿用编号，挂在上面的评论还在。带上 read_page 给的 base。可以顺便改标题。"
+        description = "整页换成新的 Markdown（大改时用；小改用 edit_page）。没变的块沿用编号，挂在上面的评论还在。带上 read_page 给的 base。可以顺便改标题。\
+mode: \"suggest\" 时按块对齐，把改动写成修订建议，返回建议编号。"
     )]
     async fn rewrite_page(
         &self,
@@ -868,12 +903,16 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
         let (who, lang) = who!(self, parts);
         let id = bid(&a.page_id);
         let base = tri!(lang, unb64(a.base.as_deref()));
-        tri!(
-            lang,
-            self.core
-                .set_content(&id, &who, oad_markdown::parse(&a.markdown), base)
-                .await
-        );
+        let doc = oad_markdown::parse(&a.markdown);
+        let suggested = if a.mode == Some(Mode::Suggest) {
+            Some(tri!(
+                lang,
+                self.core.suggest_content(&id, &who, doc, base).await
+            ))
+        } else {
+            tri!(lang, self.core.set_content(&id, &who, doc, base).await);
+            None
+        };
         if let Some(t) = a.title {
             let patch = PagePatch {
                 title: Some(t),
@@ -882,12 +921,17 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
             tri!(lang, self.core.update_page(&id, &who, patch).await);
         }
         let (doc, version) = tri!(lang, self.core.content(&id, &who).await);
-        ok(tr!(
+        let mut out = tr!(
             lang,
             "已重写，现在共 {n} 块。\nbase: {base}",
             n = doc.content.len(),
             base = b64(&version)
-        ))
+        );
+        if let Some(sid) = suggested {
+            out.push('\n');
+            out.push_str(&render_suggested(lang, sid.as_deref()));
+        }
+        ok(out)
     }
 
     #[tool(
@@ -1171,7 +1215,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "作品（artifact，团队作品库里的网页）怎么写：页面要求、沙箱里不能用什么、能从哪些 CDN 加载、运行时 window.oaa、发布和改版的规则，带一个完整的例子。第一次写作品前先读。topic: \"capabilities\" 给出能力列表和 oaa.d.ts。"
+        description = "作品（artifact，团队作品库里的网页）怎么写：页面要求、沙箱里不能用什么、能从哪些 CDN 加载、运行时 window.oaa、发布和改版的规则，带一个完整的例子。第一次写作品前先读。topic: \"capabilities\" 给出能力列表和 oaa.d.ts；topic: \"docs\" 讲文档（页面）的建议模式和占位块。"
     )]
     async fn artifact_guide(
         &self,
@@ -1189,7 +1233,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
             Some(g) => ok(g.to_string()),
             None => fail(
                 lang,
-                CoreError::BadRequest("topic 只能是 pages 或 capabilities".into()),
+                CoreError::BadRequest("topic 只能是 pages、capabilities 或 docs".into()),
             ),
         }
     }

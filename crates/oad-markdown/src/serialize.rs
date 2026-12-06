@@ -4,7 +4,11 @@
 //! - mark 的开头不能紧跟空白、结尾不能紧挨空白（`** 加粗**` 不算加粗），所以空白挪到 mark 外面；
 //! - 按 CommonMark 的左右侧规则算不成立的位置（比如 `**foo.**bar`），改用 HTML 标签（`<strong>`），parse.rs 认这些标签；
 //! - 只在会被误认的地方转义，比如 `_` 只在词边上转义，`~` `$` 只在一段里出现两个以上时转义。
+//!
+//! 修订建议写成 CriticMarkup（`{++…++}[^s:<id>]`，在最外层，空白也留在里面）；整块建议写成块前一行
+//! `<?suggest insert s:<id>?>`（列表项写在这一项的最后一行）；占位块写成 `<?pending 要写什么?>`。
 use crate::node::{Mark, Node, sort_marks};
+use crate::suggest::{self, PENDING, SUGGESTION};
 
 pub fn serialize(doc: &Node) -> String {
     let mut s = blocks(&doc.content, Ctx::default());
@@ -40,7 +44,7 @@ fn blocks(nodes: &[Node], cx: Ctx) -> String {
         let same_list = prev.is_some_and(|p| family(&p.ty) != 0 && family(&p.ty) == family(&n.ty));
         alt = if same_list { !alt } else { false };
         let s = if is_list(&n.ty) {
-            list(n, cx, alt)
+            with_marker(n, list(n, cx, alt))
         } else {
             block(n, cx)
         };
@@ -81,7 +85,37 @@ fn prefix_lines(s: &str, first: &str, rest: &str, empty: &str) -> String {
         .join("\n")
 }
 
+/// 整块建议的标记行：`<?suggest insert s:<id>?>`。
+fn suggest_line(n: &Node) -> Option<String> {
+    let s = n.attrs.get(SUGGESTION)?;
+    let kind = s
+        .get("kind")?
+        .as_str()
+        .filter(|k| *k == "insert" || *k == "delete")?;
+    Some(
+        match s
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|id| crate::parse::valid_sid(id))
+        {
+            Some(id) => format!("<?suggest {kind} s:{id}?>"),
+            None => format!("<?suggest {kind}?>"),
+        },
+    )
+}
+
+fn with_marker(n: &Node, body: String) -> String {
+    match suggest_line(n) {
+        Some(m) => format!("{m}\n{body}"),
+        None => body,
+    }
+}
+
 fn block(n: &Node, cx: Ctx) -> String {
+    with_marker(n, block_body(n, cx))
+}
+
+fn block_body(n: &Node, cx: Ctx) -> String {
     match n.ty.as_str() {
         "paragraph" => {
             if n.content.is_empty() {
@@ -135,6 +169,19 @@ fn block(n: &Node, cx: Ctx) -> String {
             "$$\n{}\n$$",
             n.attr_str("latex").unwrap_or("").trim_matches('\n')
         ),
+        PENDING => {
+            let intent = n
+                .attr_str("intent")
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if intent.is_empty() {
+                "<?pending?>".into()
+            } else {
+                format!("<?pending {}?>", html_escape(&intent))
+            }
+        }
         "horizontalRule" => "---".into(),
         "image" => image(n),
         "embed" => {
@@ -209,13 +256,26 @@ fn list(n: &Node, cx: Ctx, alt: bool) -> String {
                 }
             }
             body.push_str(&if is_list(&c.ty) {
-                list(c, cx, false)
+                with_marker(c, list(c, cx, false))
             } else {
                 block(c, cx)
             });
         }
         if body == "<br>" {
             body.clear();
+        }
+        // 这一项的整块建议：写在这一项的最后一行（写在开头会被当成第一段的）
+        if let Some(m) = suggest_line(item) {
+            let after_para = item.content.last().is_none_or(|c| c.ty == "paragraph");
+            if !after_para {
+                loose = true;
+            }
+            body.push_str(if body.is_empty() || after_para {
+                "\n"
+            } else {
+                "\n\n"
+            });
+            body.push_str(&m);
         }
         let indent = " ".repeat(marker.len());
         items.push(prefix_lines(
@@ -525,14 +585,21 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
     let mut eff: Vec<Vec<Mark>> = Vec::with_capacity(pieces.len());
     for i in 0..pieces.len() {
         let m = &orig[i];
+        // 建议的标记例外：空白也要留在里面（不然拒绝、接受以后多出或少了空格）
         let e = match ws_flags[i] {
             -1 => {
                 let prev = if i > 0 { eff[i - 1].clone() } else { vec![] };
-                m.iter().filter(|x| prev.contains(x)).cloned().collect()
+                m.iter()
+                    .filter(|x| prev.contains(x) || suggest::is_mark(&x.ty))
+                    .cloned()
+                    .collect()
             }
             1 => {
                 let next = orig.get(i + 1).cloned().unwrap_or_default();
-                m.iter().filter(|x| next.contains(x)).cloned().collect()
+                m.iter()
+                    .filter(|x| next.contains(x) || suggest::is_mark(&x.ty))
+                    .cloned()
+                    .collect()
             }
             _ => {
                 if matches!(pieces[i].kind, Kind::Break) && !cx.inline_br {
@@ -624,7 +691,7 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
         .map(|id| {
             let ty = opens[id].ty.as_str();
             if md_delims(ty).is_none() {
-                return ty != "link";
+                return ty != "link" && !suggest::is_mark(ty);
             }
             let (o, c) = (open_at[id], close_of[id]);
             all_html
@@ -675,11 +742,20 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
         prev: None,
     };
     let mut out = String::new();
+    // 刚写完建议的结尾 `]`：后面紧跟的 `(` 要转义，不然和 `[^s:…]` 连成链接（`[` 本来就转义）
+    let mut after_critic = false;
     for t in &toks {
+        let was_after = std::mem::take(&mut after_critic);
         match t {
             Tok::Open(id) => {
                 let m = &opens[*id];
-                if m.ty == "link" {
+                if suggest::is_mark(&m.ty) {
+                    out.push_str(if m.ty == suggest::INSERT {
+                        "{++"
+                    } else {
+                        "{--"
+                    });
+                } else if m.ty == "link" {
                     out.push('[');
                 } else if use_html[*id] {
                     out.push_str(&format!("<{}>", html_tag(&m.ty)));
@@ -690,7 +766,19 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
             }
             Tok::Close(id) => {
                 let m = &opens[*id];
-                if m.ty == "link" {
+                if suggest::is_mark(&m.ty) {
+                    out.push_str(if m.ty == suggest::INSERT {
+                        "++}"
+                    } else {
+                        "--}"
+                    });
+                    if let Some(sid) = m.attr_str("id").filter(|i| crate::parse::valid_sid(i)) {
+                        out.push_str("[^s:");
+                        out.push_str(sid);
+                        out.push(']');
+                        after_critic = true;
+                    }
+                } else if m.ty == "link" {
                     out.push_str(&link_tail(m));
                 } else if use_html[*id] {
                     out.push_str(&format!("</{}>", html_tag(&m.ty)));
@@ -701,6 +789,9 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
             Tok::Piece(i) => match &pieces[*i].kind {
                 Kind::Text(s) => {
                     let s = if esc.line_start { s.trim_start() } else { s };
+                    if was_after && s.starts_with('(') {
+                        out.push('\\');
+                    }
                     out.push_str(&escape_text(s, &mut esc));
                 }
                 Kind::Code(s) => {
@@ -737,7 +828,17 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
     // 解析回来应该得到的行内节点（空白挪动、行首行尾空白去掉以后）
     let mut expected: Vec<Node> = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
-        let mut m = eff[i].clone();
+        // Markdown 里的建议只有编号
+        let mut m: Vec<Mark> = eff[i]
+            .iter()
+            .map(|x| {
+                if suggest::is_mark(&x.ty) {
+                    suggest::id_only(x)
+                } else {
+                    x.clone()
+                }
+            })
+            .collect();
         match &p.kind {
             Kind::Text(t) => expected.push(Node::text(t.clone(), m)),
             Kind::Code(t) => {
@@ -754,7 +855,7 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
     let used_md = opens
         .iter()
         .enumerate()
-        .any(|(i, m)| md_delims(&m.ty).is_some() && !use_html[i]);
+        .any(|(i, m)| (md_delims(&m.ty).is_some() && !use_html[i]) || suggest::is_mark(&m.ty));
     (out.trim_end().to_string(), expected, used_md)
 }
 
@@ -765,8 +866,12 @@ pub(crate) fn tidy_lines(nodes: Vec<Node>) -> Vec<Node> {
     for i in 0..n {
         let start = i == 0 || v[i - 1].ty == "hardBreak";
         let end = i + 1 == n || v[i + 1].ty == "hardBreak";
-        let code = v[i].marks.iter().any(|m| m.ty == "code");
-        if let (Some(t), false) = (v[i].text.as_mut(), code) {
+        // 行内代码和建议里的空白写得出来，不去掉
+        let keep = v[i]
+            .marks
+            .iter()
+            .any(|m| m.ty == "code" || suggest::is_mark(&m.ty));
+        if let (Some(t), false) = (v[i].text.as_mut(), keep) {
             if start {
                 *t = t.trim_start().to_string();
             }
@@ -831,6 +936,9 @@ fn escape_text(s: &str, e: &mut Esc) -> String {
         let at_start = e.line_start && i == 0;
         let esc = match c {
             '\\' | '*' | '`' | '[' | ']' => true,
+            // 别被当成建议的开头、结尾（`{++` `{--` `++}` `--}`）
+            '{' => matches!(next, Some('+' | '-')) && chars.get(i + 2).copied() == next,
+            '}' => matches!(prev, Some('+' | '-')),
             '_' => {
                 !(prev.is_some_and(char::is_alphanumeric)
                     && next.is_some_and(char::is_alphanumeric))

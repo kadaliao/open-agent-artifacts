@@ -91,7 +91,7 @@ async fn agent_stream_reconnects_with_last_event_id() {
     .unwrap();
     assert_eq!(got[0].name, "notification");
     assert_eq!(got[0].id.as_deref(), Some("1"));
-    assert_eq!(got[0].data.comment.body, "@bot 一");
+    assert_eq!(got[0].data.comment.as_ref().unwrap().body, "@bot 一");
     assert_eq!(got[1].data.id, 2);
     let conns = seen.conns.lock().unwrap().clone();
     assert_eq!(conns[0].0, None);

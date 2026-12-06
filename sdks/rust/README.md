@@ -174,8 +174,8 @@ let bot = oad::Client::builder().base_url(url).token(agent_token).build()?;
 let mut notes = bot.agent().notifications().stream().await?;   // replays unacknowledged ones first
 while let Some(ev) = notes.try_next().await? {
     let n = ev.data;                                           // AgentNotification
-    println!("{} on \"{}\": {}", n.comment.body, n.page.title, n.prompt);
-    // ...do the work, reply with bot.threads().reply(&n.thread_id, ...)
+    println!("[{}] {}: {}", n.r#type, n.page.title, n.prompt);    // type: comment / suggestion
+    // ...do the work, reply with bot.threads().reply(n.thread_id.as_deref().unwrap_or_default(), ...)
     bot.agent().notifications().ack(Ack { upto: n.id.into(), ..Default::default() }).await?;
 }
 ```

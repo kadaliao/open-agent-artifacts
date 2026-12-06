@@ -1054,6 +1054,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导出一页（附件下载，文件名用标题）。看到的是原文：修订建议按全部拒绝，占位块跳过；本站的相对地址（图片、文件、页面）
+         *     拼成绝对地址。`docx` 是服务器生成的 Word：图片从存储里取（取不到的写成链接），内嵌的数据库视图导出成表格（最多 1000 行）。
+         */
+        get: operations["export_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{id}/share": {
         parameters: {
             query?: never;
@@ -1074,6 +1094,77 @@ export interface paths {
          * @description 关掉分享，链接马上失效。
          */
         delete: operations["del_share"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{id}/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 页面里的建议（一次改动一组），按在文档里第一次出现的位置排。 */
+        get: operations["list_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{id}/suggestions/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 全部（或某个人、某个 agent 提的全部）建议一起接受或拒绝，一次编辑。返回处理了哪些编号。 */
+        post: operations["resolve_suggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{id}/suggestions/{sid}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 接受一组建议：插入的字留下、删除的字和块去掉。是一次正常的编辑（网页上实时看到，进历史）；
+         *     发 SSE `page.suggestions`，建议是 agent 提的就给它发一条 `suggestion` 通知。要能编辑这一页。
+         */
+        post: operations["accept_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{id}/suggestions/{sid}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 拒绝一组建议：插入的字和块去掉、删除的字留下。其他同接受。 */
+        post: operations["reject_suggestion"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1406,6 +1497,27 @@ export interface paths {
          * @description 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
          */
         post: operations["upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 导入 Markdown 或 Word，建出一个新文档，返回页面（同新建页面）。请求体是文件本身（按 Content-Type 认格式，
+         *     认不出按 `filename` 的扩展名），也可以是 multipart 的 `file` 字段。Word 里的图片存成这一页的附件。
+         *     最大 20 MB（超了 413 `too_large`）；读不了 400 `invalid_document`。
+         */
+        post: operations["import_page"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1839,6 +1951,23 @@ export interface webhooks {
         patch?: never;
         trace?: never;
     };
+    "page.suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** SSE：页面的修订建议被接受或拒绝了（ids 是处理了的建议编号，action 是 accept / reject） */
+        post: operations["page_suggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "page.updated": {
         parameters: {
             query?: never;
@@ -1969,13 +2098,17 @@ export interface components {
         };
         /** @description Agent 收到的一条通知（webhook 的正文；长轮询 / SSE 取到的也是这样）。 */
         AgentNotification: {
+            /** @description type 是 suggestion 时才有：accept / reject */
+            action?: string | null;
             agent: components["schemas"]["NoteAgent"];
             /** @description 评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null */
             anchor?: Record<string, unknown> | null;
             artifact?: components["schemas"]["NoteArtifact"] | null;
             /** @description 评论挂在哪一块上（对整页的评论是 null） */
             block_id?: string | null;
-            comment: components["schemas"]["NoteComment"];
+            /** @description type 是 suggestion 时才有：谁处理的，`{ kind, id, name }` */
+            by?: Record<string, unknown> | null;
+            comment?: components["schemas"]["NoteComment"] | null;
             /** Format: int64 */
             created_at: number;
             /**
@@ -1983,13 +2116,18 @@ export interface components {
              * @description 通知编号（处理完带回来当 after / cursor）
              */
             id: number;
+            /** @description type 是 suggestion 时才有：这次处理了它提的哪些建议（编号） */
+            ids?: string[] | null;
             page: components["schemas"]["NotePage"];
+            /** @description type 是 suggestion 时才有：哪一页 */
+            page_id?: string | null;
             /** @description 一段可以直接当消息发给 Agent 的话（按 Agent 的语言） */
             prompt: string;
             /** @description 选中的原文 */
             quote?: string | null;
-            thread_id: string;
-            /** @description comment */
+            /** @description 评论串（type 是 comment 时才有） */
+            thread_id?: string | null;
+            /** @description comment（评论、页面请求）/ suggestion（它提的修订建议被接受或拒绝了） */
             type: string;
         };
         /** @description Agent 列表里的一项：加上没处理的通知数和最近的 webhook 错误。 */
@@ -2470,6 +2608,11 @@ export interface components {
             /** @description 给人看的原因 */
             message: string;
         };
+        /**
+         * @description 导出格式。
+         * @enum {string}
+         */
+        ExportFormat: "md" | "html" | "docx";
         /** @description 服务器这边配没配的功能。 */
         Features: {
             /** @description 配了模型（`OAD_LLM_*`），`sample` 能用 */
@@ -2917,6 +3060,18 @@ export interface components {
             body: string;
             notify?: components["schemas"]["Notify"] | null;
         };
+        /** @description 一起处理。 */
+        ResolveAll: {
+            action: components["schemas"]["SuggestAction"];
+            /** @description 只处理这个人或 agent（编号）提的；不给是全部 */
+            author?: string | null;
+        };
+        /** @description 处理了哪些建议。 */
+        Resolved: {
+            action: components["schemas"]["SuggestAction"];
+            /** @description 处理了的建议编号（没有要处理的是空的） */
+            ids: string[];
+        };
         RestoreArtifactBody: {
             /**
              * Format: int64
@@ -3125,6 +3280,29 @@ export interface components {
             updated_by?: components["schemas"]["AuthorRef"] | null;
             /** @description 任意 JSON */
             value: Record<string, unknown>;
+        };
+        /**
+         * @description 接受还是拒绝。
+         * @enum {string}
+         */
+        SuggestAction: "accept" | "reject";
+        /** @description 一组建议（同一次改动）。 */
+        SuggestionView: {
+            /** @description 提建议的人或 agent：`{ id, name, kind }` */
+            author: components["schemas"]["AuthorRef"];
+            /** @description 涉及的顶层块编号 */
+            blocks: string[];
+            /**
+             * Format: int64
+             * @description 毫秒时间戳
+             */
+            created_at: number;
+            /** @description 删除的字（同上） */
+            deleted: string;
+            /** @description 建议编号（`s` 开头） */
+            id: string;
+            /** @description 插入的字（最多 200 字；不连着的几处用“ … ”隔开） */
+            inserted: string;
         };
         /** @description 一处替换：`old_text` 在当时的文件里要恰好出现一次。 */
         TextEdit: {
@@ -7972,6 +8150,80 @@ export interface operations {
             };
         };
     };
+    export_page: {
+        parameters: {
+            query?: {
+                /** @description md（默认）/ html / docx */
+                format?: components["schemas"]["ExportFormat"];
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件 */
+            200: {
+                headers: {
+                    /** @description attachment; filename="<ASCII 名>"; filename*=UTF-8''<标题>.<扩展名> */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": number[];
+                    "text/html": string;
+                    "text/markdown": string;
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 是作品，不是文档 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_share: {
         parameters: {
             query?: never;
@@ -8124,6 +8376,228 @@ export interface operations {
                 };
             };
             /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionView"][];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 是作品，不是文档 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveAll"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resolved"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    accept_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description 建议编号 */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resolved"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 页面或建议不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reject_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description 建议编号 */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resolved"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 页面或建议不存在 */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -9436,6 +9910,88 @@ export interface operations {
             };
         };
     };
+    import_page: {
+        parameters: {
+            query?: {
+                /** @description 放在哪个页面下（不给放在根上） */
+                parent_id?: string;
+                /** @description 标题（不给用文档里的标题：Word 的 Title 样式、最前面的一级标题，再没有用文件名） */
+                title?: string;
+                /** @description 文件名（Content-Type 认不出格式时按扩展名 .md / .docx 认，也用来当标题） */
+                filename?: string;
+            };
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        /** @description Markdown 或 Word 文件（原始正文），或 multipart 的 file 字段；最大 20 MB */
+        requestBody: {
+            content: {
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document": number[];
+                "multipart/form-data": components["schemas"]["ImportForm"];
+                "text/markdown": string;
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description 格式认不出（bad_request）或读不了（invalid_document） */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_invites: {
         parameters: {
             query?: never;
@@ -10689,6 +11245,38 @@ export interface operations {
             content: {
                 "application/json": {
                     id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 收到 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    page_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action?: "accept" | "reject";
+                    by?: {
+                        id?: string;
+                        kind?: string;
+                        name?: string;
+                    };
+                    ids?: string[];
+                    page_id?: string;
                 };
             };
         };
