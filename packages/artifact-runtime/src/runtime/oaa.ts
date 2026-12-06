@@ -32,12 +32,19 @@ export interface RuntimeEnv {
   /** 作品根目录的地址（/c/{ticket}/），把资源的相对地址补成绝对地址 */
   base?: string
   nonce?: string
+  /**
+   * 宿主要 autoHeight 时（M5）：observe 开始看文档的大小（变了就调 cb），height 是现在的高度（像素）。
+   * index.ts 用 ResizeObserver 看 `<html>`；没有 ResizeObserver 的环境给 null，就不报。
+   */
+  size?: { observe(cb: () => void): void; height(): number } | null
 }
 
 const CAPS = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample', 'content']
 const INTERVAL = 250
 const MAX_HELLO = 20
 const MAX_ERRORS = 100
+/** 报高度的节流（毫秒） */
+const RESIZE_MS = 100
 
 type Fn<T = any> = (x: T) => void
 /** 带订阅号的订阅：[方法前缀（state / db / databases）, 对上什么（前缀、集合、库）, 回调, 登记时的参数] */
@@ -225,6 +232,9 @@ export function createOaa(env: RuntimeEnv): Oaa {
     // 进过房间的：重新进（新宿主是新的房间连接），再把自己的 presence 设回去
     if (joining) join(true).then(() => presence && send('room.presence', { data: presence[0] })).catch(warn)
     for (const q of queued.splice(0)) p.postMessage({ method: 'page.error', params: q })
+    // 新连接（宿主换了也算）：高度重新报一次
+    sentHeight = -1
+    if (i.autoHeight) watchSize()
     readyDone = true
     resolveReady({ artifact: i.artifact, theme: i.theme, lang })
   }
@@ -260,6 +270,36 @@ export function createOaa(env: RuntimeEnv): Oaa {
 
   if (parent && channel) start()
   else rejectReady(unavailable(parent ? 'missing data-oaa-channel' : 'not inside the app'))
+
+  // ---- 自动高度（M5，docs/m5-contract.md §6）：宿主要 autoHeight 时报 <html> 的高度，变了才报，节流 100ms ----
+  let watching = false
+  let sentHeight = -1
+  let sentAt = 0
+  let sizeTimer: ReturnType<typeof setTimeout> | undefined
+  function reportSize() {
+    const sz = env.size
+    if (!port || !info?.autoHeight || !sz) return
+    const wait = sentAt + RESIZE_MS - Date.now()
+    if (wait > 0) {
+      sizeTimer ??= setTimeout(() => {
+        sizeTimer = undefined
+        reportSize()
+      }, wait)
+      return
+    }
+    const h = Math.max(0, Math.ceil(sz.height()))
+    if (h === sentHeight || !Number.isFinite(h)) return
+    sentHeight = h
+    sentAt = Date.now()
+    port.postMessage({ event: 'resize', data: { height: h } })
+  }
+  function watchSize() {
+    if (!watching && env.size) {
+      watching = true
+      env.size.observe(reportSize)
+    }
+    reportSize()
+  }
 
   // ---- 页面报错转给宿主 ----
   function report(message: unknown, stack?: unknown) {

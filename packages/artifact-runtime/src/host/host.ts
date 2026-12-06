@@ -13,7 +13,7 @@
 // 冲突里服务器说的最新版）。看的是最新版时 read / list 读 latest，看旧版本时一直读那一版；每个连接记着页面手里内容的版本
 // （read / save 之后变），save 拿它当 base_version，所以页面没重读就存会冲突，不会盖掉别人的版本。
 // onVersion：推过的最大版本号（notified）之后的才推，自己 save 出来的先推（在回答之后），SSE 再来同一个版本就不推了。
-import { METHODS, WRITE_METHODS, type ConnectInfo, type RequestMessage, type RoomPush } from '../protocol.ts'
+import { METHODS, WRITE_METHODS, type ConnectInfo, type PageEventMessage, type RequestMessage, type RoomPush } from '../protocol.ts'
 import type {
   AgentRequest,
   ArtifactInfo,
@@ -182,6 +182,16 @@ export interface ArtifactHostOptions {
   adapter: HostAdapter
   /** 页面没处理的错误、被 CSP 挡下的加载 */
   onPageError?: (e: { message: string; stack?: string }) => void
+  /**
+   * M5（docs/m5-contract.md §6）：给了就在 connect 里要 autoHeight，页面的高度变了（运行时节流 100ms）调它，
+   * 参数是取整后的像素。`<oaa-artifact height="auto">` 用；网页的作品页不给。
+   */
+  onResize?: (height: number) => void
+  /**
+   * 页面要下载文件（downloads.save）时先调它：返回 false 就不在宿主页面里下载（宿主自己处理）。
+   * `<oaa-artifact>` 用它发 `oaa-download`（可以 preventDefault）。不给就直接下载。
+   */
+  onDownload?: (file: { blob: Blob; filename: string; mime: string }) => boolean | void
 }
 
 /** pushState 的参数：`entry` 不给（或 entry 里没有 value，比如 SSE 里的值太大没带）时宿主自己 stateGet。 */
@@ -274,6 +284,9 @@ const BROADCAST_MAX = 16 * 1024
 const JOIN_WAIT = 3000
 /** list / query 一次最多几行 */
 const MAX_LIMIT = 500
+
+/** autoHeight：页面报的高度最多当这么高（像素） */
+const MAX_HEIGHT = 1_000_000
 
 /** 作品里的路径（content 能力）：宿主只挡明显不对的，规则（content.root、保留路径）服务器查 */
 const MAX_PATH = 512
@@ -499,6 +512,7 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       stateReadonly: ro || stateReadonlyFor(info.viewer, info.state),
       agent: caps.includes('agent') ? info.agent! : null,
       content: caps.includes('content') ? { version: c.cv, editable } : null,
+      ...(opts.onResize ? { autoHeight: true } : {}),
     }
     child.postMessage({ oaa: 'connect', v: 1, channel, nonce, info: connectInfo }, '*', [ch.port2])
   }
@@ -511,13 +525,27 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
   win.addEventListener('message', onMessage)
   iframe.addEventListener('load', onLoad)
 
-  function handle(c: Conn, msg: RequestMessage) {
-    if (!msg || typeof msg !== 'object' || typeof msg.method !== 'string') return
+  function handle(c: Conn, msg: RequestMessage | PageEventMessage) {
+    if (!msg || typeof msg !== 'object') return
+    if ('event' in msg) return pageEvent(c, msg)
+    if (typeof msg.method !== 'string') return
     const id = typeof msg.id === 'number' ? msg.id : undefined
     run(c, msg.method, (msg.params && typeof msg.params === 'object' ? msg.params : {}) as Params).then(
       (result) => id !== undefined && post(c, { id, result: result ?? null }),
       (err) => id !== undefined && post(c, { id, error: toWire(err) }),
     )
+  }
+
+  /** 页面主动发来的事（M5 的 resize）：只认当前连接，宿主要了 autoHeight 才有 */
+  function pageEvent(c: Conn, msg: PageEventMessage) {
+    if (c !== conn || disposed || msg.event !== 'resize' || !opts.onResize) return
+    const h = Number((msg.data as { height?: unknown } | null)?.height)
+    if (!Number.isFinite(h) || h < 0) return
+    try {
+      opts.onResize(Math.min(Math.ceil(h), MAX_HEIGHT))
+    } catch (err) {
+      console.error(err)
+    }
   }
 
   // 推一个状态变化：订阅的前缀对得上、比推过的新才推
@@ -755,6 +783,8 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data))
       blob = new Blob([data as ArrayBuffer], { type: mime ?? 'application/octet-stream' })
     else throw bad('data must be a Blob or a string')
+    // 宿主想自己处理（<oaa-artifact> 的 oaa-download 被 preventDefault）：给它原来的类型，不在这里下载
+    if (opts.onDownload?.({ blob, filename, mime: blob.type }) === false) return null
     if (ACTIVE.test(blob.type)) blob = new Blob([blob], { type: 'application/octet-stream' })
     const url = URL.createObjectURL(blob)
     const a = doc.createElement('a')
