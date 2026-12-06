@@ -1,0 +1,16 @@
+{
+  "title": "未命名演示",
+  "aspect": "16:9",
+  "theme": { "palette": "ink", "font": "sans" },
+  "slides": [
+    { "id": "intro", "layout": "title", "title": "演示标题", "subtitle": "日期 · 团队" },
+    {
+      "id": "agenda",
+      "layout": "bullets",
+      "title": "今天讲什么",
+      "body": "- 背景和目标\n- 方案\n- 需要大家决定的事",
+      "notes": "点页上的文字直接改；左边的缩略图可以拖动换顺序。"
+    },
+    { "id": "next", "layout": "section", "title": "下一步", "subtitle": "谁、做什么、什么时候" }
+  ]
+}

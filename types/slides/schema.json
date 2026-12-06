@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Slide deck",
+  "description": "content/deck.json of a slides artifact. Text fields are light Markdown. Coordinates of elements are on a 1600×900 (16:9) or 1600×1200 (4:3) canvas.",
+  "type": "object",
+  "required": ["title", "slides"],
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "maxLength": 200 },
+    "aspect": { "enum": ["16:9", "4:3"] },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "palette": { "enum": ["paper", "ink", "night", "mist", "forest", "plum"] },
+        "font": { "enum": ["sans", "serif", "mono"] },
+        "accent": { "$ref": "#/$defs/hex" }
+      }
+    },
+    "slides": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/slide" } }
+  },
+  "$defs": {
+    "hex": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "src": { "type": "string", "pattern": "^(content/|__oaa/files/)[^\\s]+$", "maxLength": 500 },
+    "color": {
+      "anyOf": [{ "$ref": "#/$defs/hex" }, { "enum": ["fg", "muted", "accent", "bg", "surface", "line"] }]
+    },
+    "image": {
+      "type": "object",
+      "required": ["src"],
+      "additionalProperties": false,
+      "properties": {
+        "src": { "$ref": "#/$defs/src" },
+        "alt": { "type": "string", "maxLength": 500 },
+        "fit": { "enum": ["cover", "contain"] }
+      }
+    },
+    "element": {
+      "type": "object",
+      "required": ["id", "kind", "x", "y", "w", "h"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["text", "shape", "image"] },
+        "x": { "type": "number", "minimum": -2000, "maximum": 4000 },
+        "y": { "type": "number", "minimum": -2000, "maximum": 4000 },
+        "w": { "type": "number", "minimum": -2000, "maximum": 4000 },
+        "h": { "type": "number", "minimum": -2000, "maximum": 4000 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "size": { "type": "number", "minimum": 8, "maximum": 400 },
+        "align": { "enum": ["left", "center", "right"] },
+        "valign": { "enum": ["top", "middle", "bottom"] },
+        "bold": { "type": "boolean" },
+        "color": { "$ref": "#/$defs/color" },
+        "fill": { "anyOf": [{ "$ref": "#/$defs/color" }, { "const": "none" }] },
+        "shape": { "enum": ["rect", "round", "ellipse", "line"] },
+        "src": { "$ref": "#/$defs/src" },
+        "alt": { "type": "string", "maxLength": 500 },
+        "fit": { "enum": ["cover", "contain"] }
+      },
+      "if": { "properties": { "kind": { "const": "image" } } },
+      "then": { "required": ["src"] },
+      "else": { "not": { "required": ["src"] } }
+    },
+    "slide": {
+      "type": "object",
+      "required": ["id", "layout"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "layout": {
+          "enum": ["title", "section", "bullets", "two-column", "image", "image-left", "image-right", "big-number", "quote", "table", "blank"]
+        },
+        "title": { "type": "string", "maxLength": 300 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "body": { "type": "string", "maxLength": 6000 },
+        "left": { "type": "string", "maxLength": 4000 },
+        "right": { "type": "string", "maxLength": 4000 },
+        "caption": { "type": "string", "maxLength": 500 },
+        "number": { "type": "string", "maxLength": 40 },
+        "label": { "type": "string", "maxLength": 300 },
+        "quote": { "type": "string", "maxLength": 1200 },
+        "by": { "type": "string", "maxLength": 200 },
+        "image": { "$ref": "#/$defs/image" },
+        "rows": {
+          "type": "array",
+          "maxItems": 30,
+          "items": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 400 } }
+        },
+        "elements": { "type": "array", "maxItems": 60, "items": { "$ref": "#/$defs/element" } },
+        "notes": { "type": "string", "maxLength": 20000 }
+      }
+    }
+  }
+}
