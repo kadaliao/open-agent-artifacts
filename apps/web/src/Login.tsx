@@ -1,17 +1,43 @@
+// 登录页：邮箱和密码；服务器配了 SSO（docs/m5-contract.md §3，auth_config.oidc）时上面多一个 SSO 按钮，文字是配置的 label。
+// only（OAD_OIDC_ONLY）时只显示 SSO，下面一个“用密码登录”的小入口（/login?password=1，保底）。
+// SSO 回调失败会带着错误码（?error=）跳回来：显示成对应的话，不显示提供方的原始报错；读完就从地址栏去掉。
 import { useState } from 'react'
+import { ssoErrorKey, ssoStartUrl } from './access/model'
 import { api, ApiError, type Me } from './api'
-import { t } from './strings'
+import { navigate, usePath } from './lib'
+import { t, type AppStrings } from './strings'
 import { Logo } from './icons'
 
-export function Login({ onDone, needsAdmin = false }: { onDone: (me: Me) => void; needsAdmin?: boolean }) {
+export interface OidcConfig {
+  label: string
+  only: boolean
+}
+
+/** 地址栏里 SSO 的错误码：读出来，再从地址栏去掉（刷新时不再显示） */
+function takeSsoError(): string | null {
+  const q = new URLSearchParams(location.search)
+  const code = q.get('error')
+  if (!code) return null
+  q.delete('error')
+  const rest = q.toString()
+  history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash)
+  return code
+}
+
+export function Login({ onDone, needsAdmin = false, oidc = null }: { onDone: (me: Me) => void; needsAdmin?: boolean; oidc?: OidcConfig | null }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [ssoError] = useState(() => ssoErrorKey(takeSsoError()))
+  const path = usePath()
+  const showPassword = !oidc?.only || /[?&]password=1(&|$)/.test(path)
+  // 登录完回到现在这个地址（/login 自己除外）
+  const next = path.startsWith('/login') ? '/' : path
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (busy) return
+    if (busy || !showPassword) return
     setBusy(true)
     setError(null)
     try {
@@ -36,22 +62,56 @@ export function Login({ onDone, needsAdmin = false }: { onDone: (me: Me) => void
             <p>{t('needsAdminAfter')}</p>
           </div>
         )}
-        <label className="field">
-          <span>{t('email')}</span>
-          <input type="email" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>{t('password')}</span>
-          <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        {error && (
-          <div className="form-error" role="alert">
-            {error}
+        {ssoError && (
+          <div className="login-alert" role="alert" data-testid="sso-error">
+            {t(ssoError as keyof AppStrings)}
           </div>
         )}
-        <button className="btn btn-primary btn-block" disabled={busy}>
-          {busy ? t('loggingIn') : t('login')}
-        </button>
+        {oidc && (
+          <a className={'btn btn-block btn-sso' + (showPassword ? '' : ' btn-primary')} href={ssoStartUrl(next)} autoFocus={!showPassword} data-testid="sso-login">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
+              <circle cx="5.5" cy="10.5" r="3" stroke="currentColor" strokeWidth="1.4" />
+              <path d="m7.7 8.3 5.8-5.8M11.2 4.8l1.6 1.6M9.8 6.2l1.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+            {oidc.label}
+          </a>
+        )}
+        {oidc && showPassword && (
+          <div className="login-or" aria-hidden>
+            <span>{t('loginOr')}</span>
+          </div>
+        )}
+        {showPassword ? (
+          <>
+            <label className="field">
+              <span>{t('email')}</span>
+              <input type="email" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>{t('password')}</span>
+              <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            </label>
+            {error && (
+              <div className="form-error" role="alert">
+                {error}
+              </div>
+            )}
+            <button className="btn btn-primary btn-block" disabled={busy}>
+              {busy ? t('loggingIn') : t('login')}
+            </button>
+          </>
+        ) : (
+          <a
+            className="login-alt"
+            href="/login?password=1"
+            onClick={(e) => {
+              e.preventDefault()
+              navigate('/login?password=1')
+            }}
+          >
+            {t('loginWithPassword')}
+          </a>
+        )}
       </form>
     </div>
   )

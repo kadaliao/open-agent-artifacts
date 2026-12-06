@@ -3,6 +3,9 @@
 //! （和 SQLite 只有一个写入者一样，算位置、加 seq 不会撞）。SQL 按 SQLite 写，Postgres 那边换写法见 [`super::db::pg_sql`]。
 use super::Storage;
 use super::db::{Conn, DbError, OptionalExt, Row, RowResult, Value, params};
+use crate::access::{
+    AccessSnapshot, General, GrantKind, GrantRow, Group, GroupPatch, NodeAccessRow, NodeRole,
+};
 use crate::model::*;
 use crate::{Error, Result, ids, tree};
 use async_trait::async_trait;
@@ -54,6 +57,9 @@ fn page_row(r: &Row) -> RowResult<Page> {
         updated_at: r.get(8)?,
         deleted_at: r.get(9)?,
         kind: r.get(10)?,
+        access: None,
+        my_role: None,
+        orphan: None,
     })
 }
 
@@ -772,6 +778,7 @@ impl<E: Engine> Storage for SqlStore<E> {
                 "DELETE FROM members WHERE workspace_id = ?1 AND user_id = ?2",
                 params![a.workspace_id, id],
             )?;
+            drop_access_of(&mut tx, &a.workspace_id, &id)?;
             tx.execute("DELETE FROM sessions WHERE user_id = ?1", params![&id])?;
             let a = get_agent(&mut tx, &id)?.unwrap();
             tx.commit()?;
@@ -1614,10 +1621,14 @@ impl<E: Engine> Storage for SqlStore<E> {
     async fn remove_member(&self, workspace_id: &str, user_id: &str) -> Result<bool> {
         let (w, u) = (workspace_id.to_string(), user_id.to_string());
         self.write(move |c| {
-            Ok(c.execute(
+            let mut tx = c.transaction()?;
+            let n = tx.execute(
                 "DELETE FROM members WHERE workspace_id = ?1 AND user_id = ?2",
-                params![w, u],
-            )? > 0)
+                params![&w, &u],
+            )?;
+            drop_access_of(&mut tx, &w, &u)?;
+            tx.commit()?;
+            Ok(n > 0)
         })
         .await
     }
@@ -3168,6 +3179,507 @@ impl<E: Engine> Storage for SqlStore<E> {
         })
         .await
     }
+
+    async fn access_snapshot(&self, workspace_id: &str) -> Result<AccessSnapshot> {
+        let ws = workspace_id.to_string();
+        self.read(move |c| {
+            let nodes = c
+                .prepare_cached(
+                    "SELECT id, parent_id FROM pages WHERE workspace_id = ?1 AND kind != 'row'",
+                )?
+                .query_map(params![&ws], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let settings = c
+                .prepare_cached(
+                    "SELECT a.page_id, a.general FROM node_access a JOIN pages p ON p.id = a.page_id
+                     WHERE p.workspace_id = ?1",
+                )?
+                .query_map(params![&ws], |r| {
+                    Ok((
+                        r.get::<String>(0)?,
+                        General::parse(&r.get::<String>(1)?).unwrap_or(General::None),
+                    ))
+                })?;
+            let grants = c
+                .prepare_cached(
+                    "SELECT g.page_id, g.principal_type, g.principal_id, g.role FROM node_grants g
+                     JOIN pages p ON p.id = g.page_id WHERE p.workspace_id = ?1",
+                )?
+                .query_map(params![&ws], grant_row)?
+                .into_iter()
+                .flatten()
+                .collect();
+            let group_members = c
+                .prepare_cached(
+                    "SELECT m.group_id, m.user_id FROM group_members m JOIN groups g ON g.id = m.group_id
+                     WHERE g.workspace_id = ?1",
+                )?
+                .query_map(params![&ws], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let agents = c
+                .prepare_cached(
+                    "SELECT id, scope FROM agents WHERE workspace_id = ?1 AND revoked_at IS NULL",
+                )?
+                .query_map(params![&ws], |r| {
+                    Ok((
+                        r.get::<String>(0)?,
+                        Scope::parse(&r.get::<String>(1)?).unwrap_or(Scope::Read),
+                    ))
+                })?;
+            Ok(AccessSnapshot {
+                nodes,
+                settings,
+                grants,
+                group_members,
+                agents,
+            })
+        })
+        .await
+    }
+
+    async fn node_access(&self, page_id: &str) -> Result<Option<NodeAccessRow>> {
+        let id = page_id.to_string();
+        self.read(move |c| {
+            let Some((general, updated_by, updated_at)) = c
+                .prepare_cached(
+                    "SELECT general, updated_by, updated_at FROM node_access WHERE page_id = ?1",
+                )?
+                .query_row(params![&id], |r| {
+                    Ok((
+                        r.get::<String>(0)?,
+                        r.get::<Option<String>>(1)?,
+                        r.get::<i64>(2)?,
+                    ))
+                })
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            // 先人后组，同一类里按 id
+            let grants = c
+                .prepare_cached(
+                    "SELECT page_id, principal_type, principal_id, role FROM node_grants WHERE page_id = ?1
+                     ORDER BY principal_type DESC, principal_id",
+                )?
+                .query_map(params![&id], grant_row)?
+                .into_iter()
+                .flatten()
+                .map(|(_, g)| g)
+                .collect();
+            Ok(Some(NodeAccessRow {
+                page_id: id,
+                general: General::parse(&general).unwrap_or(General::None),
+                grants,
+                updated_by,
+                updated_at,
+            }))
+        })
+        .await
+    }
+
+    async fn set_node_access(
+        &self,
+        page_id: &str,
+        set: Option<(General, Vec<GrantRow>)>,
+        by: &str,
+    ) -> Result<()> {
+        let (id, by) = (page_id.to_string(), by.to_string());
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            tx.execute("DELETE FROM node_grants WHERE page_id = ?1", params![&id])?;
+            match set {
+                None => {
+                    tx.execute("DELETE FROM node_access WHERE page_id = ?1", params![&id])?;
+                }
+                Some((general, grants)) => {
+                    let now = ids::now_ms();
+                    let n = tx.execute(
+                        "UPDATE node_access SET general = ?2, updated_by = ?3, updated_at = ?4 WHERE page_id = ?1",
+                        params![&id, general.as_str(), &by, now],
+                    )?;
+                    if n == 0 {
+                        tx.execute(
+                            "INSERT INTO node_access (page_id, general, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                            params![&id, general.as_str(), &by, now],
+                        )
+                        .map_err(sql_err)?;
+                    }
+                    for g in grants {
+                        tx.prepare_cached(
+                            "INSERT INTO node_grants (page_id, principal_type, principal_id, role) VALUES (?1, ?2, ?3, ?4)",
+                        )?
+                        .execute(params![&id, g.kind.as_str(), &g.id, g.role.as_str()])
+                        .map_err(sql_err)?;
+                    }
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn create_group(&self, g: Group) -> Result<Group> {
+        self.write(move |c| {
+            c.execute(
+                "INSERT INTO groups (id, workspace_id, name, about, external, created_by, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![&g.id, &g.workspace_id, &g.name, &g.about, &g.external, &g.created_by, g.created_at],
+            )
+            .map_err(sql_err)?;
+            Ok(Group { members: 0, ..g })
+        })
+        .await
+    }
+
+    async fn group(&self, id: &str) -> Result<Option<Group>> {
+        let id = id.to_string();
+        self.read(move |c| get_group(c, &id)).await
+    }
+
+    async fn groups(&self, workspace_id: &str) -> Result<Vec<Group>> {
+        let ws = workspace_id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {GROUP_COLS} FROM groups g WHERE g.workspace_id = ?1 ORDER BY g.name, g.id"
+            ))?
+            .query_map(params![&ws], group_row)?)
+        })
+        .await
+    }
+
+    async fn update_group(&self, id: &str, p: GroupPatch) -> Result<Group> {
+        let id = id.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            if get_group(&mut tx, &id)?.is_none() {
+                return Err(Error::NotFound(format!("组 {id} 不存在")));
+            }
+            if let Some(n) = &p.name {
+                tx.execute("UPDATE groups SET name = ?2 WHERE id = ?1", params![&id, n])
+                    .map_err(sql_err)?;
+            }
+            if let Some(a) = &p.about {
+                tx.execute(
+                    "UPDATE groups SET about = ?2 WHERE id = ?1",
+                    params![&id, a],
+                )?;
+            }
+            if let Some(e) = &p.external {
+                tx.execute(
+                    "UPDATE groups SET external = ?2 WHERE id = ?1",
+                    params![&id, e],
+                )?;
+            }
+            let g = get_group(&mut tx, &id)?.unwrap();
+            tx.commit()?;
+            Ok(g)
+        })
+        .await
+    }
+
+    async fn delete_group(&self, id: &str) -> Result<bool> {
+        let id = id.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            tx.execute(
+                "DELETE FROM node_grants WHERE principal_type = 'group' AND principal_id = ?1",
+                params![&id],
+            )?;
+            let n = tx.execute("DELETE FROM groups WHERE id = ?1", params![&id])?;
+            tx.commit()?;
+            Ok(n > 0)
+        })
+        .await
+    }
+
+    async fn group_members(&self, id: &str) -> Result<Vec<User>> {
+        let id = id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(
+                "SELECT u.id, u.name, u.email, u.kind, u.created_at FROM group_members m
+                 JOIN users u ON u.id = m.user_id WHERE m.group_id = ?1 ORDER BY u.created_at, u.id",
+            )?
+            .query_map(params![&id], user_row)?)
+        })
+        .await
+    }
+
+    async fn set_group_member(&self, group_id: &str, user_id: &str, member: bool) -> Result<bool> {
+        let (g, u) = (group_id.to_string(), user_id.to_string());
+        self.write(move |c| {
+            let n = if member {
+                c.execute(
+                    "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                    params![&g, &u],
+                )
+                .map_err(sql_err)?
+            } else {
+                c.execute(
+                    "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+                    params![&g, &u],
+                )?
+            };
+            Ok(n > 0)
+        })
+        .await
+    }
+
+    async fn file_pages(&self, file_id: &str) -> Result<Vec<String>> {
+        let id = file_id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(
+                "SELECT page_id FROM file_refs WHERE file_id = ?1 ORDER BY page_id",
+            )?
+            .query_map(params![&id], |r| r.get(0))?)
+        })
+        .await
+    }
+
+    // M5 审计和设置
+    async fn add_audit(&self, rows: Vec<crate::audit::AuditRow>) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            for r in &rows {
+                tx.execute(
+                    "INSERT INTO audit_log (workspace_id, at, actor_id, actor_name, actor_kind, action, target_type, target_id,
+                     target_name, detail, ip, user_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    params![
+                        r.workspace_id,
+                        r.at,
+                        r.actor_id,
+                        r.actor_name,
+                        r.actor_kind,
+                        r.action,
+                        r.target_type,
+                        r.target_id,
+                        r.target_name,
+                        r.detail,
+                        r.ip,
+                        r.user_agent
+                    ],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn audit(
+        &self,
+        workspace_id: &str,
+        q: crate::audit::AuditQuery,
+    ) -> Result<Vec<crate::audit::AuditRow>> {
+        let ws = workspace_id.to_string();
+        self.read(move |c| {
+            // 只拼用到的条件（每种组合一条缓存的语句），翻页走 (workspace_id, id) 的索引
+            let mut sql = String::from(
+                "SELECT id, workspace_id, at, actor_id, actor_name, actor_kind, action, target_type, target_id, target_name,
+                 detail, ip, user_agent FROM audit_log WHERE workspace_id = ?1",
+            );
+            // 前缀 p：p <= action < (p 的最后一个字符加一)，列按字节比较
+            let hi = q
+                .action_prefix
+                .as_deref()
+                .map(|p| {
+                    let mut hi = p.to_string();
+                    if let Some(ch) = hi.pop() {
+                        hi.push(char::from_u32(ch as u32 + 1).unwrap_or(char::MAX));
+                    }
+                    hi
+                })
+                .unwrap_or_default();
+            let mut args: Vec<Value> = vec![Value::Text(&ws)];
+            fn cond<'a>(sql: &mut String, args: &mut Vec<Value<'a>>, op: &str, v: Value<'a>) {
+                args.push(v);
+                sql.push_str(&format!(" AND {op} ?{}", args.len()));
+            }
+            if let Some(b) = q.before {
+                cond(&mut sql, &mut args, "id <", Value::Int(b));
+            }
+            if let Some(a) = &q.action {
+                cond(&mut sql, &mut args, "action =", Value::Text(a));
+            } else if let Some(p) = &q.action_prefix {
+                cond(&mut sql, &mut args, "action >=", Value::Text(p));
+                cond(&mut sql, &mut args, "action <", Value::Text(&hi));
+            }
+            if let Some(a) = &q.actor {
+                cond(&mut sql, &mut args, "actor_id =", Value::Text(a));
+            }
+            if let Some(t) = &q.target {
+                cond(&mut sql, &mut args, "target_id =", Value::Text(t));
+            }
+            args.push(Value::Int(q.limit));
+            sql.push_str(&format!(" ORDER BY id DESC LIMIT ?{}", args.len()));
+            let rows = c.query_map(&sql, &args, |r| {
+                Ok(crate::audit::AuditRow {
+                    id: r.get(0)?,
+                    workspace_id: r.get(1)?,
+                    at: r.get(2)?,
+                    actor_id: r.get(3)?,
+                    actor_name: r.get(4)?,
+                    actor_kind: r.get(5)?,
+                    action: r.get(6)?,
+                    target_type: r.get(7)?,
+                    target_id: r.get(8)?,
+                    target_name: r.get(9)?,
+                    detail: r.get(10)?,
+                    ip: r.get(11)?,
+                    user_agent: r.get(12)?,
+                })
+            })?;
+            Ok(rows)
+        })
+        .await
+    }
+
+    async fn purge_audit(&self, before: i64) -> Result<u64> {
+        self.write(move |c| {
+            Ok(c.execute("DELETE FROM audit_log WHERE at < ?1", params![before])? as u64)
+        })
+        .await
+    }
+
+    async fn setting(&self, key: &str) -> Result<Option<String>> {
+        let k = key.to_string();
+        self.read(move |c| {
+            Ok(c.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![k],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .await
+    }
+
+    async fn put_setting(&self, key: &str, value: Option<String>) -> Result<()> {
+        let k = key.to_string();
+        self.write(move |c| {
+            match value {
+                Some(v) => c.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![k, v],
+                )?,
+                None => c.execute("DELETE FROM settings WHERE key = ?1", params![k])?,
+            };
+            Ok(())
+        })
+        .await
+    }
+
+    async fn link_external_id(&self, user_id: &str, external_id: &str) -> Result<bool> {
+        let (u, e) = (user_id.to_string(), external_id.to_string());
+        self.write(move |c| {
+            Ok(c.execute(
+                "UPDATE users SET external_id = ?2 WHERE id = ?1 AND external_id IS NULL",
+                params![u, e],
+            )
+            .map_err(sql_err)?
+                > 0)
+        })
+        .await
+    }
+
+    async fn sync_external_groups(
+        &self,
+        user_id: &str,
+        names: Vec<String>,
+    ) -> Result<Vec<crate::oidc::GroupChange>> {
+        let u = user_id.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            // 这个人所在的工作区里、由 OIDC 管的组，和他现在在不在里面
+            let groups: Vec<(String, String, String, String, bool)> = tx.query_map(
+                "SELECT g.id, g.workspace_id, g.name, g.external,
+                        EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = g.id AND gm.user_id = ?1)
+                 FROM groups g JOIN members m ON m.workspace_id = g.workspace_id AND m.user_id = ?1
+                 WHERE g.external IS NOT NULL ORDER BY g.workspace_id, g.name",
+                params![u],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
+            let mut out = Vec::new();
+            for (gid, ws, name, external, is_in) in groups {
+                let want = names.contains(&external);
+                if want && !is_in {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                        params![gid, u],
+                    )?;
+                } else if !want && is_in {
+                    tx.execute(
+                        "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+                        params![gid, u],
+                    )?;
+                } else {
+                    continue;
+                }
+                out.push(crate::oidc::GroupChange {
+                    workspace_id: ws,
+                    group_id: gid,
+                    name,
+                    added: want,
+                });
+            }
+            tx.commit()?;
+            Ok(out)
+        })
+        .await
+    }
+}
+
+/// 成员离开工作区：删掉他在这个工作区里的组成员身份和直接给他的授权。
+fn drop_access_of(tx: &mut Conn, ws: &str, user: &str) -> Result<()> {
+    tx.execute(
+        "DELETE FROM group_members WHERE user_id = ?2
+         AND group_id IN (SELECT id FROM groups WHERE workspace_id = ?1)",
+        params![ws, user],
+    )?;
+    tx.execute(
+        "DELETE FROM node_grants WHERE principal_type = 'user' AND principal_id = ?2
+         AND page_id IN (SELECT id FROM pages WHERE workspace_id = ?1)",
+        params![ws, user],
+    )?;
+    Ok(())
+}
+
+const GROUP_COLS: &str =
+    "g.id, g.workspace_id, g.name, g.about, g.external, g.created_by, g.created_at,
+    (SELECT count(*) FROM group_members m WHERE m.group_id = g.id)";
+
+fn group_row(r: &Row) -> RowResult<Group> {
+    Ok(Group {
+        id: r.get(0)?,
+        workspace_id: r.get(1)?,
+        name: r.get(2)?,
+        about: r.get(3)?,
+        external: r.get(4)?,
+        created_by: r.get(5)?,
+        created_at: r.get(6)?,
+        members: r.get(7)?,
+    })
+}
+
+fn get_group(c: &mut Conn, id: &str) -> Result<Option<Group>> {
+    Ok(c.prepare_cached(&format!(
+        "SELECT {GROUP_COLS} FROM groups g WHERE g.id = ?1"
+    ))?
+    .query_row(params![id], group_row)
+    .optional()?)
+}
+
+/// node_grants 的一行：(节点, 授权)；认不出来的类型、角色跳过（None）。
+fn grant_row(r: &Row) -> RowResult<Option<(String, GrantRow)>> {
+    let page: String = r.get(0)?;
+    let kind = GrantKind::parse(&r.get::<String>(1)?);
+    let id: String = r.get(2)?;
+    let role = NodeRole::parse_grant(&r.get::<String>(3)?);
+    Ok(kind
+        .zip(role)
+        .map(|(kind, role)| (page, GrantRow { kind, id, role })))
 }
 
 const RECORD_COLS: &str =
@@ -3495,6 +4007,9 @@ fn insert_page(tx: &mut Conn, p: NewPage, position: Option<String>) -> Result<Pa
         updated_at: now,
         deleted_at: None,
         kind: p.kind,
+        access: None,
+        my_role: None,
+        orphan: None,
     };
     tx.prepare_cached(&format!(
         "INSERT INTO pages ({PAGE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10)"

@@ -152,6 +152,15 @@ export interface ArtifactRowQuery {
   limit?: number
   cursor?: string
 }
+/** 审计日志的筛选（docs/m5-contract.md §4）：cursor / before 是上一页的 next_cursor；action 以 * 结尾按前缀 */
+export interface AuditQuery {
+  cursor?: string
+  before?: string
+  limit?: number
+  action?: string
+  actor?: string
+  target?: string
+}
 const rowQuery = (q: ArtifactRowQuery) => ({ ...q, where: q.where === undefined || typeof q.where === 'string' ? q.where : JSON.stringify(q.where) })
 
 const val = <V>(v: V | (() => V)) => (typeof v === 'function' ? (v as () => V)() : v)
@@ -590,6 +599,42 @@ export function createClient(opts: ClientOptions = {}, extra: ClientPlugins = {}
         : call('post', '/workspaces/{ws}/types', { path: { ws }, body: src }),
     /** 卸载（version 不给卸掉全部版本）；还有作品在用时 409 type_in_use */
     uninstallType: (ws: string, id: string, q: { version?: string } = {}) => call('delete', '/workspaces/{ws}/types/{id}', { path: { ws, id }, query: q }),
+
+    // ---------- 访问设置、用户组（docs/m5-contract.md §1、§2） ----------
+    /** 节点的访问设置（能看就能读）：继承时 general、grants 是访问根的；my_role、can_manage 是调用者的 */
+    pageAccess: (id: string) => call('get', '/pages/{id}/access', { path: { id } }).then((r) => r as T.AccessView),
+    /** 改访问设置（要 full）：{ inherit: true }，或者 { inherit: false, general, grants }；改完自己不是 full 时 400 would_lock_out */
+    setPageAccess: (id: string, b: T.AccessInput) => call('put', '/pages/{id}/access', { path: { id }, body: b }).then((r) => r as T.AccessView),
+    /** 工作区的组（成员都能列）：名字、说明、成员数 */
+    groups: (ws: string) => call('get', '/workspaces/{ws}/groups', { path: { ws } }).then((r) => r.groups as T.UserGroup[]),
+    /** 建组（管理员）；重名 409 name_taken */
+    createGroup: (ws: string, b: BodyOf<'/workspaces/{ws}/groups', 'post'>) =>
+      call('post', '/workspaces/{ws}/groups', { path: { ws }, body: b }).then((r) => r as T.UserGroup),
+    /** 一个组和它的组员 */
+    group: (id: string) => call('get', '/groups/{id}', { path: { id } }).then((r) => r as T.GroupDetail),
+    /** 改组名、说明、SSO 组名（external: null 清掉）（管理员） */
+    patchGroup: (id: string, b: BodyOf<'/groups/{id}', 'patch'>) => call('patch', '/groups/{id}', { path: { id }, body: b }).then((r) => r as T.UserGroup),
+    /** 删组（管理员），授权单子里给这个组的一起删 */
+    deleteGroup: (id: string) => call('delete', '/groups/{id}', { path: { id } }),
+    /** 把工作区成员（人或 agent）加进组（管理员） */
+    addGroupMember: (id: string, user: string) => call('put', '/groups/{id}/members/{user_id}', { path: { id, user_id: user } }).then((r) => r as T.UserGroup),
+    removeGroupMember: (id: string, user: string) =>
+      call('delete', '/groups/{id}/members/{user_id}', { path: { id, user_id: user } }).then((r) => r as T.UserGroup),
+
+    // ---------- 审计日志、工作区设置（docs/m5-contract.md §4、§5，管理员） ----------
+    /** 一页审计，新的在前；带上 next_cursor 取下一页。action 以 * 结尾按前缀（auth.*） */
+    auditLog: (ws: string, q: AuditQuery = {}) => call('get', '/workspaces/{ws}/audit', { path: { ws }, query: q }).then((r) => r as T.AuditList),
+    eachAudit: (ws: string, q: Omit<AuditQuery, 'cursor' | 'before'> = {}): AsyncGenerator<T.AuditRow> =>
+      paginate((cursor) =>
+        call('get', '/workspaces/{ws}/audit', { path: { ws }, query: { ...q, cursor } }).then((r) => ({ items: r.items as T.AuditRow[], next_cursor: r.next_cursor })),
+      ),
+    /** 审计导出成 CSV（参数一样；limit 是最多导出几条，不给是全部） */
+    auditCsv: (ws: string, q: AuditQuery = {}) => blob(`/workspaces/${enc(ws)}/audit.csv`, { ...q }),
+    /** 工作区设置：内容 CSP 白名单、sample 的模型配置（key 只给 api_key_set）、谁能装类型 */
+    wsSettings: (ws: string) => call('get', '/workspaces/{ws}/settings', { path: { ws } }).then((r) => r as T.WsSettings),
+    /** 改工作区设置：只改给了的项，回完整的设置 */
+    patchWsSettings: (ws: string, b: BodyOf<'/workspaces/{ws}/settings', 'patch'>) =>
+      call('patch', '/workspaces/{ws}/settings', { path: { ws }, body: b }).then((r) => r as T.WsSettings),
 
     // ---------- 修订建议（docs/m3-contract.md） ----------
     suggestions: (page: string) => call('get', '/pages/{id}/suggestions', { path: { id: page } }),

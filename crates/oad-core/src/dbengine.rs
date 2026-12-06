@@ -6,12 +6,15 @@ use crate::{Core, Error, Result};
 use oad_db::schema::{Person, Prop, PropType, RowData, Schema};
 use oad_db::{Change, Engine};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
 /// 缓存几个库的引擎（每个装着全部行）。
 const CACHED_DBS: usize = 16;
+
+/// 遮住了关联库的引擎在缓存里的键：`库 id` + 这个分隔符 + 不装的库（排好序，逗号隔开）。
+const MASK_SEP: char = '\u{1f}';
 
 /// 一个库的引擎和它对应的版本。
 pub struct Cached {
@@ -63,8 +66,14 @@ impl DbCache {
         }
     }
 
+    /// 去掉这个库的引擎（连同遮住了关联库的那些）。
     pub fn forget(&self, db_id: &str) {
-        self.map.lock().unwrap().1.remove(db_id);
+        let pre = format!("{db_id}{MASK_SEP}");
+        self.map
+            .lock()
+            .unwrap()
+            .1
+            .retain(|k, _| k != db_id && !k.starts_with(&pre));
     }
 
     pub fn len(&self) -> usize {
@@ -394,13 +403,36 @@ impl Core {
         page: &Page,
         meta: &DbMeta,
     ) -> Result<tokio::sync::OwnedMutexGuard<Cached>> {
+        self.engine_masked(page, meta, &BTreeSet::new()).await
+    }
+
+    /// 同上，但 `skip` 里的关联库不装（调用者看不到的，见 [`crate::access::RelMask`]）：指到它们的关联当作不存在，
+    /// 按这些列筛选、排序、分组，算公式、汇总，都拿不到那些库里的东西。`skip` 不空时另占一个缓存位置。
+    pub(crate) async fn engine_masked(
+        &self,
+        page: &Page,
+        meta: &DbMeta,
+        skip: &BTreeSet<String>,
+    ) -> Result<tokio::sync::OwnedMutexGuard<Cached>> {
+        let key = if skip.is_empty() {
+            page.id.clone()
+        } else {
+            let mut k = page.id.clone();
+            k.push(MASK_SEP);
+            k.push_str(&skip.iter().cloned().collect::<Vec<_>>().join(","));
+            k
+        };
         let people = self.db_people(&page.workspace_id).await?;
         let schema = parse_schema(&meta.schema)?;
         // 关联到的库现在的 seq
         let mut related: HashMap<String, (i64, Value)> = HashMap::new();
         for p in &schema.props {
             let Some(r) = &p.relation else { continue };
-            if r.db_id.is_empty() || r.db_id == page.id || related.contains_key(&r.db_id) {
+            if r.db_id.is_empty()
+                || r.db_id == page.id
+                || related.contains_key(&r.db_id)
+                || skip.contains(&r.db_id)
+            {
                 continue;
             }
             let Some(other) = self.storage.page(&r.db_id).await? else {
@@ -414,7 +446,7 @@ impl Core {
             };
             related.insert(r.db_id.clone(), (m.seq, m.schema));
         }
-        let slot = match self.dbcache.slot(&page.id) {
+        let slot = match self.dbcache.slot(&key) {
             Some(s) => s,
             None => {
                 let mut eng = Engine::new(schema.clone());
@@ -428,7 +460,7 @@ impl Core {
                     new_options: false,
                     pos: HashMap::new(),
                 }));
-                self.dbcache.put(&page.id, c.clone());
+                self.dbcache.put(&key, c.clone());
                 c
             }
         };

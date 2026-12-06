@@ -504,6 +504,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OIDC 的回调（提供方跳回来）。成功：Set-Cookie 带会话，跳到 next。失败：跳到 `/login?error=<错误码>`，错误码是 invalid_state（流程 cookie 没有、不对）、state_mismatch（state 对不上）、expired（超过 10 分钟）、access_denied（在提供方那边取消了）、provider_error（提供方报别的错、换 token 失败）、invalid_token（id_token 的签名、iss、aud、exp、alg 不对）、nonce_mismatch、domain_not_allowed、email_not_verified、signup_closed（不开放注册）、account_conflict（邮箱对上的账号已经连着别的外部身份）、oidc_not_configured、server_error。
+         * @description OIDC 的回调（提供方跳回来）。成功：Set-Cookie 带会话，跳到 next。失败：跳到 `/login?error=<错误码>`，错误码是 invalid_state（流程 cookie 没有、不对）、state_mismatch（state 对不上）、expired（超过 10 分钟）、access_denied（在提供方那边取消了）、provider_error（提供方报别的错、换 token 失败）、invalid_token（id_token 的签名、iss、aud、exp、alg 不对）、nonce_mismatch、domain_not_allowed、email_not_verified、signup_closed（不开放注册）、account_conflict（邮箱对上的账号已经连着别的外部身份）、oidc_not_configured、server_error。
+         */
+        get: operations["oidc_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/oidc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OIDC 登录（浏览器直接打开）：跳到提供方（授权码 + PKCE S256），Set-Cookie 带签名的流程 cookie（10 分钟内回来）。没配 OIDC 时跳到 `/login?error=oidc_not_configured`；提供方的发现文档取不到时跳到 `/login?error=provider_error`。
+         * @description OIDC 登录（浏览器直接打开）：跳到提供方（授权码 + PKCE S256），Set-Cookie 带签名的流程 cookie（10 分钟内回来）。没配 OIDC 时跳到 `/login?error=oidc_not_configured`；提供方的发现文档取不到时跳到 `/login?error=provider_error`。
+         */
+        get: operations["oidc_start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/signup": {
         parameters: {
             query?: never;
@@ -814,6 +854,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 组和组员（工作区成员都能看）：members 是组员列表。 */
+        get: operations["get_group"];
+        put?: never;
+        post?: never;
+        /** 删组（管理员），授权单子里给这个组的一起删。 */
+        delete: operations["delete_group"];
+        options?: never;
+        head?: never;
+        /** 改组名、说明、OIDC 组名（管理员）。名字重复 409 `name_taken`。 */
+        patch: operations["update_group"];
+        trace?: never;
+    };
+    "/groups/{id}/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 加进组（管理员）。要是这个工作区的成员（人或 agent）；已经在组里也是 200。 */
+        put: operations["add_group_member"];
+        post?: never;
+        /** 移出组（管理员）。不在组里 404。 */
+        delete: operations["remove_group_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/invites/{token}": {
         parameters: {
             query?: never;
@@ -963,6 +1040,27 @@ export interface paths {
         head?: never;
         /** PATCH /pages/{id} */
         patch: operations["patch_page"];
+        trace?: never;
+    };
+    "/pages/{id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /pages/{id}/access */
+        get: operations["get_page_access"];
+        /**
+         * 改访问设置：要有这个节点的完全权限（full）。改完后自己不再是 full 时拒绝（`400 would_lock_out`，管理员不受限制）；
+         *     从继承改成自己设置时，单子自动加上自己（full）。行不能单独设。
+         */
+        put: operations["set_page_access"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/pages/{id}/authors": {
@@ -1429,6 +1527,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{ws}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+         * @description 审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+         */
+        get: operations["list_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/audit.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+         * @description 审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+         */
+        get: operations["audit_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{ws}/databases": {
         parameters: {
             query?: never;
@@ -1497,6 +1635,24 @@ export interface paths {
          * @description 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
          */
         post: operations["upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /workspaces/{ws}/groups */
+        get: operations["list_groups"];
+        put?: never;
+        /** 建组（管理员）。名字重复 409 `name_taken`。 */
+        post: operations["create_group"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1627,6 +1783,36 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+         * @description 工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+         */
+        get: operations["get_ws_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 改工作区的设置（所有者、管理员），只改给了的项。
+         * @description 改工作区的设置（所有者、管理员），只改给了的项。
+         *
+         *     - `content_csp_sources`：每一项只能是 `https://主机[:端口]`、`https://*.主机`，或者 `http://localhost[:端口]`、`http://127.0.0.1[:端口]`，最多 50 项；null 回到服务器的默认，`[]` 是都不许。改了马上生效。
+         *     - `sample`：只改给了的项，给 null 或空字符串是清掉这一项（回到服务器的配置）；`sample: null` 全部清掉。`api_key` 只能写不能读，明文存在库里（数据库的备份里也有）。换了 `base_url` 时不会用服务器的 key；工作区填的地址只能是公网地址。`rate` 是数字或 `"30/min"`。
+         *     - `types_install`：`admins`（默认）或 `editors`。
+         *
+         *     每次改都记一条审计 `settings.changed`（只记改了哪些项）。
+         */
+        patch: operations["patch_ws_settings"];
         trace?: never;
     };
     "/workspaces/{ws}/trash": {
@@ -2039,6 +2225,27 @@ export interface webhooks {
 }
 export interface components {
     schemas: {
+        /** @description 改访问设置：`{ "inherit": true }`，或者 `{ "inherit": false, "general": "none", "grants": [...] }`。 */
+        AccessInput: {
+            /** @description workspace / view / none；inherit 是 false 时要给 */
+            general?: string | null;
+            /** @description 整个换掉；inherit 是 false 时不给 = 空单子（再加上自己，见约定 §1.1） */
+            grants?: components["schemas"]["GrantInput"][] | null;
+            inherit: boolean;
+        };
+        /** @description 节点的访问设置（`GET /pages/{id}/access`）。继承时 general、grants 是访问根的。 */
+        AccessView: {
+            /** @description 调用者能不能改访问设置（full） */
+            can_manage: boolean;
+            general: components["schemas"]["General"];
+            grants: components["schemas"]["GrantView"][];
+            /** @description 继承上级（没有自己的设置） */
+            inherit: boolean;
+            /** @description 调用者在这个节点上的角色 */
+            my_role: components["schemas"]["NodeRole"];
+            /** @description 访问根：设置从哪个节点来（自己有设置时是自己）；null = 一直到顶都没有设置 */
+            root?: string | null;
+        };
         /** @description 处理完了：给 ids，或者 upto（编号 ≤ upto 的都算），至少给一个。 */
         Ack: {
             /** @description 这些编号 */
@@ -2245,6 +2452,37 @@ export interface components {
             /** @description 页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址） */
             url: string;
         };
+        /** @description 一页审计，新的在前。 */
+        AuditList: {
+            items: components["schemas"]["AuditRow"][];
+            /** @description 还有下一页时给，带上它（`before=` 或 `cursor=`）再取 */
+            next_cursor?: string | null;
+        };
+        /** @description 库里的一条。 */
+        AuditRow: {
+            /** @description 动作，如 `auth.login`、`member.role_changed`、`settings.changed` */
+            action: string;
+            /** @description 操作人的编号；系统做的（定时清理）、没登录成功的是 null */
+            actor_id?: string | null;
+            /** @description user / agent / system */
+            actor_kind: string;
+            actor_name: string;
+            /**
+             * Format: int64
+             * @description 毫秒时间戳
+             */
+            at: number;
+            /** @description 附加的信息（每种动作不一样，见 docs/m5-contract.md §9） */
+            detail: Record<string, unknown>;
+            /** Format: int64 */
+            id: number;
+            ip?: string | null;
+            target_id?: string | null;
+            target_name?: string | null;
+            /** @description 对象的类型：user、agent、invite、share、type、workspace、page、database、artifact、group…… */
+            target_type?: string | null;
+            user_agent?: string | null;
+        };
         /** @description 登录方式和站点设置。 */
         AuthConfigBody: {
             /**
@@ -2256,9 +2494,11 @@ export interface components {
             mode: components["schemas"]["AuthMode"];
             /**
              * @description 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-             *     （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。旧版服务器没有这个字段
+             *     （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+             *     是所有者）。旧版服务器没有这个字段
              */
             needs_admin?: boolean;
+            oidc?: components["schemas"]["OidcInfo"] | null;
             signup: components["schemas"]["SignupMode"];
             /** @description 服务器的时区（IANA 名字） */
             timezone: string;
@@ -2378,6 +2618,14 @@ export interface components {
             title?: string | null;
             /** @description 从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品 */
             type?: string | null;
+        };
+        CreateGroup: {
+            /** @description 说明 */
+            about?: string | null;
+            /** @description OIDC 的组名：登录时按它同步成员 */
+            external?: string | null;
+            /** @description 组名，工作区里不能重复 */
+            name: string;
         };
         CreatePage: {
             after?: string | null;
@@ -2599,10 +2847,11 @@ export interface components {
          *     M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
          *     （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
          *     type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
-         *     type_unavailable 409（作品的类型被卸载了，发布时）。
+         *     type_unavailable 409（作品的类型被卸载了，发布时）；
+         *     M5：would_lock_out 400（改访问设置后自己就不是 full 了）、name_taken 409（组名重复）。
          * @enum {string}
          */
-        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin" | "row_exists" | "limit_reached" | "invalid_capabilities" | "invalid_type" | "unsupported_runtime" | "invalid_content" | "path_reserved_by_type" | "type_exists" | "type_in_use" | "type_unavailable" | "no_agent" | "rate_limited" | "not_configured" | "upstream_error";
+        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin" | "row_exists" | "limit_reached" | "invalid_capabilities" | "invalid_type" | "unsupported_runtime" | "invalid_content" | "path_reserved_by_type" | "type_exists" | "type_in_use" | "type_unavailable" | "no_agent" | "rate_limited" | "not_configured" | "upstream_error" | "would_lock_out" | "name_taken";
         ErrorInfo: {
             code: components["schemas"]["ErrorCode"];
             /** @description 给人看的原因 */
@@ -2626,6 +2875,77 @@ export interface components {
             content_base64?: string | null;
             /** @description 作品里的路径，如 `index.html`、`js/app.js` */
             path: string;
+        };
+        /**
+         * @description 一般访问：工作区成员凭工作区角色能拿到什么。
+         * @enum {string}
+         */
+        General: "workspace" | "view" | "none";
+        /** @description 一条授权（`PUT /pages/{id}/access` 的请求体里）。 */
+        GrantInput: {
+            id: string;
+            /** @description viewer / editor / full */
+            role: string;
+            /** @description user / agent / group */
+            type: string;
+        };
+        /** @description `GET /pages/{id}/access` 里单子上的一项。 */
+        GrantView: {
+            id: string;
+            kind?: components["schemas"]["PrincipalKind"] | null;
+            /**
+             * Format: int64
+             * @description 组的成员数（type 是 group 时）
+             */
+            members?: number | null;
+            name: string;
+            role: components["schemas"]["NodeRole"];
+            /** @description user（人或 agent）/ group */
+            type: string;
+        };
+        /** @description 用户组。 */
+        Group: {
+            about: string;
+            /** Format: int64 */
+            created_at: number;
+            created_by?: string | null;
+            /** @description OIDC 的组名：登录时按它同步成员；null = 只在这里管 */
+            external?: string | null;
+            id: string;
+            /**
+             * Format: int64
+             * @description 成员数（人和 agent）
+             */
+            members: number;
+            name: string;
+            workspace_id: string;
+        };
+        /** @description 组和组员（`GET /groups/{id}`）：和列表里的一样，只是 members 是组员列表（不是人数）。 */
+        GroupDetail: {
+            about: string;
+            /** Format: int64 */
+            created_at: number;
+            created_by?: string | null;
+            /** @description OIDC 的组名：登录时按它同步成员；null = 只在这里管 */
+            external?: string | null;
+            id: string;
+            /** @description 组员（人和 agent），按注册的先后排 */
+            members: components["schemas"]["GroupMember"][];
+            name: string;
+            workspace_id: string;
+        };
+        /** @description 工作区的组，按名字排；members 是人数。 */
+        GroupList: {
+            groups: components["schemas"]["Group"][];
+        };
+        /** @description 组员（`GET /groups/{id}` 的 members 里一项）。 */
+        GroupMember: {
+            avatar?: string | null;
+            email?: string | null;
+            id: string;
+            /** @description user / agent */
+            kind: components["schemas"]["PrincipalKind"];
+            name: string;
         };
         /** @description 中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。 */
         I18nText: {
@@ -2818,6 +3138,11 @@ export interface components {
             /** @description 新 token（旧的马上失效） */
             token: string;
         };
+        /**
+         * @description 节点角色。
+         * @enum {string}
+         */
+        NodeRole: "none" | "viewer" | "editor" | "full";
         NoteAgent: {
             id: string;
             name: string;
@@ -2840,7 +3165,15 @@ export interface components {
         };
         /** @description 评论时叫谁：false = 谁也不叫，`["agent:<id>", ...]` = 只叫这些（不给 / null = 按规则）。 */
         Notify: boolean | string[];
+        /** @description 登录页的 SSO 按钮。 */
+        OidcInfo: {
+            /** @description 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`） */
+            label: string;
+            /** @description 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进 */
+            only: boolean;
+        };
         Page: {
+            access?: components["schemas"]["General"] | null;
             /** Format: int64 */
             created_at: number;
             created_by?: string | null;
@@ -2850,6 +3183,9 @@ export interface components {
             id: string;
             /** @description page / database / row / artifact。 */
             kind?: string;
+            my_role?: components["schemas"]["NodeRole"] | null;
+            /** @description 上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给 */
+            orphan?: boolean | null;
             parent_id?: string | null;
             position: string;
             title: string;
@@ -2876,6 +3212,12 @@ export interface components {
             scope?: string | null;
             /** @description null = 不用 webhook */
             webhook?: string | null;
+        };
+        PatchGroup: {
+            about?: string | null;
+            /** @description OIDC 的组名；null 清掉，不给不改 */
+            external?: string | null;
+            name?: string | null;
         };
         PatchPage: {
             after?: string | null;
@@ -3137,6 +3479,18 @@ export interface components {
             /** @description `user` 或 `assistant` */
             role: string;
         };
+        /** @description 改 sample：只改给了的项；给 null 或空字符串是清掉这一项（回到服务器的）。 */
+        SamplePatch: {
+            /** @description 只能写；读的时候只给 `api_key_set` */
+            api_key?: string | null;
+            /** @description OpenAI 兼容接口的地址，如 `https://api.openai.com/v1` */
+            base_url?: string | null;
+            /** @description false = 这个工作区不用 sample */
+            enabled?: boolean | null;
+            model?: string | null;
+            /** @description 每人每分钟几次：数字或 `"30/min"` */
+            rate?: Record<string, unknown> | null;
+        };
         /** @description 页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。 */
         SampleRequest: {
             /** @description 图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里 */
@@ -3151,6 +3505,19 @@ export interface components {
             /** @description true：用 SSE 逐段返回 */
             stream?: boolean;
             system?: string | null;
+        };
+        /** @description 接口里的 sample：实际生效的配置，key 只说有没有。 */
+        SampleView: {
+            /** @description 有没有 key（key 本身读不出来） */
+            api_key_set: boolean;
+            base_url?: string | null;
+            /** @description 页面现在能不能用 sample */
+            enabled: boolean;
+            model?: string | null;
+            /** @description 工作区自己设了哪几项（`enabled`、`base_url`、`model`、`api_key`、`rate`）；空 = 全用服务器的 */
+            overridden: string[];
+            /** @description 每人每分钟几次，如 `30/min` */
+            rate: string;
         };
         /** @description 模型写的全文。 */
         Sampled: {
@@ -3219,6 +3586,13 @@ export interface components {
         Seq: {
             /** Format: int64 */
             seq: number;
+        };
+        /** @description 改设置：只改给了的项。 */
+        SettingsPatch: {
+            /** @description 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认，`[]` = 都不许 */
+            content_csp_sources?: string[] | null;
+            sample?: components["schemas"]["SamplePatch"] | null;
+            types_install?: components["schemas"]["TypesInstall"] | null;
         };
         /** @description 页面的公开分享链接。 */
         ShareView: {
@@ -3379,6 +3753,8 @@ export interface components {
         };
         /** @description 工作区能用的类型。 */
         TypeList: {
+            /** @description 调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能） */
+            can_install: boolean;
             /** @description 内置 + 工作区装的 + 原生（文档、数据库），按英文名排 */
             types: components["schemas"]["TypeSummary"][];
         };
@@ -3422,6 +3798,11 @@ export interface components {
             /** @description 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的） */
             versions: string[];
         };
+        /**
+         * @description 谁能装、卸类型。
+         * @enum {string}
+         */
+        TypesInstall: "admins" | "editors";
         Undo: {
             /**
              * Format: int64
@@ -3562,6 +3943,17 @@ export interface components {
             icon?: string | null;
             /** @description 新名字 */
             name?: string | null;
+        };
+        /** @description 工作区的设置。 */
+        WsSettingsBody: {
+            /** @description 服务器的默认（`OAD_CONTENT_CSP_SOURCES`） */
+            content_csp_default: string[];
+            /** @description 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`） */
+            content_csp_sources?: string[] | null;
+            /** @description `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set` */
+            sample: components["schemas"]["SampleView"];
+            /** @description 谁能装、卸类型 */
+            types_install: components["schemas"]["TypesInstall"];
         };
     };
     responses: never;
@@ -4008,13 +4400,14 @@ export interface operations {
     };
     artifact_archive: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -4060,13 +4453,14 @@ export interface operations {
     };
     upload_artifact_asset: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 文件名（默认 file） */
+                name?: string;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 文件名（默认 file） */
-                name: string | null;
             };
             cookie?: never;
         };
@@ -4197,21 +4591,22 @@ export interface operations {
     };
     list_artifact_rows: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的 */
+                where?: string;
+                /** @description 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后 */
+                order?: string;
+                /** @description 一页几行（默认 100，最多 500） */
+                limit?: number;
+                /** @description 上一页返回的 cursor */
+                cursor?: string;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
                 /** @description 集合 */
                 collection: string;
-                /** @description 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的 */
-                where: string | null;
-                /** @description 字段名，`-` 开头倒序；`created_at`、`updated_at` 是行的时间。默认按建的先后 */
-                order: string | null;
-                /** @description 一页几行（默认 100，最多 500） */
-                limit: number | null;
-                /** @description 上一页返回的 cursor */
-                cursor: string | null;
             };
             cookie?: never;
         };
@@ -4488,7 +4883,10 @@ export interface operations {
     };
     delete_artifact_row: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 要对上的修订号 */
+                if_rev?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
@@ -4497,8 +4895,6 @@ export interface operations {
                 collection: string;
                 /** @description 行 id */
                 row: string;
-                /** @description 要对上的修订号 */
-                if_rev: number | null;
             };
             cookie?: never;
         };
@@ -4717,13 +5113,14 @@ export interface operations {
     };
     list_artifact_files: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -4769,15 +5166,16 @@ export interface operations {
     };
     get_artifact_file: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
                 /** @description 作品里的路径 */
                 path: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -4964,13 +5362,14 @@ export interface operations {
     };
     list_artifact_state: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 键的前缀，不给是全部 */
+                prefix?: string;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 键的前缀，不给是全部 */
-                prefix: string | null;
             };
             cookie?: never;
         };
@@ -5151,15 +5550,16 @@ export interface operations {
     };
     delete_artifact_state: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 要对上的修订号（0 = 必须不存在） */
+                if_rev?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
                 /** @description 键（网址编码） */
                 key: string;
-                /** @description 要对上的修订号（0 = 必须不存在） */
-                if_rev: number | null;
             };
             cookie?: never;
         };
@@ -5212,13 +5612,14 @@ export interface operations {
     };
     artifact_ticket: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 版本号，不给是最新版 */
+                version?: number;
+            };
             header?: never;
             path: {
                 /** @description 作品 */
                 id: string;
-                /** @description 版本号，不给是最新版 */
-                version: number | null;
             };
             cookie?: never;
         };
@@ -5583,6 +5984,50 @@ export interface operations {
         responses: {
             /** @description 成功，没有内容 */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    oidc_callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description 提供方报错时有 */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 跳到 next 或登录页 */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    oidc_start: {
+        parameters: {
+            query?: {
+                /** @description 登录完跳到哪：本站的相对路径（`/` 开头，不能是 `//`），不合格的当 `/` */
+                next?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 跳到提供方，或者（失败时）登录页 */
+            303: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7043,6 +7488,271 @@ export interface operations {
             };
         };
     };
+    get_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDetail"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删了 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchGroup"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_group_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+                /** @description 成员（人或 agent） */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_group_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+                /** @description 成员（人或 agent） */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     invite_info: {
         parameters: {
             query?: never;
@@ -7571,6 +8281,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_page_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 页面、库、作品或行（行给出所在库的设置） */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_page_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 页面、库或作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessInput"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
                 };
             };
             /** @description 参数不对 */
@@ -9425,21 +10239,22 @@ export interface operations {
     };
     list_artifacts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 排序：只有 `updated`（默认，最近更新的在前） */
+                sort?: string;
+                /** @description 只要这个类型的作品；`html` 表示自由 HTML 作品 */
+                type?: string;
+                /** @description 标题里含这段（不分大小写） */
+                q?: string;
+                /** @description 上一页返回的 cursor */
+                cursor?: string;
+                /** @description 一页几个，1–200，默认 50 */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
-                /** @description 排序：只有 `updated`（默认，最近更新的在前） */
-                sort: string | null;
-                /** @description 只要这个类型的作品；`html` 表示自由 HTML 作品 */
-                type: string | null;
-                /** @description 标题里含这段（不分大小写） */
-                q: string | null;
-                /** @description 上一页返回的 cursor */
-                cursor: string | null;
-                /** @description 一页几个，1–200，默认 50 */
-                limit: number | null;
             };
             cookie?: never;
         };
@@ -9566,17 +10381,18 @@ export interface operations {
     };
     import_artifact: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字） */
+                title?: string;
+                /** @description 放在哪个页面下面 */
+                parent_id?: string;
+                /** @description 导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件） */
+                type?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
-                /** @description 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字） */
-                title: string | null;
-                /** @description 放在哪个页面下面 */
-                parent_id: string | null;
-                /** @description 导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件） */
-                type: string | null;
             };
             cookie?: never;
         };
@@ -9625,6 +10441,132 @@ export interface operations {
             };
             /** @description 太大 */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_audit: {
+        parameters: {
+            query?: {
+                /** @description 只要编号比它小的：上一页给的 `next_cursor` */
+                before?: string;
+                /** @description 同 `before`（和别的列表接口的翻页参数一样） */
+                cursor?: string;
+                /** @description 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部） */
+                limit?: number;
+                /** @description 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*` */
+                action?: string;
+                /** @description 操作人的编号 */
+                actor?: string;
+                /** @description 对象的编号 */
+                target?: string;
+            };
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditList"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_csv: {
+        parameters: {
+            query?: {
+                /** @description 只要编号比它小的：上一页给的 `next_cursor` */
+                before?: string;
+                /** @description 同 `before`（和别的列表接口的翻页参数一样） */
+                cursor?: string;
+                /** @description 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部） */
+                limit?: number;
+                /** @description 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*` */
+                action?: string;
+                /** @description 操作人的编号 */
+                actor?: string;
+                /** @description 对象的编号 */
+                target?: string;
+            };
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9901,6 +10843,128 @@ export interface operations {
             };
             /** @description 太大 */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_groups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupList"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGroup"];
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10517,6 +11581,101 @@ export interface operations {
             };
         };
     };
+    get_ws_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WsSettingsBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_ws_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WsSettingsBody"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     trash_list: {
         parameters: {
             query?: {
@@ -10715,15 +11874,16 @@ export interface operations {
     };
     get_type: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 哪个版本（不给是最新的） */
+                version?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
                 /** @description 类型 */
                 id: string;
-                /** @description 哪个版本（不给是最新的） */
-                version: string | null;
             };
             cookie?: never;
         };
@@ -10769,15 +11929,16 @@ export interface operations {
     };
     uninstall_type: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 哪个版本（不给是最新的） */
+                version?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
                 ws: string;
                 /** @description 类型 */
                 id: string;
-                /** @description 哪个版本（不给是最新的） */
-                version: string | null;
             };
             cookie?: never;
         };
@@ -10841,7 +12002,10 @@ export interface operations {
     };
     get_type_file: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 哪个版本（不给是最新的） */
+                version?: string;
+            };
             header?: never;
             path: {
                 /** @description 工作区 */
@@ -10850,8 +12014,6 @@ export interface operations {
                 id: string;
                 /** @description 类型里的路径 */
                 path: string;
-                /** @description 哪个版本（不给是最新的） */
-                version: string | null;
             };
             cookie?: never;
         };

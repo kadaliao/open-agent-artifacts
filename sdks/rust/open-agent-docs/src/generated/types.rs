@@ -14,6 +14,36 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 改访问设置：`{ "inherit": true }`，或者 `{ "inherit": false, "general": "none", "grants": [...] }`。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccessInput {
+    /// workspace / view / none；inherit 是 false 时要给
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub general: crate::Nullable<String>,
+    /// 整个换掉；inherit 是 false 时不给 = 空单子（再加上自己，见约定 §1.1）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub grants: crate::Nullable<Vec<GrantInput>>,
+    pub inherit: bool,
+}
+
+/// 节点的访问设置（`GET /pages/{id}/access`）。继承时 general、grants 是访问根的。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccessView {
+    /// 调用者能不能改访问设置（full）
+    pub can_manage: bool,
+    pub general: General,
+    pub grants: Vec<GrantView>,
+    /// 继承上级（没有自己的设置）
+    pub inherit: bool,
+    /// 调用者在这个节点上的角色
+    pub my_role: NodeRole,
+    /// 访问根：设置从哪个节点来（自己有设置时是自己）；null = 一直到顶都没有设置
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
 /// 处理完了：给 ids，或者 upto（编号 ≤ upto 的都算），至少给一个。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -302,6 +332,46 @@ pub struct AssetView {
     pub url: String,
 }
 
+/// 一页审计，新的在前。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditList {
+    pub items: Vec<AuditRow>,
+    /// 还有下一页时给，带上它（`before=` 或 `cursor=`）再取
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// 库里的一条。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditRow {
+    /// 动作，如 `auth.login`、`member.role_changed`、`settings.changed`
+    pub action: String,
+    /// 操作人的编号；系统做的（定时清理）、没登录成功的是 null
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor_id: Option<String>,
+    /// user / agent / system
+    pub actor_kind: String,
+    pub actor_name: String,
+    /// 毫秒时间戳
+    pub at: i64,
+    /// 附加的信息（每种动作不一样，见 docs/m5-contract.md §9）
+    pub detail: serde_json::Value,
+    pub id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_name: Option<String>,
+    /// 对象的类型：user、agent、invite、share、type、workspace、page、database、artifact、group……
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
+}
+
 /// 登录方式和站点设置。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -313,9 +383,13 @@ pub struct AuthConfigBody {
     /// 登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）
     pub mode: AuthMode,
     /// 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-    /// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。旧版服务器没有这个字段
+    /// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+    /// 是所有者）。旧版服务器没有这个字段
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_admin: Option<bool>,
+    /// OIDC 登录（`OAD_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oidc: Option<OidcInfo>,
     pub signup: SignupMode,
     /// 服务器的时区（IANA 名字）
     pub timezone: String,
@@ -547,6 +621,19 @@ pub struct CreateArtifactBody {
     /// 从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub r#type: crate::Nullable<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateGroup {
+    /// 说明
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub about: crate::Nullable<String>,
+    /// OIDC 的组名：登录时按它同步成员
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub external: crate::Nullable<String>,
+    /// 组名，工作区里不能重复
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -897,7 +984,8 @@ pub struct ErrorBody {
 /// M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
 /// （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
 /// type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
-/// type_unavailable 409（作品的类型被卸载了，发布时）。
+/// type_unavailable 409（作品的类型被卸载了，发布时）；
+/// M5：would_lock_out 400（改访问设置后自己就不是 full 了）、name_taken 409（组名重复）。
 ///
 /// 服务器以后加了新的值时是 `Other`。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -964,6 +1052,10 @@ pub enum ErrorCode {
     NotConfigured,
     /// `upstream_error`
     UpstreamError,
+    /// `would_lock_out`
+    WouldLockOut,
+    /// `name_taken`
+    NameTaken,
     /// 这个版本的 SDK 还不认识的值
     Other(String),
 }
@@ -1002,6 +1094,8 @@ impl ErrorCode {
             ErrorCode::RateLimited => "rate_limited",
             ErrorCode::NotConfigured => "not_configured",
             ErrorCode::UpstreamError => "upstream_error",
+            ErrorCode::WouldLockOut => "would_lock_out",
+            ErrorCode::NameTaken => "name_taken",
             ErrorCode::Other(s) => s,
         }
     }
@@ -1040,6 +1134,8 @@ impl From<&str> for ErrorCode {
             "rate_limited" => ErrorCode::RateLimited,
             "not_configured" => ErrorCode::NotConfigured,
             "upstream_error" => ErrorCode::UpstreamError,
+            "would_lock_out" => ErrorCode::WouldLockOut,
+            "name_taken" => ErrorCode::NameTaken,
             other => ErrorCode::Other(other.to_string()),
         }
     }
@@ -1151,6 +1247,150 @@ pub struct FileInput {
     pub content_base64: crate::Nullable<String>,
     /// 作品里的路径，如 `index.html`、`js/app.js`
     pub path: String,
+}
+
+/// 一般访问：工作区成员凭工作区角色能拿到什么。
+///
+/// 服务器以后加了新的值时是 `Other`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum General {
+    /// `workspace`
+    #[default]
+    Workspace,
+    /// `view`
+    View,
+    /// `none`
+    None,
+    /// 这个版本的 SDK 还不认识的值
+    Other(String),
+}
+
+impl General {
+    /// 线上的写法
+    pub fn as_str(&self) -> &str {
+        match self {
+            General::Workspace => "workspace",
+            General::View => "view",
+            General::None => "none",
+            General::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for General {
+    fn from(s: &str) -> Self {
+        match s {
+            "workspace" => General::Workspace,
+            "view" => General::View,
+            "none" => General::None,
+            other => General::Other(other.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for General {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for General {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for General {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(General::from(s.as_str()))
+    }
+}
+
+/// 一条授权（`PUT /pages/{id}/access` 的请求体里）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GrantInput {
+    pub id: String,
+    /// viewer / editor / full
+    pub role: String,
+    /// user / agent / group
+    pub r#type: String,
+}
+
+/// `GET /pages/{id}/access` 里单子上的一项。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GrantView {
+    pub id: String,
+    /// 人或 agent（type 是 user 时）：user / agent
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PrincipalKind>,
+    /// 组的成员数（type 是 group 时）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub members: Option<i64>,
+    pub name: String,
+    pub role: NodeRole,
+    /// user（人或 agent）/ group
+    pub r#type: String,
+}
+
+/// 用户组。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub about: String,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    /// OIDC 的组名：登录时按它同步成员；null = 只在这里管
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external: Option<String>,
+    pub id: String,
+    /// 成员数（人和 agent）
+    pub members: i64,
+    pub name: String,
+    pub workspace_id: String,
+}
+
+/// 组和组员（`GET /groups/{id}`）：和列表里的一样，只是 members 是组员列表（不是人数）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupDetail {
+    pub about: String,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    /// OIDC 的组名：登录时按它同步成员；null = 只在这里管
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external: Option<String>,
+    pub id: String,
+    /// 组员（人和 agent），按注册的先后排
+    pub members: Vec<GroupMember>,
+    pub name: String,
+    pub workspace_id: String,
+}
+
+/// 工作区的组，按名字排；members 是人数。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupList {
+    pub groups: Vec<Group>,
+}
+
+/// 组员（`GET /groups/{id}` 的 members 里一项）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupMember {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    pub id: String,
+    /// user / agent
+    pub kind: PrincipalKind,
+    pub name: String,
 }
 
 /// 中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。
@@ -1432,6 +1672,69 @@ pub struct NewToken {
     pub token: String,
 }
 
+/// 节点角色。
+///
+/// 服务器以后加了新的值时是 `Other`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NodeRole {
+    /// `none`
+    #[default]
+    None,
+    /// `viewer`
+    Viewer,
+    /// `editor`
+    Editor,
+    /// `full`
+    Full,
+    /// 这个版本的 SDK 还不认识的值
+    Other(String),
+}
+
+impl NodeRole {
+    /// 线上的写法
+    pub fn as_str(&self) -> &str {
+        match self {
+            NodeRole::None => "none",
+            NodeRole::Viewer => "viewer",
+            NodeRole::Editor => "editor",
+            NodeRole::Full => "full",
+            NodeRole::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for NodeRole {
+    fn from(s: &str) -> Self {
+        match s {
+            "none" => NodeRole::None,
+            "viewer" => NodeRole::Viewer,
+            "editor" => NodeRole::Editor,
+            "full" => NodeRole::Full,
+            other => NodeRole::Other(other.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for NodeRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for NodeRole {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for NodeRole {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(NodeRole::from(s.as_str()))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoteAgent {
@@ -1489,9 +1792,22 @@ impl From<Vec<String>> for Notify {
     }
 }
 
+/// 登录页的 SSO 按钮。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OidcInfo {
+    /// 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）
+    pub label: String,
+    /// 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
+    pub only: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Page {
+    /// 访问根的一般访问（workspace / view / none）：页面列表和详情里按看的人给，别处（事件等）没有
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<General>,
     pub created_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
@@ -1503,6 +1819,12 @@ pub struct Page {
     /// page / database / row / artifact。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// 看的人在这个节点上的角色（viewer / editor / full）：页面列表和详情里给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub my_role: Option<NodeRole>,
+    /// 上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orphan: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub position: String,
@@ -1543,6 +1865,18 @@ pub struct PatchAgent {
     /// null = 不用 webhook
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub webhook: crate::Nullable<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PatchGroup {
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub about: crate::Nullable<String>,
+    /// OIDC 的组名；null 清掉，不给不改
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub external: crate::Nullable<String>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub name: crate::Nullable<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2088,6 +2422,9 @@ pub struct Restored {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RestoredPage {
+    /// 访问根的一般访问（workspace / view / none）：页面列表和详情里按看的人给，别处（事件等）没有
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<General>,
     pub created_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
@@ -2099,6 +2436,12 @@ pub struct RestoredPage {
     /// page / database / row / artifact。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// 看的人在这个节点上的角色（viewer / editor / full）：页面列表和详情里给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub my_role: Option<NodeRole>,
+    /// 上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orphan: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub position: String,
@@ -2234,6 +2577,26 @@ pub struct SampleMessage {
     pub role: String,
 }
 
+/// 改 sample：只改给了的项；给 null 或空字符串是清掉这一项（回到服务器的）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SamplePatch {
+    /// 只能写；读的时候只给 `api_key_set`
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub api_key: crate::Nullable<String>,
+    /// OpenAI 兼容接口的地址，如 `https://api.openai.com/v1`
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub base_url: crate::Nullable<String>,
+    /// false = 这个工作区不用 sample
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub enabled: crate::Nullable<bool>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub model: crate::Nullable<String>,
+    /// 每人每分钟几次：数字或 `"30/min"`
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub rate: crate::Nullable<serde_json::Value>,
+}
+
 /// 页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2253,6 +2616,24 @@ pub struct SampleRequest {
     pub stream: Option<bool>,
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub system: crate::Nullable<String>,
+}
+
+/// 接口里的 sample：实际生效的配置，key 只说有没有。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SampleView {
+    /// 有没有 key（key 本身读不出来）
+    pub api_key_set: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// 页面现在能不能用 sample
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// 工作区自己设了哪几项（`enabled`、`base_url`、`model`、`api_key`、`rate`）；空 = 全用服务器的
+    pub overridden: Vec<String>,
+    /// 每人每分钟几次，如 `30/min`
+    pub rate: String,
 }
 
 /// 模型写的全文。
@@ -2403,6 +2784,20 @@ pub struct SelectOption {
 #[serde(default)]
 pub struct Seq {
     pub seq: i64,
+}
+
+/// 改设置：只改给了的项。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsPatch {
+    /// 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认，`[]` = 都不许
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub content_csp_sources: crate::Nullable<Vec<String>>,
+    /// null = 全部回到服务器的配置
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub sample: crate::Nullable<SamplePatch>,
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub types_install: crate::Nullable<TypesInstall>,
 }
 
 /// 页面的公开分享链接。
@@ -2728,6 +3123,8 @@ pub struct TypeDetail {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TypeList {
+    /// 调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能）
+    pub can_install: bool,
     /// 内置 + 工作区装的 + 原生（文档、数据库），按英文名排
     pub types: Vec<TypeSummary>,
 }
@@ -2784,6 +3181,61 @@ pub struct TypeSummary {
     pub version: Option<String>,
     /// 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的）
     pub versions: Vec<String>,
+}
+
+/// 谁能装、卸类型。
+///
+/// 服务器以后加了新的值时是 `Other`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TypesInstall {
+    /// `admins`
+    #[default]
+    Admins,
+    /// `editors`
+    Editors,
+    /// 这个版本的 SDK 还不认识的值
+    Other(String),
+}
+
+impl TypesInstall {
+    /// 线上的写法
+    pub fn as_str(&self) -> &str {
+        match self {
+            TypesInstall::Admins => "admins",
+            TypesInstall::Editors => "editors",
+            TypesInstall::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for TypesInstall {
+    fn from(s: &str) -> Self {
+        match s {
+            "admins" => TypesInstall::Admins,
+            "editors" => TypesInstall::Editors,
+            other => TypesInstall::Other(other.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for TypesInstall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for TypesInstall {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for TypesInstall {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(TypesInstall::from(s.as_str()))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -3027,6 +3479,21 @@ pub struct WsPatch {
     /// 新名字
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub name: crate::Nullable<String>,
+}
+
+/// 工作区的设置。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WsSettingsBody {
+    /// 服务器的默认（`OAD_CONTENT_CSP_SOURCES`）
+    pub content_csp_default: Vec<String>,
+    /// 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_csp_sources: Option<Vec<String>>,
+    /// `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set`
+    pub sample: SampleView,
+    /// 谁能装、卸类型
+    pub types_install: TypesInstall,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

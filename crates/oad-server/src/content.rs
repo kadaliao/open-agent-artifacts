@@ -87,9 +87,10 @@ fn frame_ancestors(s: &AppState) -> String {
     list.join(" ")
 }
 
-/// 内容的 CSP（每个响应都带）。
-pub(crate) fn csp(s: &AppState) -> String {
-    let cdn = s.config.content_csp_sources.join(" ");
+/// 内容的 CSP（每个响应都带）。`sources` 是能加载脚本、样式、字体的来源：作品所在工作区设了白名单就用它（M5），
+/// 否则是服务器的 `OAD_CONTENT_CSP_SOURCES`。
+pub(crate) fn csp(s: &AppState, sources: &[String]) -> String {
+    let cdn = sources.join(" ");
     let sp = |x: &str| {
         if cdn.is_empty() {
             x.to_string()
@@ -114,9 +115,14 @@ frame-ancestors {}",
     )
 }
 
-/// 安全头（盖掉原来的）。
+/// 安全头（盖掉原来的），CSP 用服务器默认的来源。
 fn secure(s: &AppState, h: &mut HeaderMap) {
-    if let Ok(v) = HeaderValue::from_str(&csp(s)) {
+    secure_with(s, &s.config.content_csp_sources, h)
+}
+
+/// 安全头，CSP 用给定的来源（作品所在工作区的白名单）。
+fn secure_with(s: &AppState, sources: &[String], h: &mut HeaderMap) {
+    if let Ok(v) = HeaderValue::from_str(&csp(s, sources)) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
     }
     h.insert(
@@ -194,6 +200,12 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
         Ok(t) => t,
         Err(e) => return deny(s, e),
     };
+    // 作品所在工作区的白名单（有缓存，改了马上生效）；没设用服务器的
+    let sources = s
+        .core
+        .content_csp_sources(&t.artifact_id)
+        .await
+        .unwrap_or_else(|| s.config.content_csp_sources.clone());
     // 空路径是入口（自由作品 index.html，类型作品类型的 entry），交给 resolve_content 定
     let path = if !path.is_empty() && path.ends_with('/') {
         format!("{path}{INDEX}")
@@ -214,7 +226,7 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
                             .unwrap_or(HeaderValue::from_static("application/octet-stream")),
                     );
                     let mut r = bytes(s, &f.blob.hash, f.blob.size as u64, headers, h).await;
-                    secure(s, r.headers_mut());
+                    secure_with(s, &sources, r.headers_mut());
                     r
                 }
                 Err(_) => plain(s, StatusCode::NOT_FOUND, "not found"),
@@ -243,9 +255,15 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
     );
     if f.mime.starts_with("text/html") {
         let channel = s.core.ticket_channel(ticket);
-        let etag = format!("\"{}.{}\"", f.hash, &channel[..12]);
+        // CSP 在 HTML 的响应头里：白名单改了 ETag 要跟着变，而且 HTML 每次都要问（不然浏览器缓存里的旧 CSP 还能用 5 分钟）
+        let csp_tag = &oad_core::ids::hash_token(&sources.join(" "))[..8];
+        let etag = format!("\"{}.{}.{csp_tag}\"", f.hash, &channel[..12]);
         h.insert(header::ETAG, HeaderValue::from_str(&etag).unwrap());
-        secure(s, &mut h);
+        secure_with(s, &sources, &mut h);
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
         if if_none_match(headers, &etag) {
             return (StatusCode::NOT_MODIFIED, h).into_response();
         }
@@ -275,7 +293,7 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
         },
         _ => bytes(s, &f.hash, f.size as u64, headers, h).await,
     };
-    secure(s, r.headers_mut());
+    secure_with(s, &sources, r.headers_mut());
     r
 }
 

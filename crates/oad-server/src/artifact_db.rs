@@ -30,6 +30,7 @@ pub fn routes() -> Router<AppState> {
 
 /// 列表的查询参数。
 #[derive(Deserialize, IntoParams, Default)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct RowsQuery {
     /// 网址编码的 JSON：字段 → 值，等值匹配，可以多个；`{"$by":"me"}` 是自己建的
     #[serde(rename = "where")]
@@ -174,6 +175,7 @@ pub(crate) async fn replace_row(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct IfRevQuery {
     /// 要对上的修订号
     if_rev: Option<i64>,

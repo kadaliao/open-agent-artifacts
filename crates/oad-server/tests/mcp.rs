@@ -36,6 +36,9 @@ const TOOLS: &[&str] = &[
     "list_types",
     "describe_type",
     "create_from_type",
+    "get_access",
+    "set_access",
+    "list_groups",
 ];
 
 /// 读出来的正文里 ⟦⟧ 中的块编号，按顺序。

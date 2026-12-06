@@ -614,7 +614,7 @@ async fn persister(
                             workspace_id: page.workspace_id.clone(),
                             name: "db.changed",
                             data: serde_json::json!({ "db_id": db, "seq": m.seq }),
-                            to: crate::events::Audience::All,
+                            to: crate::events::Audience::Node(db.clone()),
                         });
                     }
                     events.page(EventKind::Updated, page);

@@ -230,6 +230,18 @@ export type StateEntry = Omit<S['StateEntry'], 'value'> & { value: unknown }
 export type ArtifactRow = Omit<S['RowView'], 'data'> & { data: Record<string, unknown> }
 export type ArtifactRowList = Omit<S['RowList'], 'rows'> & { rows: ArtifactRow[] }
 export type TypeSummary = S['TypeSummary']
+
+// M5：访问设置、用户组、审计、工作区设置（docs/m5-contract.md）
+export type AccessView = S['AccessView']
+export type AccessInput = S['AccessInput']
+export type GrantView = S['GrantView']
+/** 用户组（列表里的一项，members 是人数）。不叫 Group：和数据库查询结果的分组重名 */
+export type UserGroup = S['Group']
+export type GroupDetail = S['GroupDetail']
+export type GroupMember = S['GroupMember']
+export type AuditRow = S['AuditRow']
+export type AuditList = S['AuditList']
+export type WsSettings = S['WsSettingsBody']
 export type TypeDetail = S['TypeDetail']
 export type Suggestion = S['SuggestionView']
 export type SuggestionsResolved = S['Resolved']

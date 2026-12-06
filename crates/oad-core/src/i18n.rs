@@ -585,6 +585,15 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
     ("选项要有名字", "Option needs a name"),
     ("formula 要是字符串", "formula must be a string"),
     ("「{name}」不是关联", "\"{name}\" is not a relation"),
+    ("关联的库 {t} 不存在", "Related database {t} not found"),
+    (
+        "看不到「{name}」关联的库，不能改这一列",
+        "You can't see the database \"{name}\" links to, so you can't change this column",
+    ),
+    (
+        "看不到「{name}」关联的库，不能改这一列的类型和设置",
+        "You can't see the database \"{name}\" links to, so you can't change this column's type or settings",
+    ),
     (
         "关联的库里没有属性「{t}」",
         "The related database has no property \"{t}\"",
@@ -1239,6 +1248,136 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
     ("docx 读不了", "Can't read the docx"),
     ("docx 读不了：{e}", "Can't read the docx: {e}"),
     ("生成 docx 失败：{e}", "Failed to build the docx: {e}"),
+    // M5：访问控制、用户组
+    ("要有完全权限（full）", "Full access is required"),
+    (
+        "没有原来上级的编辑权限，不能移走",
+        "You can't move it out: you can't edit its current parent",
+    ),
+    (
+        "行跟着所在的数据库，不能单独设访问权限",
+        "A row follows its database; it can't have its own access settings",
+    ),
+    (
+        "general 只能是 workspace、view、none，不是 {g}",
+        "general must be workspace, view or none, not {g}",
+    ),
+    (
+        "不继承时要给 general（workspace、view、none）",
+        "Give general (workspace, view or none) when not inheriting",
+    ),
+    (
+        "改完以后你自己就没有完全权限了：先把自己加进单子（full）",
+        "You would no longer have full access afterwards: add yourself to the grants (full) first",
+    ),
+    ("单子太长了（最多 500 项）", "Too many grants (at most 500)"),
+    (
+        "role 只能是 viewer、editor、full，不是 {r}",
+        "role must be viewer, editor or full, not {r}",
+    ),
+    (
+        "{id} 不是这个工作区的成员",
+        "{id} is not a member of this workspace",
+    ),
+    (
+        "type 只能是 user、agent、group，不是 {t}",
+        "type must be user, agent or group, not {t}",
+    ),
+    (
+        "{id} 在单子里出现了两次",
+        "{id} appears twice in the grants",
+    ),
+    ("组 {id} 不存在", "Group {id} not found"),
+    ("组名不能是空的", "The group name can't be empty"),
+    (
+        "组名最多 100 个字",
+        "The group name can be at most 100 characters",
+    ),
+    (
+        "说明最多 2000 个字",
+        "The description can be at most 2000 characters",
+    ),
+    (
+        "已经有叫 {name} 的组了",
+        "A group named {name} already exists",
+    ),
+    (
+        "external 最多 200 个字",
+        "external can be at most 200 characters",
+    ),
+    ("只有管理员能管用户组", "Only admins can manage user groups"),
+    ("成员 {user_id} 不存在", "Member {user_id} not found"),
+    (
+        "成员 {user_id} 不在这个组里",
+        "Member {user_id} is not in this group",
+    ),
+    ("无权查看", "No access"),
+    // M5 审计、OIDC、工作区设置
+    ("Agent 不能看审计日志", "Agents can't read the audit log"),
+    (
+        "只有管理员能看审计日志",
+        "Only admins can read the audit log",
+    ),
+    (
+        "OIDC 要配 OAD_OIDC_ISSUER 和 OAD_OIDC_CLIENT_ID",
+        "OIDC needs OAD_OIDC_ISSUER and OAD_OIDC_CLIENT_ID",
+    ),
+    (
+        "OAD_OIDC_ISSUER 要是 http(s):// 开头的地址",
+        "OAD_OIDC_ISSUER must start with http(s)://",
+    ),
+    (
+        "OIDC 登录只能和本地登录（OAD_AUTH=local）一起用",
+        "OIDC login only works with local login (OAD_AUTH=local)",
+    ),
+    (
+        "content_csp_sources 里的 {v} 不行：只能是 https://主机[:端口]、https://*.主机，或者 http://localhost[:端口]、http://127.0.0.1[:端口]",
+        "{v} isn't allowed in content_csp_sources: use https://host[:port], https://*.host, http://localhost[:port] or http://127.0.0.1[:port]",
+    ),
+    (
+        "content_csp_sources 最多 {n} 项",
+        "content_csp_sources can have at most {n} items",
+    ),
+    (
+        "sample.rate 要是 1 到 10000 的整数（每人每分钟几次），或者写成 \"30/min\"",
+        "sample.rate must be a whole number from 1 to 10000 (per person per minute), or \"30/min\"",
+    ),
+    (
+        "sample.{f} 不对（最长 {n} 个字，不能有换行之类的控制字符）",
+        "sample.{f} is invalid (at most {n} characters, no line breaks or other control characters)",
+    ),
+    (
+        "sample.base_url 要是 http:// 或 https:// 开头的地址",
+        "sample.base_url must start with http:// or https://",
+    ),
+    (
+        "sample.base_url 要是 http:// 或 https:// 开头的地址（不带用户名、? 和 #）",
+        "sample.base_url must start with http:// or https:// (no user name, ? or #)",
+    ),
+    (
+        "sample.base_url 不允许：{e}",
+        "sample.base_url isn't allowed: {e}",
+    ),
+    (
+        "sample.api_key 里不能有空白",
+        "sample.api_key can't contain spaces",
+    ),
+    (
+        "要用 sample 得有 base_url 和 model（这个工作区填，或者服务器配 OAD_LLM_*）",
+        "sample needs a base_url and a model (set them here, or OAD_LLM_* on the server)",
+    ),
+    (
+        "Agent 不能看、改工作区设置",
+        "Agents can't read or change workspace settings",
+    ),
+    (
+        "只有管理员能看、改工作区设置",
+        "Only admins can read or change workspace settings",
+    ),
+    (
+        "只有编辑者以上能装、卸类型",
+        "Only editors and above can install or uninstall types",
+    ),
 ];
 
 /// oad-db 的话的英文（DbError、公式错误）：oad-db 只出中文，用到它的地方带上这张表翻。

@@ -1,0 +1,314 @@
+/* 分享对话框上半部分：谁能访问（AccessPanel.tsx） */
+.acc {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--oad-line);
+}
+.acc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+.acc-head b {
+  font-size: 14px;
+  font-weight: 650;
+}
+.acc-saving {
+  color: var(--oad-fg-3);
+  font-size: 12px;
+}
+.acc-sk {
+  height: 14px;
+  margin: 4px 0;
+}
+
+/* 继承自 ‹上级› */
+.acc-inherit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 8px;
+  background: var(--oad-bg-2);
+  color: var(--oad-fg-2);
+  font-size: 13px;
+}
+.acc-inherit svg {
+  flex: none;
+  color: var(--oad-fg-3);
+}
+.acc-inherit-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acc-inherit .btn {
+  flex: none;
+}
+
+/* 添加：搜索框 + 角色 */
+.acc-add {
+  display: flex;
+  gap: 6px;
+}
+.acc-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.acc-search-ico {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--oad-fg-3);
+  pointer-events: none;
+}
+.acc-search input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 30px;
+  border: 1px solid var(--oad-line-2);
+  border-radius: 8px;
+  background: var(--oad-bg);
+  color: var(--oad-fg);
+  font: 13.5px var(--oad-font);
+  outline: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.acc-search input::placeholder {
+  color: var(--oad-fg-3);
+}
+.acc-search input:focus {
+  border-color: var(--oad-accent);
+  box-shadow: 0 0 0 3px var(--oad-accent-soft);
+}
+.acc-results {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--oad-bg);
+  box-shadow: var(--oad-shadow);
+  animation: oad-pop 0.1s ease-out;
+}
+.acc-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.acc-result[aria-selected='true'] {
+  background: var(--oad-bg-3);
+}
+.acc-result-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.acc-result-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+}
+.acc-results-empty {
+  padding: 8px 10px;
+  color: var(--oad-fg-3);
+  font-size: 12.5px;
+}
+
+/* 下拉：角色、一般访问。原生 select（键盘、读屏都现成），去掉边框，右边一个小箭头 */
+.acc-select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 24px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 3.75 5 6.25l2.5-2.5' fill='none' stroke='%23999' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    no-repeat right 8px center;
+  color: var(--oad-fg-2);
+  font: 13px var(--oad-font);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 0.12s ease;
+}
+.acc-select:hover:not(:disabled) {
+  background-color: var(--oad-bg-2);
+}
+.acc-select:focus-visible {
+  border-color: var(--oad-accent);
+  box-shadow: 0 0 0 3px var(--oad-accent-soft);
+}
+.acc-select:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.acc-select option {
+  color: var(--oad-fg);
+  background: var(--oad-bg);
+}
+.acc-add-role {
+  flex: none;
+  height: 32px;
+  border-color: var(--oad-line-2);
+}
+.acc-general-select {
+  justify-self: start;
+  /* 宽度跟着选中的字走，箭头贴着字 */
+  field-sizing: content;
+  margin-left: -8px;
+  color: var(--oad-fg);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+/* 列表：一般访问 + 授权单子 */
+.acc-list {
+  display: grid;
+  max-height: 300px;
+  overflow-y: auto;
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+.acc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 3px 0;
+}
+.acc-general {
+  border-bottom: 1px solid var(--oad-line);
+  margin-bottom: 2px;
+  padding-bottom: 6px;
+}
+.acc-avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 650;
+  object-fit: cover;
+}
+.acc-avatar.is-small {
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+}
+.acc-avatar.is-group,
+.acc-avatar.is-general {
+  border-radius: 8px;
+  background: var(--oad-bg-3);
+  color: var(--oad-fg-2);
+}
+.acc-avatar.is-small.is-group {
+  border-radius: 6px;
+}
+.acc-avatar.is-general.is-view {
+  background: color-mix(in srgb, var(--oad-accent) 14%, var(--oad-bg));
+  color: var(--oad-accent);
+}
+.acc-avatar.is-general.is-none {
+  background: color-mix(in srgb, var(--warn) 16%, var(--oad-bg));
+  color: var(--warn);
+}
+.acc-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  line-height: 1.35;
+}
+.acc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--oad-fg);
+}
+.acc-you {
+  color: var(--oad-fg-3);
+  font-weight: 400;
+}
+.acc-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+}
+.acc-sub.is-warn {
+  color: var(--warn);
+}
+.acc-role-text {
+  flex: none;
+  color: var(--oad-fg-2);
+  font-size: 13px;
+}
+.acc-empty {
+  padding: 6px 0 4px 38px;
+  color: var(--oad-fg-3);
+  font-size: 12.5px;
+}
+.acc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.acc-foot .link-btn {
+  color: var(--oad-fg-2);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.acc-foot .link-btn:hover {
+  color: var(--oad-fg);
+}
+.acc-note {
+  margin: 0;
+  color: var(--oad-fg-3);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 520px) {
+  .acc-add {
+    flex-wrap: wrap;
+  }
+  .acc-search {
+    flex-basis: 100%;
+  }
+  .acc-add-role {
+    margin-left: auto;
+  }
+}

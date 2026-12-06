@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, Query, TermQuery};
+use tantivy::query::{
+    BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, Query, TermQuery, TermSetQuery,
+};
 use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions, Value,
 };
@@ -196,6 +198,8 @@ pub struct SearchQuery<'a> {
     pub limit: usize,
     /// 每个页面只给一条（分最高的那条的片段，`matches` 是这个页面命中了几条）；false 时每块一条（同一页最多两条）。
     pub per_page: bool,
+    /// 不要的节点：这些页面的，和这些库里的行（看不到的节点在查询里就排除，不用多取再滤）。
+    pub exclude: &'a [String],
 }
 
 /// 一条结果。
@@ -408,6 +412,15 @@ impl Index {
                 )),
             ));
         }
+        if !q.exclude.is_empty() {
+            let terms = q.exclude.iter().flat_map(|id| {
+                [
+                    Term::from_field_text(self.f.page, id),
+                    Term::from_field_text(self.f.db, id),
+                ]
+            });
+            must.push((Occur::MustNot, Box::new(TermSetQuery::new(terms))));
+        }
         let query = BooleanQuery::new(must);
         let searcher = self.reader.searcher();
         let terms: Vec<String> = words.iter().map(|w| w.2.clone()).collect();
@@ -589,6 +602,7 @@ mod tests {
             kind: None,
             limit: 10,
             per_page: false,
+            exclude: &[],
         }
     }
 
@@ -672,6 +686,45 @@ mod tests {
         .unwrap();
         assert!(ix.search(&q("w", "索引")).unwrap().is_empty());
         assert_eq!(ix.num_docs(), 1);
+    }
+
+    #[test]
+    fn exclude_pages_and_rows_of_dbs() {
+        let ix = Index::open(None).unwrap();
+        let row = |page: &str, db: &str, text: &str| Doc {
+            db_id: Some(db.into()),
+            kind: Kind::Row,
+            ..doc(page, None, "w", text, "")
+        };
+        ix.apply(
+            (0..30)
+                .map(|i| Op::Put(doc(&format!("h{i}"), None, "w", "预算 机密", "")))
+                .chain([
+                    Op::Put(doc("v1", None, "w", "预算 公开", "")),
+                    Op::Put(row("r1", "db-secret", "预算 行")),
+                    Op::Put(row("r2", "db-open", "预算 行")),
+                ])
+                .collect(),
+            |_| {},
+        )
+        .unwrap();
+        let hidden: Vec<String> = (0..30)
+            .map(|i| format!("h{i}"))
+            .chain(["db-secret".to_string()])
+            .collect();
+        // 只要 2 条：排除在查询里做，看不到的再多也不会把看得到的挤掉
+        let hits = ix
+            .search(&SearchQuery {
+                limit: 2,
+                exclude: &hidden,
+                ..q("w", "预算")
+            })
+            .unwrap();
+        let mut ids: Vec<&str> = hits.iter().map(|h| h.page_id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["r2", "v1"], "{hits:?}");
+        // 不排除时看不到的排在前面也会出来
+        assert_eq!(ix.search(&q("w", "预算")).unwrap().len(), 10);
     }
 
     #[test]

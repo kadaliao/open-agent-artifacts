@@ -192,12 +192,11 @@ pub(crate) async fn get_file(
         .file(&id)
         .await?
         .ok_or_else(|| ApiError::not_found("文件不存在"))?;
-    let ws = f.workspace_id.clone();
     let signed = access(&s, &parts, &q, &id, |p| {
-        let s = s.clone();
+        let (s, f) = (s.clone(), f.clone());
         async move {
-            // 不是这个工作区的成员：当不存在
-            if s.core.require(&ws, &p, false).await.is_err() {
+            // 读不了（不是成员、看不到引用它的节点……）：当不存在
+            if !s.core.can_read_file(&f, &p).await? {
                 return Err(ApiError::not_found("文件不存在"));
             }
             Ok(())
@@ -353,7 +352,7 @@ pub(crate) async fn sign_files(
 }
 
 /// 给调用者看得到的文件、图片签名：文件 id / 媒体 hash → `exp=…&sig=…`。看不到的、不存在的不在结果里。
-/// 文件要是所在工作区的成员；转存的图片登录了就能看。
+/// 文件要能读（[`oad_core::Core::can_read_file`]）；转存的图片登录了就能看。
 pub(crate) async fn sign_visible(
     s: &AppState,
     p: &Principal,
@@ -362,21 +361,13 @@ pub(crate) async fn sign_visible(
 ) -> ApiResult<HashMap<String, String>> {
     let mut out = HashMap::new();
     let mut seen = std::collections::HashSet::new();
-    let mut ws_ok: HashMap<String, bool> = HashMap::new();
     for sub in subjects {
         if !seen.insert(sub.clone()) {
             continue;
         }
         let ok = match &sub {
             Subject::File(id) => match s.core.storage.file(id).await? {
-                Some(f) => match ws_ok.get(&f.workspace_id) {
-                    Some(ok) => *ok,
-                    None => {
-                        let ok = s.core.require(&f.workspace_id, p, false).await.is_ok();
-                        ws_ok.insert(f.workspace_id, ok);
-                        ok
-                    }
-                },
+                Some(f) => s.core.can_read_file(&f, p).await?,
                 None => false,
             },
             Subject::Media(hash) => s.core.storage.is_media(hash).await?,

@@ -21,7 +21,10 @@ Forward every path (web app, `/api`, `/mcp`, share pages at `/s/…`). In partic
 - `/api/v1/sync/*` is a WebSocket (collaborative editing) and needs Upgrade;
 - `/api/v1/workspaces/*/events` and `/api/v1/agent/notifications/stream` are SSE and must not be buffered;
 - `/mcp` is Streamable HTTP (which also uses SSE);
-- pass the original `Host` (or `X-Forwarded-Host`); the server uses it for same-origin checks.
+- pass the original `Host` (or `X-Forwarded-Host`); the server uses it for same-origin checks;
+- for the audit log and the login limit to see the real client IP, put the proxy's address in `OAD_TRUSTED_PROXIES`
+  (`127.0.0.1` in the examples below) so the server reads the `X-Forwarded-For` the proxy adds. Without it the proxy's
+  address is recorded (an `X-Forwarded-For` sent by the client itself is never trusted).
 
 **Caddy** (gets certificates automatically; WebSocket and SSE need no extra settings):
 
@@ -73,6 +76,7 @@ User=oad
 Environment=OAD_DATA_DIR=/var/lib/oad
 Environment=OAD_PUBLIC_URL=https://docs.example.com
 Environment=OAD_COOKIE_SECURE=true
+Environment=OAD_TRUSTED_PROXIES=127.0.0.1
 ExecStart=/usr/local/bin/open-agent-docs serve
 Restart=on-failure
 

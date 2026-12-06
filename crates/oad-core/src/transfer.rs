@@ -229,6 +229,12 @@ impl Core {
                     .map_err(Error::Internal)?
             }
         };
+        self.audit(
+            crate::audit::Entry::new(&page.workspace_id, "workspace.exported")
+                .by(who)
+                .page(&page)
+                .detail(serde_json::json!({ "format": format.ext() })),
+        );
         Ok(Exported {
             filename,
             content_type: format.content_type(),
@@ -288,8 +294,18 @@ impl Core {
             if p.kind != "database" || p.workspace_id != page.workspace_id {
                 continue;
             }
+            // 导出的人看不到的关联库：写“无权查看”
+            let Ok(Some(meta)) = self.storage.database(&db).await else {
+                continue;
+            };
+            let Ok(mask) = self
+                .relation_mask(&p, &crate::dbengine::parse_schema(&meta.schema)?, who)
+                .await
+            else {
+                continue;
+            };
             if let Ok((columns, rows, _)) = self
-                .db_public_table(&db, view.as_deref(), 0, MAX_DB_ROWS, lang)
+                .db_public_table(&db, view.as_deref(), 0, MAX_DB_ROWS, lang, &mask.dbs)
                 .await
             {
                 a.tables.insert(
@@ -316,7 +332,8 @@ impl Core {
         data: Vec<u8>,
         filename: Option<&str>,
     ) -> Result<Page> {
-        self.require(workspace_id, who, true).await?;
+        self.check_place(workspace_id, who, parent_id.as_deref())
+            .await?;
         if data.len() > MAX_IMPORT {
             return Err(Error::coded(
                 413,

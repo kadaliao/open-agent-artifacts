@@ -35,21 +35,34 @@ pub enum Audience {
     All,
     /// 只发给这个用户（人的通知）
     User(String),
-    /// 作品 db 的一行变了：agent 都收；人按集合的读规则（None = 声明里没有这个集合，人都不收）。
-    /// `own` 只发给行的主人和对作品有编辑权限的人。
+    /// 作品 db 的一行变了：先要能看到作品（`node`），然后 agent 都收；人按集合的读规则
+    /// （None = 声明里没有这个集合，人都不收）。`own` 只发给行的主人和对作品有编辑权限的人。
     Rows {
+        node: String,
         read: Option<Rule>,
         owner: Option<String>,
     },
+    /// 关于一个节点的事件（page.*、comment.*、db.*、artifact.*、建议……）：只发给能看到这个节点的人（行按所在的库），
+    /// 推送前按访问设置判断（见 [`crate::access`]）。
+    Node(String),
 }
 
 impl Audience {
-    /// 订阅的人能不能收这条（kind、role 是订阅时的）。
+    /// 事件关于哪个节点（要先能看到它）。
+    pub fn node(&self) -> Option<&str> {
+        match self {
+            Audience::Node(n) | Audience::Rows { node: n, .. } => Some(n),
+            _ => None,
+        }
+    }
+
+    /// 订阅的人能不能收这条（kind 是订阅时的；role 是订阅的人的角色：关于节点的事件是在那个节点上的，
+    /// 用 [`crate::access::NodeRole::as_role`] 表示，要先确认能看到节点）。
     pub fn admits(&self, user_id: &str, kind: PrincipalKind, role: Role) -> bool {
         match self {
-            Audience::All => true,
+            Audience::All | Audience::Node(_) => true,
             Audience::User(u) => u == user_id,
-            Audience::Rows { read, owner } => {
+            Audience::Rows { read, owner, .. } => {
                 kind == PrincipalKind::Agent
                     || match read {
                         Some(Rule::All) => true,
@@ -94,8 +107,8 @@ impl Events {
         self.emit(Event {
             workspace_id: page.workspace_id.clone(),
             name: kind.as_str(),
+            to: Audience::Node(page.id.clone()),
             data: serde_json::to_value(&page).unwrap_or_default(),
-            to: Audience::All,
         });
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -110,6 +123,7 @@ mod tests {
     #[test]
     fn row_audience() {
         let own = Audience::Rows {
+            node: "a".into(),
             read: Some(Rule::Own),
             owner: Some("u1".into()),
         };
@@ -119,12 +133,14 @@ mod tests {
         assert!(own.admits("u2", u, Role::Editor));
         assert!(own.admits("a1", a, Role::Viewer));
         let none = Audience::Rows {
+            node: "a".into(),
             read: None,
             owner: Some("u1".into()),
         };
         assert!(!none.admits("u1", u, Role::Owner));
         assert!(none.admits("a1", a, Role::Viewer));
         let editors = Audience::Rows {
+            node: "a".into(),
             read: Some(Rule::Editors),
             owner: None,
         };

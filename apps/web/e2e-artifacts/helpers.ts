@@ -92,21 +92,36 @@ export async function openArtifact(ctx: BrowserContext, id: string) {
  * 等 iframe 真能收到鼠标事件再操作。沙箱 iframe（不透明源）在 Chrome 里是单独的进程：刚画出来时浏览器的命中测试
  * 数据还没更新，这时的点击会派给外层页面而丢掉（机器忙时能有几百毫秒；人点不了这么快）。固定等一会儿不够稳，
  * 这里把鼠标在 iframe 左上角附近来回挪，直到 iframe 里收到 pointermove。
+ *
+ * `bottom`：再看左下角（往里一点，避开滚动条）。M5 整合时查到：有时左上角收得到，下半截的鼠标事件却一直
+ * （十几秒以上）派给外层页面的 iframe 元素，页面不重新打开就不好（外层页面在那一点上只有 iframe，没有遮挡；
+ * 用 M4 的网页也出现过，是浏览器跨进程派发鼠标事件的问题）。这时返回 false，由调用的地方重新打开页面。
  */
-export async function waitForFrameInput(page: Page, sel = 'iframe.art-frame') {
+export async function waitForFrameInput(page: Page, sel = 'iframe.art-frame', o: { bottom?: number } = {}): Promise<boolean> {
   const box = await page.locator(sel).boundingBox()
-  if (!box) return
+  if (!box) return true
   const html = page.frameLocator(sel).locator('html')
-  await html.evaluate(() => {
-    ;(window as any).__oadHit = false
-    addEventListener('pointermove', () => ((window as any).__oadHit = true), { once: true })
-  })
-  let n = 0
-  await expect(async () => {
-    n++
-    await page.mouse.move(box.x + 4 + (n % 2) * 3, box.y + 4 + (n % 2) * 3)
-    expect(await html.evaluate(() => (window as any).__oadHit)).toBe(true)
-  }).toPass({ timeout: 10_000, intervals: [50] })
+  const probe = async (x: number, y: number, d: number, timeout: number) => {
+    await html.evaluate(() => {
+      ;(window as any).__oadHit = false
+      // 捕获阶段：页面里的元素可能自己拦下 pointermove
+      addEventListener('pointermove', () => ((window as any).__oadHit = true), { once: true, capture: true })
+    })
+    let n = 0
+    await expect(async () => {
+      n++
+      await page.mouse.move(x + (n % 2) * d, y + (n % 2) * d)
+      expect(await html.evaluate(() => (window as any).__oadHit)).toBe(true)
+    }).toPass({ timeout, intervals: [50] })
+  }
+  await probe(box.x + 4, box.y + 4, 3, 10_000)
+  if (!o.bottom) return true
+  try {
+    await probe(box.x + 40, box.y + box.height - 20, 3, o.bottom)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** 管理员发邀请，新用户凭邀请注册（注册完就是登录状态）。
@@ -139,7 +154,7 @@ export async function makeAgent(admin: APIRequestContext, baseURL: string | unde
   const api = await pwRequest.newContext({ baseURL })
   const mcp = new Mcp(api, ag.token)
   await mcp.init()
-  return { api, mcp, token: ag.token as string, id: ag.id as string }
+  return { api, mcp, token: ag.token as string, id: (ag.agent?.id ?? ag.id) as string }
 }
 
 // ---------- 只存储、不压缩的 zip（测试里现场打类型包用） ----------

@@ -10,6 +10,8 @@ from pydantic import Field
 from .._models import BaseModel
 
 __all__ = [
+    "AccessInput",
+    "AccessView",
     "Ack",
     "Acked",
     "AddRow",
@@ -32,6 +34,8 @@ __all__ = [
     "ArtifactVersionList",
     "ArtifactView",
     "AssetView",
+    "AuditList",
+    "AuditRow",
     "AuthConfigBody",
     "AuthMode",
     "AuthorRef",
@@ -48,6 +52,7 @@ __all__ = [
     "Content",
     "CreateAgent",
     "CreateArtifactBody",
+    "CreateGroup",
     "CreatePage",
     "CreatedAgent",
     "DbChangedEvent",
@@ -73,6 +78,13 @@ __all__ = [
     "ExportFormat",
     "Features",
     "FileInput",
+    "General",
+    "GrantInput",
+    "GrantView",
+    "Group",
+    "GroupDetail",
+    "GroupList",
+    "GroupMember",
     "I18nText",
     "Ids",
     "ImportForm",
@@ -99,17 +111,20 @@ __all__ = [
     "NewSecret",
     "NewThread",
     "NewToken",
+    "NodeRole",
     "NoteAgent",
     "NoteArtifact",
     "NoteComment",
     "NotePage",
     "Notify",
+    "OidcInfo",
     "Page",
     "PageList",
     "PagePurgedEvent",
     "PageSuggestionsEvent",
     "PasswordBody",
     "PatchAgent",
+    "PatchGroup",
     "PatchPage",
     "PatchRows",
     "PatchThread",
@@ -143,7 +158,9 @@ __all__ = [
     "RowView",
     "RowsDelta",
     "SampleMessage",
+    "SamplePatch",
     "SampleRequest",
+    "SampleView",
     "Sampled",
     "SaveBody",
     "SchemaChanged",
@@ -154,6 +171,7 @@ __all__ = [
     "SearchResults",
     "SelectOption",
     "Seq",
+    "SettingsPatch",
     "ShareView",
     "SignFileUrls",
     "SignedFileUrls",
@@ -174,6 +192,7 @@ __all__ = [
     "TypeMeta",
     "TypeRemoved",
     "TypeSummary",
+    "TypesInstall",
     "Undo",
     "UndoBody",
     "UnfurlCard",
@@ -191,10 +210,34 @@ __all__ = [
     "Workspace",
     "WriteRowBody",
     "WsPatch",
+    "WsSettingsBody",
 ]
 
 # 有的字段叫 schema、json，和 pydantic.BaseModel 的老方法同名：照样能用（拿到的是字段），警告压掉
 warnings.filterwarnings("ignore", message=r"Field name \"(construct|copy|dict|fields|from_orm|json|parse_obj|parse_raw|schema|validate)\" .* shadows an attribute")
+
+
+class AccessInput(BaseModel):
+    """改访问设置：`{ "inherit": true }`，或者 `{ "inherit": false, "general": "none", "grants": [...] }`。"""
+    general: Optional[str] = None
+    """workspace / view / none；inherit 是 false 时要给"""
+    grants: Optional[List[GrantInput]] = None
+    """整个换掉；inherit 是 false 时不给 = 空单子（再加上自己，见约定 §1.1）"""
+    inherit: bool
+
+
+class AccessView(BaseModel):
+    """节点的访问设置（`GET /pages/{id}/access`）。继承时 general、grants 是访问根的。"""
+    can_manage: bool
+    """调用者能不能改访问设置（full）"""
+    general: General
+    grants: List[GrantView]
+    inherit: bool
+    """继承上级（没有自己的设置）"""
+    my_role: NodeRole
+    """调用者在这个节点上的角色"""
+    root: Optional[str] = None
+    """访问根：设置从哪个节点来（自己有设置时是自己）；null = 一直到顶都没有设置"""
 
 
 class Ack(BaseModel):
@@ -422,6 +465,35 @@ class AssetView(BaseModel):
     """页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址）"""
 
 
+class AuditList(BaseModel):
+    """一页审计，新的在前。"""
+    items: List[AuditRow]
+    next_cursor: Optional[str] = None
+    """还有下一页时给，带上它（`before=` 或 `cursor=`）再取"""
+
+
+class AuditRow(BaseModel):
+    """库里的一条。"""
+    action: str
+    """动作，如 `auth.login`、`member.role_changed`、`settings.changed`"""
+    actor_id: Optional[str] = None
+    """操作人的编号；系统做的（定时清理）、没登录成功的是 null"""
+    actor_kind: str
+    """user / agent / system"""
+    actor_name: str
+    at: int
+    """毫秒时间戳"""
+    detail: Dict[str, Any]
+    """附加的信息（每种动作不一样，见 docs/m5-contract.md §9）"""
+    id: int
+    ip: Optional[str] = None
+    target_id: Optional[str] = None
+    target_name: Optional[str] = None
+    target_type: Optional[str] = None
+    """对象的类型：user、agent、invite、share、type、workspace、page、database、artifact、group……"""
+    user_agent: Optional[str] = None
+
+
 class AuthConfigBody(BaseModel):
     """登录方式和站点设置。"""
     allowed_origins: Optional[List[str]] = None
@@ -432,8 +504,10 @@ class AuthConfigBody(BaseModel):
     """登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）"""
     needs_admin: Optional[bool] = None
     """账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-    （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。旧版服务器没有这个字段
+    （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+    是所有者）。旧版服务器没有这个字段
     """
+    oidc: Optional[OidcInfo] = None
     signup: SignupMode
     timezone: str
     """服务器的时区（IANA 名字）"""
@@ -562,6 +636,15 @@ class CreateArtifactBody(BaseModel):
     """标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）"""
     type: Optional[str] = None
     """从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品"""
+
+
+class CreateGroup(BaseModel):
+    about: Optional[str] = None
+    """说明"""
+    external: Optional[str] = None
+    """OIDC 的组名：登录时按它同步成员"""
+    name: str
+    """组名，工作区里不能重复"""
 
 
 class CreatePage(BaseModel):
@@ -796,6 +879,70 @@ class FileInput(BaseModel):
     """作品里的路径，如 `index.html`、`js/app.js`"""
 
 
+class GrantInput(BaseModel):
+    """一条授权（`PUT /pages/{id}/access` 的请求体里）。"""
+    id: str
+    role: str
+    """viewer / editor / full"""
+    type: str
+    """user / agent / group"""
+
+
+class GrantView(BaseModel):
+    """`GET /pages/{id}/access` 里单子上的一项。"""
+    id: str
+    kind: Optional[PrincipalKind] = None
+    members: Optional[int] = None
+    """组的成员数（type 是 group 时）"""
+    name: str
+    role: NodeRole
+    type: str
+    """user（人或 agent）/ group"""
+
+
+class Group(BaseModel):
+    """用户组。"""
+    about: str
+    created_at: int
+    created_by: Optional[str] = None
+    external: Optional[str] = None
+    """OIDC 的组名：登录时按它同步成员；null = 只在这里管"""
+    id: str
+    members: int
+    """成员数（人和 agent）"""
+    name: str
+    workspace_id: str
+
+
+class GroupDetail(BaseModel):
+    """组和组员（`GET /groups/{id}`）：和列表里的一样，只是 members 是组员列表（不是人数）。"""
+    about: str
+    created_at: int
+    created_by: Optional[str] = None
+    external: Optional[str] = None
+    """OIDC 的组名：登录时按它同步成员；null = 只在这里管"""
+    id: str
+    members: List[GroupMember]
+    """组员（人和 agent），按注册的先后排"""
+    name: str
+    workspace_id: str
+
+
+class GroupList(BaseModel):
+    """工作区的组，按名字排；members 是人数。"""
+    groups: List[Group]
+
+
+class GroupMember(BaseModel):
+    """组员（`GET /groups/{id}` 的 members 里一项）。"""
+    avatar: Optional[str] = None
+    email: Optional[str] = None
+    id: str
+    kind: PrincipalKind
+    """user / agent"""
+    name: str
+
+
 class I18nText(BaseModel):
     """中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。"""
     en: str
@@ -1016,7 +1163,16 @@ class NotePage(BaseModel):
     url: str
 
 
+class OidcInfo(BaseModel):
+    """登录页的 SSO 按钮。"""
+    label: str
+    """按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）"""
+    only: bool
+    """登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进"""
+
+
 class Page(BaseModel):
+    access: Optional[General] = None
     created_at: int
     created_by: Optional[str] = None
     deleted_at: Optional[int] = None
@@ -1024,6 +1180,9 @@ class Page(BaseModel):
     id: str
     kind: Optional[str] = None
     """page / database / row / artifact。"""
+    my_role: Optional[NodeRole] = None
+    orphan: Optional[bool] = None
+    """上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给"""
     parent_id: Optional[str] = None
     position: str
     title: str
@@ -1065,6 +1224,13 @@ class PatchAgent(BaseModel):
     """read / write / admin"""
     webhook: Optional[str] = None
     """null = 不用 webhook"""
+
+
+class PatchGroup(BaseModel):
+    about: Optional[str] = None
+    external: Optional[str] = None
+    """OIDC 的组名；null 清掉，不给不改"""
+    name: Optional[str] = None
 
 
 class PatchPage(BaseModel):
@@ -1300,6 +1466,19 @@ class SampleMessage(BaseModel):
     """`user` 或 `assistant`"""
 
 
+class SamplePatch(BaseModel):
+    """改 sample：只改给了的项；给 null 或空字符串是清掉这一项（回到服务器的）。"""
+    api_key: Optional[str] = None
+    """只能写；读的时候只给 `api_key_set`"""
+    base_url: Optional[str] = None
+    """OpenAI 兼容接口的地址，如 `https://api.openai.com/v1`"""
+    enabled: Optional[bool] = None
+    """false = 这个工作区不用 sample"""
+    model: Optional[str] = None
+    rate: Optional[Dict[str, Any]] = None
+    """每人每分钟几次：数字或 `"30/min"`"""
+
+
 class SampleRequest(BaseModel):
     """页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。"""
     images: Optional[List[str]] = None
@@ -1311,6 +1490,20 @@ class SampleRequest(BaseModel):
     stream: Optional[bool] = None
     """true：用 SSE 逐段返回"""
     system: Optional[str] = None
+
+
+class SampleView(BaseModel):
+    """接口里的 sample：实际生效的配置，key 只说有没有。"""
+    api_key_set: bool
+    """有没有 key（key 本身读不出来）"""
+    base_url: Optional[str] = None
+    enabled: bool
+    """页面现在能不能用 sample"""
+    model: Optional[str] = None
+    overridden: List[str]
+    """工作区自己设了哪几项（`enabled`、`base_url`、`model`、`api_key`、`rate`）；空 = 全用服务器的"""
+    rate: str
+    """每人每分钟几次，如 `30/min`"""
 
 
 class Sampled(BaseModel):
@@ -1379,6 +1572,14 @@ class SelectOption(BaseModel):
 class Seq(BaseModel):
     """改完后库的 seq。"""
     seq: int
+
+
+class SettingsPatch(BaseModel):
+    """改设置：只改给了的项。"""
+    content_csp_sources: Optional[List[str]] = None
+    """作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认，`[]` = 都不许"""
+    sample: Optional[SamplePatch] = None
+    types_install: Optional[TypesInstall] = None
 
 
 class ShareView(BaseModel):
@@ -1542,6 +1743,8 @@ class TypeDetail(TypeSummary):
 
 class TypeList(BaseModel):
     """工作区能用的类型。"""
+    can_install: bool
+    """调用者能不能装、卸类型（管理员；工作区设置 `types_install` 是 `editors` 时编辑者也能；agent 不能）"""
     types: List[TypeSummary]
     """内置 + 工作区装的 + 原生（文档、数据库），按英文名排"""
 
@@ -1697,12 +1900,24 @@ class WsPatch(BaseModel):
     """新名字"""
 
 
+class WsSettingsBody(BaseModel):
+    """工作区的设置。"""
+    content_csp_default: List[str]
+    """服务器的默认（`OAD_CONTENT_CSP_SOURCES`）"""
+    content_csp_sources: Optional[List[str]] = None
+    """作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`）"""
+    sample: SampleView
+    """`sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set`"""
+    types_install: TypesInstall
+    """谁能装、卸类型"""
+
+
 AuthMode = Union[Literal["local", "header", "none", "jwt"], str]
 
 DiffTo = Union[int, str]
 """对比的另一头：版本号，或 `"current"`。"""
 
-ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal", "version_conflict", "edit_not_applied", "rev_conflict", "capability_not_declared", "not_a_document", "forbidden_origin", "row_exists", "limit_reached", "invalid_capabilities", "invalid_type", "unsupported_runtime", "invalid_content", "path_reserved_by_type", "type_exists", "type_in_use", "type_unavailable", "no_agent", "rate_limited", "not_configured", "upstream_error"], str]
+ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal", "version_conflict", "edit_not_applied", "rev_conflict", "capability_not_declared", "not_a_document", "forbidden_origin", "row_exists", "limit_reached", "invalid_capabilities", "invalid_type", "unsupported_runtime", "invalid_content", "path_reserved_by_type", "type_exists", "type_in_use", "type_unavailable", "no_agent", "rate_limited", "not_configured", "upstream_error", "would_lock_out", "name_taken"], str]
 """错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
 too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
@@ -1714,11 +1929,18 @@ upstream_error 502（模型服务出错）；
 M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
 （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
 type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
-type_unavailable 409（作品的类型被卸载了，发布时）。
+type_unavailable 409（作品的类型被卸载了，发布时）；
+M5：would_lock_out 400（改访问设置后自己就不是 full 了）、name_taken 409（组名重复）。
 """
 
 ExportFormat = Union[Literal["md", "html", "docx"], str]
 """导出格式。"""
+
+General = Union[Literal["workspace", "view", "none"], str]
+"""一般访问：工作区成员凭工作区角色能拿到什么。"""
+
+NodeRole = Union[Literal["none", "viewer", "editor", "full"], str]
+"""节点角色。"""
 
 Notify = Union[bool, List[str]]
 """评论时叫谁：false = 谁也不叫，`["agent:<id>", ...]` = 只叫这些（不给 / null = 按规则）。"""
@@ -1747,6 +1969,9 @@ SignupMode = Union[Literal["invite", "open", "off"], str]
 SuggestAction = Union[Literal["accept", "reject"], str]
 """接受还是拒绝。"""
 
+TypesInstall = Union[Literal["admins", "editors"], str]
+"""谁能装、卸类型。"""
+
 ViewType = Union[Literal["table", "board", "calendar", "gallery", "list"], str]
 """视图类型。"""
 
@@ -1771,6 +1996,8 @@ EVENT_MODELS: Dict[str, Type[BaseModel]] = {
 
 # 互相引用的、引用后面类型别名的：都定义完了再解析一遍
 for _m in (
+    AccessInput,
+    AccessView,
     Ack,
     Acked,
     AddRow,
@@ -1793,6 +2020,8 @@ for _m in (
     ArtifactVersionList,
     ArtifactView,
     AssetView,
+    AuditList,
+    AuditRow,
     AuthConfigBody,
     AuthorRef,
     Authors,
@@ -1808,6 +2037,7 @@ for _m in (
     Content,
     CreateAgent,
     CreateArtifactBody,
+    CreateGroup,
     CreatePage,
     CreatedAgent,
     DbChangedEvent,
@@ -1830,6 +2060,12 @@ for _m in (
     ErrorInfo,
     Features,
     FileInput,
+    GrantInput,
+    GrantView,
+    Group,
+    GroupDetail,
+    GroupList,
+    GroupMember,
     I18nText,
     Ids,
     ImportForm,
@@ -1860,12 +2096,14 @@ for _m in (
     NoteArtifact,
     NoteComment,
     NotePage,
+    OidcInfo,
     Page,
     PageList,
     PagePurgedEvent,
     PageSuggestionsEvent,
     PasswordBody,
     PatchAgent,
+    PatchGroup,
     PatchPage,
     PatchRows,
     PatchThread,
@@ -1894,7 +2132,9 @@ for _m in (
     RowView,
     RowsDelta,
     SampleMessage,
+    SamplePatch,
     SampleRequest,
+    SampleView,
     Sampled,
     SaveBody,
     SchemaChanged,
@@ -1904,6 +2144,7 @@ for _m in (
     SearchResults,
     SelectOption,
     Seq,
+    SettingsPatch,
     ShareView,
     SignFileUrls,
     SignedFileUrls,
@@ -1937,6 +2178,7 @@ for _m in (
     Workspace,
     WriteRowBody,
     WsPatch,
+    WsSettingsBody,
 ):
     _m.model_rebuild()
 del _m

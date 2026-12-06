@@ -21,6 +21,7 @@
 | `OAD_ALLOWED_ORIGINS` | `--allowed-origins` | 无 | 允许跨源的 Origin（嵌入到别的域名时），逗号分隔，如 `https://app.example.com`。同一个列表（加上 `OAD_PUBLIC_URL` 的 origin）管三件事：写请求和 WebSocket 的 Origin 检查、`/api/v1` 的 CORS（别的域名的页面直连接口、事件流）、嵌入的 iframe 认不认宿主发来的 `oad:token`。见下面的“请求来源” |
 | `OAD_SIGNED_URL_TTL` | | `86400` | 文件签名地址（`?exp=&sig=`，`format=html` 里的图片、`POST /files/sign`）的有效期，秒。往后凑整到一个刻度（有效期的 1/24，最多一小时）。见下面的提示 |
 | `OAD_RATE_LIMIT` | | `1200` | 每个 token / 会话（没有就按 IP；不登录取签名地址的按签名算）每分钟最多多少个请求；`0` 不限 |
+| `OAD_TRUSTED_PROXIES` | | 无 | 信得过的反向代理，逗号分隔的 IP 或 CIDR（如 `127.0.0.1,10.0.0.0/8,::1`）。连进来的是它们时，按 `X-Forwarded-For` 从右往左跳过它们，取第一个不是代理的地址，当作请求方的 IP（审计日志、登录失败限流、没登录时的请求限流都用它）。不配就谁都不信，只用连接的对端地址——这时客户端自己带的 `X-Forwarded-For` 一律不看，免得被伪造 |
 | `OAD_MAX_UPLOAD_MB` | | `100` | 上传文件的大小上限（MB） |
 | `OAD_TZ` | | 系统时区 | 服务器时区，IANA 名字，如 `Asia/Shanghai`。数据库里的“今天”、相对日期、时间的显示按它算；认不出时用系统的 |
 

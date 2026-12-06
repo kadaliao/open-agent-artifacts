@@ -5,7 +5,7 @@ import { ApiError } from '../api'
 import { fmtDate, useLocale } from '../i18n'
 import type { PageStore } from '../store'
 import { t } from '../strings'
-import { forgetTypes, installTypeUrl, installTypeZip, listTypes, localized, uninstallType, type TypeApiError, type TypeSummary } from './api'
+import { canInstallTypes, forgetTypes, installTypeUrl, installTypeZip, listTypes, localized, uninstallType, type TypeApiError, type TypeSummary } from './api'
 import { TypeIcon } from './TypeIcon'
 import './types.css'
 import './types-page.css'
@@ -126,10 +126,12 @@ export default function TypesSettings({ store, isAdmin }: { store: PageStore; is
   }
 
   const rows = rowsOf(list ?? [])
+  // 装、卸按钮：管理员；工作区设置 types_install 是 editors 时编辑者也能（服务器在列表里给 can_install）
+  const canManage = canInstallTypes(store.ws) ?? isAdmin
   return (
     <div className="set-sections types-settings">
       <p className="muted types-hint">{t('typesHint')}</p>
-      {isAdmin ? (
+      {canManage ? (
         <section className="set-card types-install">
           <h2 className="set-h2">{t('typesInstallTitle')}</h2>
           <div className="types-install-row">
@@ -199,7 +201,7 @@ export default function TypesSettings({ store, isAdmin }: { store: PageStore; is
                     <div className="types-item-meta muted">{[by ? t('typesInstalledBy', { name: by }) : '', at ? fmtDate(at) : ''].filter(Boolean).join(' · ')}</div>
                   )}
                 </div>
-                {isAdmin && r.removable && (
+                {canManage && r.removable && (
                   <button className="btn btn-sm btn-danger" onClick={() => remove(r)} disabled={busy !== null}>
                     {busy === x.id + '@' + r.version ? t('typesUninstalling') : t('typesUninstall')}
                   </button>

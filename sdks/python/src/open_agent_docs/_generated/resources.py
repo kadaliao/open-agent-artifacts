@@ -13,6 +13,7 @@ from .._sse import AsyncEventStream, EventStream
 from .._types import NOT_GIVEN, NotGiven
 from .._utils import quote_path as _p
 from .models import (
+    AccessView,
     Acked,
     AddRow,
     AddedRows,
@@ -25,6 +26,8 @@ from .models import (
     ArtifactList,
     ArtifactView,
     AssetView,
+    AuditList,
+    AuditRow,
     AuthConfigBody,
     AuthorRef,
     BlockContent,
@@ -42,6 +45,9 @@ from .models import (
     DocNode,
     ExportFormat,
     FileInput,
+    GrantInput,
+    Group,
+    GroupDetail,
     Inbox,
     InboxNotification,
     InviteInfo,
@@ -65,6 +71,7 @@ from .models import (
     RowList,
     RowView,
     RowsDelta,
+    SamplePatch,
     SchemaChanged,
     SchemaUndone,
     SearchResult,
@@ -81,6 +88,7 @@ from .models import (
     TypeDetail,
     TypeRemoved,
     TypeSummary,
+    TypesInstall,
     UnfurlCard,
     Uploaded,
     VersionContent,
@@ -89,6 +97,7 @@ from .models import (
     VersionMeta,
     VersionView,
     Workspace,
+    WsSettingsBody,
 )
 
 __all__ = ["SyncResources", "AsyncResources"]
@@ -1789,6 +1798,183 @@ class FilesResource:
         )
 
 
+class GroupsMembersResource:
+    """`client.groups.members`"""
+
+    def __init__(self, client: SyncAPIClient) -> None:
+        self._client = client
+
+    def add(
+        self,
+        id: str,
+        user_id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """加进组（管理员）。要是这个工作区的成员（人或 agent）；已经在组里也是 200。
+
+        `PUT /api/v1/groups/{id}/members/{user_id}`
+        """
+        return self._client._call(
+            "PUT",
+            f"/groups/{_p(id)}/members/{_p(user_id)}",
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def remove(
+        self,
+        id: str,
+        user_id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """移出组（管理员）。不在组里 404。
+
+        `DELETE /api/v1/groups/{id}/members/{user_id}`
+        """
+        return self._client._call(
+            "DELETE",
+            f"/groups/{_p(id)}/members/{_p(user_id)}",
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
+class GroupsResource:
+    """`client.groups`"""
+
+    def __init__(self, client: SyncAPIClient) -> None:
+        self._client = client
+
+    @cached_property
+    def members(self) -> GroupsMembersResource:
+        return GroupsMembersResource(self._client)
+
+    def list(
+        self,
+        ws: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> List[Group]:
+        """`GET /api/v1/workspaces/{ws}/groups`"""
+        return self._client._call(
+            "GET",
+            f"/workspaces/{_p(ws)}/groups",
+            unwrap="groups",
+            cast=List[Group],
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def create(
+        self,
+        ws: str,
+        *,
+        name: str,
+        about: Union[str, None, NotGiven] = NOT_GIVEN,
+        external: Union[str, None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """建组（管理员）。名字重复 409 `name_taken`。
+
+        `POST /api/v1/workspaces/{ws}/groups`
+        """
+        return self._client._call(
+            "POST",
+            f"/workspaces/{_p(ws)}/groups",
+            body={"about": about, "external": external, "name": name},
+            extra_body=extra_body,
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def get(
+        self,
+        id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> GroupDetail:
+        """组和组员（工作区成员都能看）：members 是组员列表。
+
+        `GET /api/v1/groups/{id}`
+        """
+        return self._client._call(
+            "GET",
+            f"/groups/{_p(id)}",
+            cast=GroupDetail,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def update(
+        self,
+        id: str,
+        *,
+        about: Union[str, None, NotGiven] = NOT_GIVEN,
+        external: Union[str, None, NotGiven] = NOT_GIVEN,
+        name: Union[str, None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """改组名、说明、OIDC 组名（管理员）。名字重复 409 `name_taken`。
+
+        `PATCH /api/v1/groups/{id}`
+        """
+        return self._client._call(
+            "PATCH",
+            f"/groups/{_p(id)}",
+            body={"about": about, "external": external, "name": name},
+            extra_body=extra_body,
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def delete(
+        self,
+        id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> None:
+        """删组（管理员），授权单子里给这个组的一起删。
+
+        `DELETE /api/v1/groups/{id}`
+        """
+        return self._client._call(
+            "DELETE",
+            f"/groups/{_p(id)}",
+            cast=type(None),
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
 class InvitesResource:
     """`client.invites`"""
 
@@ -2051,6 +2237,59 @@ class MeResource:
             body={"current": current, "new": new},
             extra_body=extra_body,
             cast=type(None),
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
+class PagesAccessResource:
+    """`client.pages.access`"""
+
+    def __init__(self, client: SyncAPIClient) -> None:
+        self._client = client
+
+    def get(
+        self,
+        id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> AccessView:
+        """`GET /api/v1/pages/{id}/access`"""
+        return self._client._call(
+            "GET",
+            f"/pages/{_p(id)}/access",
+            cast=AccessView,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def set(
+        self,
+        id: str,
+        *,
+        inherit: bool,
+        general: Union[str, None, NotGiven] = NOT_GIVEN,
+        grants: Union[Sequence[Union[GrantInput, Dict[str, Any]]], None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> AccessView:
+        """改访问设置：要有这个节点的完全权限（full）。改完后自己不再是 full 时拒绝（`400 would_lock_out`，管理员不受限制）；
+        从继承改成自己设置时，单子自动加上自己（full）。行不能单独设。
+
+        `PUT /api/v1/pages/{id}/access`
+        """
+        return self._client._call(
+            "PUT",
+            f"/pages/{_p(id)}/access",
+            body={"general": general, "grants": grants, "inherit": inherit},
+            extra_body=extra_body,
+            cast=AccessView,
             extra_headers=extra_headers,
             extra_query=extra_query,
             timeout=timeout,
@@ -2490,6 +2729,10 @@ class PagesResource:
 
     def __init__(self, client: SyncAPIClient) -> None:
         self._client = client
+
+    @cached_property
+    def access(self) -> PagesAccessResource:
+        return PagesAccessResource(self._client)
 
     @cached_property
     def blocks(self) -> PagesBlocksResource:
@@ -2995,6 +3238,71 @@ class TypesResource:
         )
 
 
+class WorkspacesAuditResource:
+    """`client.workspaces.audit`"""
+
+    def __init__(self, client: SyncAPIClient) -> None:
+        self._client = client
+
+    def list(
+        self,
+        ws: str,
+        *,
+        before: Union[str, NotGiven] = NOT_GIVEN,
+        cursor: Union[str, NotGiven] = NOT_GIVEN,
+        limit: Union[int, NotGiven] = NOT_GIVEN,
+        action: Union[str, NotGiven] = NOT_GIVEN,
+        actor: Union[str, NotGiven] = NOT_GIVEN,
+        target: Union[str, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> CursorPage[AuditRow]:
+        """审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+
+        `GET /api/v1/workspaces/{ws}/audit`
+        """
+        return self._client._call_page(
+            "GET",
+            f"/workspaces/{_p(ws)}/audit",
+            query={"before": before, "cursor": cursor, "limit": limit, "action": action, "actor": actor, "target": target},
+            model=AuditList,
+            items="items",
+            item=AuditRow,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def export_csv(
+        self,
+        ws: str,
+        *,
+        before: Union[str, NotGiven] = NOT_GIVEN,
+        cursor: Union[str, NotGiven] = NOT_GIVEN,
+        limit: Union[int, NotGiven] = NOT_GIVEN,
+        action: Union[str, NotGiven] = NOT_GIVEN,
+        actor: Union[str, NotGiven] = NOT_GIVEN,
+        target: Union[str, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> bytes:
+        """审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+
+        `GET /api/v1/workspaces/{ws}/audit.csv`
+        """
+        return self._client._call(
+            "GET",
+            f"/workspaces/{_p(ws)}/audit.csv",
+            query={"before": before, "cursor": cursor, "limit": limit, "action": action, "actor": actor, "target": target},
+            cast=bytes,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
 class WorkspacesMembersResource:
     """`client.workspaces.members`"""
 
@@ -3062,6 +3370,67 @@ class WorkspacesMembersResource:
         )
 
 
+class WorkspacesSettingsResource:
+    """`client.workspaces.settings`"""
+
+    def __init__(self, client: SyncAPIClient) -> None:
+        self._client = client
+
+    def get(
+        self,
+        ws: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> WsSettingsBody:
+        """工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+
+        `GET /api/v1/workspaces/{ws}/settings`
+        """
+        return self._client._call(
+            "GET",
+            f"/workspaces/{_p(ws)}/settings",
+            cast=WsSettingsBody,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def update(
+        self,
+        ws: str,
+        *,
+        content_csp_sources: Union[Sequence[str], None, NotGiven] = NOT_GIVEN,
+        sample: Union[Union[SamplePatch, Dict[str, Any]], None, NotGiven] = NOT_GIVEN,
+        types_install: Union[TypesInstall, None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> WsSettingsBody:
+        """改工作区的设置（所有者、管理员），只改给了的项。
+
+        - `content_csp_sources`：每一项只能是 `https://主机[:端口]`、`https://*.主机`，或者 `http://localhost[:端口]`、`http://127.0.0.1[:端口]`，最多 50 项；null 回到服务器的默认，`[]` 是都不许。改了马上生效。
+        - `sample`：只改给了的项，给 null 或空字符串是清掉这一项（回到服务器的配置）；`sample: null` 全部清掉。`api_key` 只能写不能读，明文存在库里（数据库的备份里也有）。换了 `base_url` 时不会用服务器的 key；工作区填的地址只能是公网地址。`rate` 是数字或 `"30/min"`。
+        - `types_install`：`admins`（默认）或 `editors`。
+
+        每次改都记一条审计 `settings.changed`（只记改了哪些项）。
+
+        `PATCH /api/v1/workspaces/{ws}/settings`
+        """
+        return self._client._call(
+            "PATCH",
+            f"/workspaces/{_p(ws)}/settings",
+            body={"content_csp_sources": content_csp_sources, "sample": sample, "types_install": types_install},
+            extra_body=extra_body,
+            cast=WsSettingsBody,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
 class WorkspacesResource:
     """`client.workspaces`"""
 
@@ -3069,8 +3438,16 @@ class WorkspacesResource:
         self._client = client
 
     @cached_property
+    def audit(self) -> WorkspacesAuditResource:
+        return WorkspacesAuditResource(self._client)
+
+    @cached_property
     def members(self) -> WorkspacesMembersResource:
         return WorkspacesMembersResource(self._client)
+
+    @cached_property
+    def settings(self) -> WorkspacesSettingsResource:
+        return WorkspacesSettingsResource(self._client)
 
     def update(
         self,
@@ -3149,6 +3526,10 @@ class SyncResources(SyncAPIClient):
     @cached_property
     def files(self) -> FilesResource:
         return FilesResource(self)
+
+    @cached_property
+    def groups(self) -> GroupsResource:
+        return GroupsResource(self)
 
     @cached_property
     def invites(self) -> InvitesResource:
@@ -4902,6 +5283,183 @@ class AsyncFilesResource:
         )
 
 
+class AsyncGroupsMembersResource:
+    """`client.groups.members`"""
+
+    def __init__(self, client: AsyncAPIClient) -> None:
+        self._client = client
+
+    async def add(
+        self,
+        id: str,
+        user_id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """加进组（管理员）。要是这个工作区的成员（人或 agent）；已经在组里也是 200。
+
+        `PUT /api/v1/groups/{id}/members/{user_id}`
+        """
+        return await self._client._call(
+            "PUT",
+            f"/groups/{_p(id)}/members/{_p(user_id)}",
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def remove(
+        self,
+        id: str,
+        user_id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """移出组（管理员）。不在组里 404。
+
+        `DELETE /api/v1/groups/{id}/members/{user_id}`
+        """
+        return await self._client._call(
+            "DELETE",
+            f"/groups/{_p(id)}/members/{_p(user_id)}",
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
+class AsyncGroupsResource:
+    """`client.groups`"""
+
+    def __init__(self, client: AsyncAPIClient) -> None:
+        self._client = client
+
+    @cached_property
+    def members(self) -> AsyncGroupsMembersResource:
+        return AsyncGroupsMembersResource(self._client)
+
+    async def list(
+        self,
+        ws: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> List[Group]:
+        """`GET /api/v1/workspaces/{ws}/groups`"""
+        return await self._client._call(
+            "GET",
+            f"/workspaces/{_p(ws)}/groups",
+            unwrap="groups",
+            cast=List[Group],
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def create(
+        self,
+        ws: str,
+        *,
+        name: str,
+        about: Union[str, None, NotGiven] = NOT_GIVEN,
+        external: Union[str, None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """建组（管理员）。名字重复 409 `name_taken`。
+
+        `POST /api/v1/workspaces/{ws}/groups`
+        """
+        return await self._client._call(
+            "POST",
+            f"/workspaces/{_p(ws)}/groups",
+            body={"about": about, "external": external, "name": name},
+            extra_body=extra_body,
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def get(
+        self,
+        id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> GroupDetail:
+        """组和组员（工作区成员都能看）：members 是组员列表。
+
+        `GET /api/v1/groups/{id}`
+        """
+        return await self._client._call(
+            "GET",
+            f"/groups/{_p(id)}",
+            cast=GroupDetail,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def update(
+        self,
+        id: str,
+        *,
+        about: Union[str, None, NotGiven] = NOT_GIVEN,
+        external: Union[str, None, NotGiven] = NOT_GIVEN,
+        name: Union[str, None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Group:
+        """改组名、说明、OIDC 组名（管理员）。名字重复 409 `name_taken`。
+
+        `PATCH /api/v1/groups/{id}`
+        """
+        return await self._client._call(
+            "PATCH",
+            f"/groups/{_p(id)}",
+            body={"about": about, "external": external, "name": name},
+            extra_body=extra_body,
+            cast=Group,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def delete(
+        self,
+        id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> None:
+        """删组（管理员），授权单子里给这个组的一起删。
+
+        `DELETE /api/v1/groups/{id}`
+        """
+        return await self._client._call(
+            "DELETE",
+            f"/groups/{_p(id)}",
+            cast=type(None),
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
 class AsyncInvitesResource:
     """`client.invites`"""
 
@@ -5164,6 +5722,59 @@ class AsyncMeResource:
             body={"current": current, "new": new},
             extra_body=extra_body,
             cast=type(None),
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
+class AsyncPagesAccessResource:
+    """`client.pages.access`"""
+
+    def __init__(self, client: AsyncAPIClient) -> None:
+        self._client = client
+
+    async def get(
+        self,
+        id: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> AccessView:
+        """`GET /api/v1/pages/{id}/access`"""
+        return await self._client._call(
+            "GET",
+            f"/pages/{_p(id)}/access",
+            cast=AccessView,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def set(
+        self,
+        id: str,
+        *,
+        inherit: bool,
+        general: Union[str, None, NotGiven] = NOT_GIVEN,
+        grants: Union[Sequence[Union[GrantInput, Dict[str, Any]]], None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> AccessView:
+        """改访问设置：要有这个节点的完全权限（full）。改完后自己不再是 full 时拒绝（`400 would_lock_out`，管理员不受限制）；
+        从继承改成自己设置时，单子自动加上自己（full）。行不能单独设。
+
+        `PUT /api/v1/pages/{id}/access`
+        """
+        return await self._client._call(
+            "PUT",
+            f"/pages/{_p(id)}/access",
+            body={"general": general, "grants": grants, "inherit": inherit},
+            extra_body=extra_body,
+            cast=AccessView,
             extra_headers=extra_headers,
             extra_query=extra_query,
             timeout=timeout,
@@ -5603,6 +6214,10 @@ class AsyncPagesResource:
 
     def __init__(self, client: AsyncAPIClient) -> None:
         self._client = client
+
+    @cached_property
+    def access(self) -> AsyncPagesAccessResource:
+        return AsyncPagesAccessResource(self._client)
 
     @cached_property
     def blocks(self) -> AsyncPagesBlocksResource:
@@ -6108,6 +6723,71 @@ class AsyncTypesResource:
         )
 
 
+class AsyncWorkspacesAuditResource:
+    """`client.workspaces.audit`"""
+
+    def __init__(self, client: AsyncAPIClient) -> None:
+        self._client = client
+
+    def list(
+        self,
+        ws: str,
+        *,
+        before: Union[str, NotGiven] = NOT_GIVEN,
+        cursor: Union[str, NotGiven] = NOT_GIVEN,
+        limit: Union[int, NotGiven] = NOT_GIVEN,
+        action: Union[str, NotGiven] = NOT_GIVEN,
+        actor: Union[str, NotGiven] = NOT_GIVEN,
+        target: Union[str, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> AsyncPaginator[AuditRow]:
+        """审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+
+        `GET /api/v1/workspaces/{ws}/audit`
+        """
+        return self._client._call_page(
+            "GET",
+            f"/workspaces/{_p(ws)}/audit",
+            query={"before": before, "cursor": cursor, "limit": limit, "action": action, "actor": actor, "target": target},
+            model=AuditList,
+            items="items",
+            item=AuditRow,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def export_csv(
+        self,
+        ws: str,
+        *,
+        before: Union[str, NotGiven] = NOT_GIVEN,
+        cursor: Union[str, NotGiven] = NOT_GIVEN,
+        limit: Union[int, NotGiven] = NOT_GIVEN,
+        action: Union[str, NotGiven] = NOT_GIVEN,
+        actor: Union[str, NotGiven] = NOT_GIVEN,
+        target: Union[str, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> bytes:
+        """审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+
+        `GET /api/v1/workspaces/{ws}/audit.csv`
+        """
+        return await self._client._call(
+            "GET",
+            f"/workspaces/{_p(ws)}/audit.csv",
+            query={"before": before, "cursor": cursor, "limit": limit, "action": action, "actor": actor, "target": target},
+            cast=bytes,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
 class AsyncWorkspacesMembersResource:
     """`client.workspaces.members`"""
 
@@ -6175,6 +6855,67 @@ class AsyncWorkspacesMembersResource:
         )
 
 
+class AsyncWorkspacesSettingsResource:
+    """`client.workspaces.settings`"""
+
+    def __init__(self, client: AsyncAPIClient) -> None:
+        self._client = client
+
+    async def get(
+        self,
+        ws: str,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> WsSettingsBody:
+        """工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+
+        `GET /api/v1/workspaces/{ws}/settings`
+        """
+        return await self._client._call(
+            "GET",
+            f"/workspaces/{_p(ws)}/settings",
+            cast=WsSettingsBody,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def update(
+        self,
+        ws: str,
+        *,
+        content_csp_sources: Union[Sequence[str], None, NotGiven] = NOT_GIVEN,
+        sample: Union[Union[SamplePatch, Dict[str, Any]], None, NotGiven] = NOT_GIVEN,
+        types_install: Union[TypesInstall, None, NotGiven] = NOT_GIVEN,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> WsSettingsBody:
+        """改工作区的设置（所有者、管理员），只改给了的项。
+
+        - `content_csp_sources`：每一项只能是 `https://主机[:端口]`、`https://*.主机`，或者 `http://localhost[:端口]`、`http://127.0.0.1[:端口]`，最多 50 项；null 回到服务器的默认，`[]` 是都不许。改了马上生效。
+        - `sample`：只改给了的项，给 null 或空字符串是清掉这一项（回到服务器的配置）；`sample: null` 全部清掉。`api_key` 只能写不能读，明文存在库里（数据库的备份里也有）。换了 `base_url` 时不会用服务器的 key；工作区填的地址只能是公网地址。`rate` 是数字或 `"30/min"`。
+        - `types_install`：`admins`（默认）或 `editors`。
+
+        每次改都记一条审计 `settings.changed`（只记改了哪些项）。
+
+        `PATCH /api/v1/workspaces/{ws}/settings`
+        """
+        return await self._client._call(
+            "PATCH",
+            f"/workspaces/{_p(ws)}/settings",
+            body={"content_csp_sources": content_csp_sources, "sample": sample, "types_install": types_install},
+            extra_body=extra_body,
+            cast=WsSettingsBody,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+
 class AsyncWorkspacesResource:
     """`client.workspaces`"""
 
@@ -6182,8 +6923,16 @@ class AsyncWorkspacesResource:
         self._client = client
 
     @cached_property
+    def audit(self) -> AsyncWorkspacesAuditResource:
+        return AsyncWorkspacesAuditResource(self._client)
+
+    @cached_property
     def members(self) -> AsyncWorkspacesMembersResource:
         return AsyncWorkspacesMembersResource(self._client)
+
+    @cached_property
+    def settings(self) -> AsyncWorkspacesSettingsResource:
+        return AsyncWorkspacesSettingsResource(self._client)
 
     async def update(
         self,
@@ -6262,6 +7011,10 @@ class AsyncResources(AsyncAPIClient):
     @cached_property
     def files(self) -> AsyncFilesResource:
         return AsyncFilesResource(self)
+
+    @cached_property
+    def groups(self) -> AsyncGroupsResource:
+        return AsyncGroupsResource(self)
 
     @cached_property
     def invites(self) -> AsyncInvitesResource:

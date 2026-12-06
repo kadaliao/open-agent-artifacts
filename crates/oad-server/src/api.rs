@@ -1,7 +1,7 @@
 //! `/api/v1` 下的 JSON 接口。
 use crate::openapi::{DocNode, ErrorBody};
 use crate::{ApiError, AppState, sync};
-use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -19,7 +19,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::net::SocketAddr;
 use tokio::sync::broadcast::error::RecvError;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
@@ -58,6 +57,10 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::members::routes())
         .merge(crate::suggestions::routes())
         .merge(crate::transfer::routes())
+        .merge(crate::access::routes())
+        .merge(crate::oidc::routes())
+        .merge(crate::audit::routes())
+        .merge(crate::wsettings::routes())
         .fallback(|| async { ApiError::not_found("没有这个接口") })
 }
 
@@ -185,9 +188,22 @@ pub(crate) struct AuthConfigBody {
     #[schema(required = false)]
     allowed_origins: Vec<String>,
     /// 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-    /// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。旧版服务器没有这个字段
+    /// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+    /// 是所有者）。旧版服务器没有这个字段
     #[schema(required = false)]
     needs_admin: bool,
+    /// OIDC 登录（`OAD_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段
+    #[schema(required = false)]
+    oidc: Option<OidcInfo>,
+}
+
+/// 登录页的 SSO 按钮。
+#[derive(Serialize, ToSchema)]
+pub(crate) struct OidcInfo {
+    /// 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）
+    label: String,
+    /// 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
+    only: bool,
 }
 
 #[utoipa::path(get, path = "/auth/config", tag = "auth", security(()), responses((status = 200, body = AuthConfigBody)))]
@@ -196,13 +212,20 @@ pub(crate) async fn auth_config(
 ) -> Result<Json<AuthConfigBody>, ApiError> {
     let allowed_origins = crate::guard::allowed_origins(&s.config);
     let mode = s.core.auth.mode();
-    let needs_admin = mode == oad_core::AuthMode::Local && s.core.storage.count_users().await? == 0;
+    let oidc = s.core.oidc().map(|o| OidcInfo {
+        label: o.config().label.clone(),
+        only: o.config().only,
+    });
+    let needs_admin = mode == oad_core::AuthMode::Local
+        && oidc.is_none()
+        && s.core.storage.count_users().await? == 0;
     Ok(Json(AuthConfigBody {
         mode,
         timezone: oad_core::tz::name(&s.core.timezone),
         signup: s.core.signup_mode(),
         allowed_origins,
         needs_admin,
+        oidc,
     }))
 }
 
@@ -231,11 +254,7 @@ pub(crate) async fn login(
     parts: Parts,
     Body(b): Body<LoginBody>,
 ) -> ApiResult<Response> {
-    let ip = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip().to_string())
-        .unwrap_or_default();
+    let ip = crate::client_ip::of(&parts.extensions);
     let key = format!("{ip}|{}", b.email.trim().to_lowercase());
     if let Some(wait) = s.login_limit.check(&key) {
         let mut res = ApiError::new(
@@ -253,11 +272,14 @@ pub(crate) async fn login(
     let (token, user) = match s.core.auth.login(&b.email, &b.password).await {
         Ok(v) => {
             s.login_limit.success(&key);
+            s.core.audit_login(&v.1, "password").await;
             v
         }
         Err(e) => {
             if matches!(e, oad_core::Error::Unauthorized(_)) {
                 s.login_limit.fail(&key);
+                s.core
+                    .audit_login_failed(Some(&b.email), "password", "bad_credentials");
             }
             return Err(e.into());
         }
@@ -398,7 +420,8 @@ pub(crate) async fn get_page(
     Auth(p): Auth,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
-    let (page, _) = s.core.page_for(&id, &p, false).await?;
+    // 带上访问设置（access、my_role、orphan）
+    let page = s.core.page_view(&id, &p).await?;
     Ok(Json(page).into_response())
 }
 
@@ -733,6 +756,29 @@ pub(crate) async fn search(
     Ok(Json(SearchResults { results }))
 }
 
+struct SseState {
+    rx: tokio::sync::broadcast::Receiver<oad_core::Event>,
+    watch: tokio::sync::watch::Receiver<u64>,
+    filter: oad_core::access::NodeFilter,
+    core: std::sync::Arc<oad_core::Core>,
+    who: Principal,
+}
+
+/// 这条事件能不能推给这个订阅者：人的通知只推给本人；关于节点的要能看到节点；作品 db 的行再按集合的读规则。
+async fn sse_admits(st: &SseState, ev: &oad_core::Event) -> bool {
+    let Some(sub) = &st.filter.subject else {
+        return false;
+    };
+    let role = match ev.to.node() {
+        Some(node) => match st.filter.role(&st.core, node).await {
+            Ok(r) if r.can_view() => r.as_role(),
+            _ => return false,
+        },
+        None => sub.role,
+    };
+    ev.to.admits(&sub.user_id, sub.kind, role)
+}
+
 #[utoipa::path(get, path = "/workspaces/{ws}/events", tag = "events", params(("ws" = String, Path)),
     description = "SSE：工作区的实时事件，事件名和数据见 webhooks（page.created、db.changed……）。慢了会收到 resync。",
     responses((status = 200, content_type = "text/event-stream", description = "事件流"), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody)))]
@@ -741,28 +787,53 @@ pub(crate) async fn events(
     Auth(p): Auth,
     Path(ws): Path<String>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
-    // 角色按订阅时的算（作品 db 的事件按它过滤）
-    let role = s.core.require(&ws, &p, false).await?;
+    // 工作区角色按订阅时的算；关于节点的事件推之前按访问设置判断（索引在内存里，不用每条查库）
+    s.core.require(&ws, &p, false).await?;
     let rx = s.core.events.subscribe();
-    let me = (p.user_id.clone(), p.kind, role);
-    let stream = futures_util::stream::unfold((rx, ws, me), |(mut rx, ws, me)| async move {
+    let filter = s.core.node_filter(&ws, &p).await?;
+    let watch = s.core.access_watch(&ws);
+    let st = SseState {
+        rx,
+        watch,
+        filter,
+        core: s.core.clone(),
+        who: p,
+    };
+    let stream = futures_util::stream::unfold(st, |mut st| async move {
         loop {
-            match rx.recv().await {
-                // 人的通知只推给本人；作品 db 的行按集合的读规则
-                Ok(ev) if ev.workspace_id == ws && ev.to.admits(&me.0, me.1, me.2) => {
-                    let e = SseEvent::default()
-                        .event(ev.name)
-                        .json_data(&ev.data)
-                        .unwrap_or_default();
-                    return Some((Ok(e), (rx, ws, me)));
-                }
-                Ok(_) => continue,
-                // 落下了事件：让网页重新拉列表
-                Err(RecvError::Lagged(_)) => {
+            tokio::select! {
+                // 谁能看到什么可能变了（访问设置、组成员、成员被移出……）：重新取角色，让网页重新拉列表
+                r = st.watch.changed() => {
+                    if r.is_err() {
+                        return None;
+                    }
+                    match st.core.node_filter(&st.filter.workspace_id, &st.who).await {
+                        Ok(f) if f.subject.is_some() => st.filter = f,
+                        // 不再是成员：断开
+                        _ => return None,
+                    }
                     let e = SseEvent::default().event("resync").data("{}");
-                    return Some((Ok(e), (rx, ws, me)));
+                    return Some((Ok(e), st));
                 }
-                Err(RecvError::Closed) => return None,
+                ev = st.rx.recv() => match ev {
+                    Ok(ev) if ev.workspace_id == st.filter.workspace_id => {
+                        if !sse_admits(&st, &ev).await {
+                            continue;
+                        }
+                        let e = SseEvent::default()
+                            .event(ev.name)
+                            .json_data(&ev.data)
+                            .unwrap_or_default();
+                        return Some((Ok(e), st));
+                    }
+                    Ok(_) => continue,
+                    // 落下了事件：让网页重新拉列表
+                    Err(RecvError::Lagged(_)) => {
+                        let e = SseEvent::default().event("resync").data("{}");
+                        return Some((Ok(e), st));
+                    }
+                    Err(RecvError::Closed) => return None,
+                },
             }
         }
     });

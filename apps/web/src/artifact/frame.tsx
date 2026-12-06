@@ -65,10 +65,12 @@ interface Props {
    * 新的房间连接还没给名单——外面先留着上一次的，别闪。
    */
   onPeers?: (peers: Peer[] | null) => void
+  /** room 的连接被服务器用 4404 关了：这个作品看不到了 */
+  onGone?: () => void
   className?: string
 }
 
-export function ArtifactFrame({ artifact, version, me, role = null, store, reloadKey = 0, onPageError, onTicket, onPeers, className }: Props) {
+export function ArtifactFrame({ artifact, version, me, role = null, store, reloadKey = 0, onPageError, onTicket, onPeers, onGone, className }: Props) {
   const ref = useRef<HTMLIFrameElement>(null)
   const host = useRef<ArtifactHost | null>(null)
   // n：第几次加载。同一张票据重新加载时也换一个新的 iframe
@@ -80,8 +82,8 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
   const theme = useResolvedTheme()
   const lang = useLocale()
   // 建宿主时用最新的值，但它们变了不用重建宿主
-  const latest = useRef({ theme, lang, artifact, onPageError, onTicket, onPeers })
-  latest.current = { theme, lang, artifact, onPageError, onTicket, onPeers }
+  const latest = useRef({ theme, lang, artifact, onPageError, onTicket, onPeers, onGone })
+  latest.current = { theme, lang, artifact, onPageError, onTicket, onPeers, onGone }
   const [retry, setRetry] = useState(0)
 
   // 1. 票据。看最新版时按“已知的最新版本号”找记着的票据；作品信息更新了（来了新版本）不自动换，
@@ -109,7 +111,15 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     const iframe = ref.current
     if (!ticket || !iframe) return
     const a = latest.current.artifact
-    const adapter = createHttpAdapter({ artifactId: a.id, workspaceId: a.workspace_id || store.ws, ...embedOpts() })
+    // room 被服务器用 4404 关掉（docs/m5-contract.md §1.2：不存在或没有权限）：宿主桥不再重连，外面换成“没有权限”
+    const adapter = createHttpAdapter({
+      artifactId: a.id,
+      workspaceId: a.workspace_id || store.ws,
+      ...embedOpts(),
+      onRoomClosed: (e) => {
+        if (e.code === 'not_found') latest.current.onGone?.()
+      },
+    })
     const caps = capabilityInfo(ticket.ti ? mergeCaps(ticket.ti.capabilities, a.capabilities) : a.capabilities)
     const h = createArtifactHost({
       iframe,

@@ -109,7 +109,7 @@ async fn migrate_users_pages() {
             sc.name
         ))
         .await;
-    assert_eq!(v[0].get::<_, i64>(0), 10);
+    assert_eq!(v[0].get::<_, i64>(0), 12);
 
     // 邮箱不分大小写
     let u = s

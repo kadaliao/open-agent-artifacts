@@ -53,6 +53,17 @@ function dropOld() {
   localStorage.removeItem(OLD[1])
 }
 
+/** 看不到了的页面（docs/m5-contract.md §1.2）：本机的快照也删掉 */
+export function dropSnapshot(pageId: string) {
+  try {
+    localStorage.removeItem(PREFIX + pageId)
+    const idx = JSON.parse(localStorage.getItem(INDEX) || '[]') as string[]
+    if (idx.includes(pageId)) localStorage.setItem(INDEX, JSON.stringify(idx.filter((x) => x !== pageId)))
+  } catch {
+    /* 忽略 */
+  }
+}
+
 export function saveSnapshot(pageId: string, s: Snapshot) {
   try {
     dropOld()

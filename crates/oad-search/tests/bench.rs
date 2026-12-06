@@ -105,6 +105,7 @@ fn search_100k() {
                     kind: None,
                     limit: 20,
                     per_page: true,
+                    exclude: &[],
                 })
                 .unwrap();
             times.push(t.elapsed());

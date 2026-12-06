@@ -201,7 +201,7 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
 
 <!-- operations:start -->
 <!-- 由 node sdks/gen-docs.mjs 从 sdks/operations.json 生成，不要手改 -->
-119 个接口。Go 的方法第一个参数是 `ctx`；Rust 的要 `.await`；翻页的接口 Go 另有 `ListAll`、Rust 另有 `list_all`、JS 另有 `each*`。
+132 个接口。Go 的方法第一个参数是 `ctx`；Rust 的要 `.await`；翻页的接口 Go 另有 `ListAll`、Rust 另有 `list_all`、JS 另有 `each*`。
 
 | 点路径 | Python | Go | Rust | JS | HTTP |
 | --- | --- | --- | --- | --- | --- |
@@ -324,4 +324,17 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
 | `types.file` (下载) | `client.types.file()` | `client.Types.File()` | `client.types().file()` | `client.typeFile()` | `GET /workspaces/{ws}/types/{id}/files/{path}` |
 | `types.install` | `client.types.install()` | `client.Types.Install()` | `client.types().install()` | `client.installType()` | `POST /workspaces/{ws}/types` |
 | `types.uninstall` | `client.types.uninstall()` | `client.Types.Uninstall()` | `client.types().uninstall()` | `client.uninstallType()` | `DELETE /workspaces/{ws}/types/{id}` |
+| `pages.access.get` | `client.pages.access.get()` | `client.Pages.Access.Get()` | `client.pages().access().get()` | `client.pageAccess()` | `GET /pages/{id}/access` |
+| `pages.access.set` | `client.pages.access.set()` | `client.Pages.Access.Set()` | `client.pages().access().set()` | `client.setPageAccess()` | `PUT /pages/{id}/access` |
+| `groups.list` | `client.groups.list()` | `client.Groups.List()` | `client.groups().list()` | `client.groups()` | `GET /workspaces/{ws}/groups` |
+| `groups.create` | `client.groups.create()` | `client.Groups.Create()` | `client.groups().create()` | `client.createGroup()` | `POST /workspaces/{ws}/groups` |
+| `groups.get` | `client.groups.get()` | `client.Groups.Get()` | `client.groups().get()` | `client.group()` | `GET /groups/{id}` |
+| `groups.update` | `client.groups.update()` | `client.Groups.Update()` | `client.groups().update()` | `client.patchGroup()` | `PATCH /groups/{id}` |
+| `groups.delete` | `client.groups.delete()` | `client.Groups.Delete()` | `client.groups().delete()` | `client.deleteGroup()` | `DELETE /groups/{id}` |
+| `groups.members.add` | `client.groups.members.add()` | `client.Groups.Members.Add()` | `client.groups().members().add()` | `client.addGroupMember()` | `PUT /groups/{id}/members/{user_id}` |
+| `groups.members.remove` | `client.groups.members.remove()` | `client.Groups.Members.Remove()` | `client.groups().members().remove()` | `client.removeGroupMember()` | `DELETE /groups/{id}/members/{user_id}` |
+| `workspaces.audit.list` (翻页) | `client.workspaces.audit.list()` | `client.Workspaces.Audit.List()` | `client.workspaces().audit().list()` | `client.auditLog()` | `GET /workspaces/{ws}/audit` |
+| `workspaces.audit.export_csv` (下载) | `client.workspaces.audit.export_csv()` | `client.Workspaces.Audit.ExportCSV()` | `client.workspaces().audit().export_csv()` | `client.auditCsv()` | `GET /workspaces/{ws}/audit.csv` |
+| `workspaces.settings.get` | `client.workspaces.settings.get()` | `client.Workspaces.Settings.Get()` | `client.workspaces().settings().get()` | `client.wsSettings()` | `GET /workspaces/{ws}/settings` |
+| `workspaces.settings.update` | `client.workspaces.settings.update()` | `client.Workspaces.Settings.Update()` | `client.workspaces().settings().update()` | `client.patchWsSettings()` | `PATCH /workspaces/{ws}/settings` |
 <!-- operations:end -->

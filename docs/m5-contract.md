@@ -311,3 +311,352 @@ HTTP（新加的都进 OpenAPI）：
 - 错误带上整个 `error` 对象：JS `ApiError.details`、Python `APIError.details`、Go `APIError.Details` + `Detail(key, &v)`、Rust `ApiError.details` + `detail::<T>(key)`（Rust 的是 `Box<Map>`：不然 `Error` 太大，clippy 报 `result_large_err`）。
 - `publish_dir` 四种语言：JS `publishDir(client, dir, o)`（`@open-agent-docs/client` 的 Node 入口）、Python `oad.publish_dir` / `publish_dir_async`、Go `client.PublishDir`、Rust `client.publish_dir(dir, PublishDirOptions)`。按扩展名分文本 / base64（扩展名表四份一样），单个文件默认上限 100 MB（和 `OAD_MAX_UPLOAD_MB` 默认一样），发新版本默认 `mode: replace`；发完再 `GET /artifacts/{id}` 返回作品（`publish` 只回版本）。超限的错误：JS `FileTooLargeError`、Python `oad.FileTooLargeError`、Go `*oad.FileTooLargeError`、Rust `Error::FileTooLarge`（Rust 另加了 `Error::Io`）。
 - 其它：`types.install` 只有 JS 能直接传 zip，Python / Go / Rust 走 `{ url }`（文档里请求体只声明了 JSON）；Python 的 `artifacts.import` 叫 `import_`，`artifacts.rows.insert` 的路径参数叫 `artifact_id`（和请求体的 `id` 撞名）；Go 生成器支持了字符串枚举的查询参数（`pages.export` 的 `format`）；Rust 的请求体类型可以是运行时的字符串（`Spec::raw` 收 `Cow`）。
+
+### A-access
+
+**`.require(` 的 28 处**（M4 结束时）逐个看过的结论：
+
+| # | 位置 | 做什么 | 结论 |
+|---|---|---|---|
+| 1 | `oad-core/agents.rs` `create_agent` | 建 agent | 工作区级，不变 |
+| 2 | `oad-core/agents.rs` `list_agents` | 列 agent | 工作区级，不变 |
+| 3 | `oad-core/artifacts.rs` `list_artifacts` | 列作品 | 工作区级，结果过滤掉看不到的（分批多取，凑够一页） |
+| 4 | `oad-core/artifacts.rs` `create_artifact` | 建作品（含从类型建） | 改成 `check_place`：给了上级时上级要 editor，顶层看工作区角色 |
+| 5 | `oad-core/artifacts.rs` `import_artifact` | 导入作品 | 同 4 |
+| 6 | `oad-core/db.rs` `create_database` | 建库 | 同 4 |
+| 7 | `oad-core/dbcsv.rs` `import_csv` | 导入 CSV 建库 | 同 4 |
+| 8 | `oad-core/lib.rs` `page_for` | 所有节点接口的入口 | 改成 `node_for`：看不到和不存在一样 404，能看不能写 403 |
+| 9 | `oad-core/lib.rs` `list_pages` | 列页面 | 工作区级，过滤；每个页面带 `access`、`my_role`，上级看不到时 `orphan: true` |
+| 10 | `oad-core/lib.rs` `create_page` | 建页面 | 同 4 |
+| 11 | `oad-core/members.rs` `require_manager` | 管成员、邀请 | 工作区级，不变 |
+| 12 | `oad-core/search.rs` `search_index` | 搜索（HTTP 和 MCP） | 工作区级，结果按节点过滤（多取再滤，最多取 2000 条） |
+| 13 | `oad-core/transfer.rs` `import_page` | 导入 Markdown / Word | 同 4 |
+| 14 | `oad-core/trash.rs` `list_trash` | 回收站列表 | 工作区级，过滤；上级看不到时不给上级的标题 |
+| 15 | `oad-core/trash.rs` `trashed` | 放回、彻底删 | 改成 `trashed_for`：回收站里的节点要 editor，看不到 404 |
+| 16–21 | `oad-core/types.rs` 六处 | 列类型、类型详情、类型文件、安装、按网址安装、卸载 | 工作区级（类型不是节点），不变 |
+| 22 | `oad-core/unfurl.rs`（文件） | 链接卡片：本站上传的文件 | 改成 `can_read_file`（见下面“文件”） |
+| 23 | `oad-core/unfurl.rs`（库） | 链接卡片：本站的库嵌成视图 | 改成节点检查；看不到时当普通网址，和不存在一样 |
+| 24 | `oad-mcp/lib.rs` `upload_file` | MCP 上传文件 | 工作区写权限，不变（上传时还不属于任何节点） |
+| 25 | `oad-server/api.rs` `events` | SSE 事件流 | 工作区级；逐条按节点过滤，访问变化时发 `resync`，被移出工作区时结束 |
+| 26 | `oad-server/files.rs` `upload` | 上传文件 | 同 24 |
+| 27 | `oad-server/files.rs` `get_file` | 读文件 | `can_read_file` |
+| 28 | `oad-server/files.rs` `sign_visible` | 批量签名 | `can_read_file`，读不了的不签 |
+
+**实现方式**
+
+- 入口：`Core::node_role(id, who)`、`node_for(id, who, need)`（`page_for` / `doc_for` 走它）、`trashed_for`、`check_place`（建、移动的目标上级）、`node_filter`（列表、搜索、SSE 按节点过滤）、`can_read_file`、`member_can_see`（通知、webhook）。代码在 `oad-core/src/access.rs`，组在 `oad-core/src/groups.rs`，接口在 `oad-server/src/access.rs`，MCP 工具在 `oad-mcp/src/access.rs`。
+- `AccessIndex` 每个工作区一份：上级关系、`node_access`、`node_grants`、组成员、agent 的 scope。两个计数：
+  - **generation**：树、设置、组、成员一变就加一，下次用到时重建索引（建好的新节点直接记进当前索引，不重建）。检查结果按（用户, 访问根）缓存在这一代的索引里。
+  - **epoch**：可能改变“谁能看到什么”的变化才加（访问设置、组和组员、成员角色、移出成员、agent 的 scope 和撤销、跨访问根的移动、从回收站放回到别处）。同步、room、SSE 订阅它（`Core::access_watch`），变了就重新判断；不逐条消息查库。同一个访问根里的移动只加 generation。
+- 行没有放进快照，用到时从库里取它的上级（库）记进索引。
+- 索引只在本进程有效，和同步中心一样，一个库只给一个服务器进程用。
+
+**和约定不一样、或者约定没写到的地方**
+
+1. **工作区角色不进索引**：每次检查照旧从库里取一次工作区角色（M4 的 `require` 也是这一次查询），索引只算节点那部分。成员角色在 JWT 登录、邀请、header 登录自动加入等好几处直接写存储，放进索引容易漏加代次（漏了就是越权）。代价：`node_role` 整体比索引里的单次检查多一次查询，数字见下面“性能”。B 路做 OIDC 时，登录时改了角色或组成员要调 `Core::access_changed(ws)`，长连接才会马上重新判断（现在 JWT 登录改角色不会断开已经连着的同步，下次连接时按新角色）。
+2. **在看不到的上级下建**（页面、库、作品、导入）、**移到看不到的上级下**：返回 400“父页面 X 不存在”，和上级不存在时一模一样（现有的行为是 400，不是 404）。移走时原来的上级只能看：403“没有原来上级的编辑权限，不能移走”。
+3. **作品的 `databases` 能力**：列了看不到的库，和列了不存在的库一样返回 400 `invalid_capabilities`（约定 §1.4 写的 404；现有对不存在的库就是 400，为了“看不到 = 不存在”保持一致）。
+4. **不是工作区成员**访问节点接口：以前 403“不是这个工作区的成员”，现在 404。工作区级接口对非成员照旧 403。
+5. **评论**：节点的 viewer 就能评论（§1.1）。以前文档要写权限，查看者不能评论，现在能了；read 范围的 agent 只能看评论不能写。
+6. **公开链接**：建、改、撤要 full。带子页面时，有自己访问设置的子孙（和它们下面的）不在分享里、不列出来——建分享的人不一定看得到它们，不能借分享公开出去（约定写“照旧”，这里收紧了）。
+7. **文件**：`file_refs` 由搜索索引异步记，刚写进正文的文件在索引跟上之前（通常几百毫秒）只有上传者和管理员能读。成员正在用作头像的文件，同一个工作区的成员都能读。库里“文件”格子用的上传文件以前没记 `file_refs`，现在索引行时一起记，启动时补记一次（设置键 `access:row_file_refs`）。
+8. **关系列**：关联到看不到的库的列，行数据（`GET rows`、`query`）里每项是 `{ id, hidden: true }`，`computed` 里给 null；沿它汇总的列、公式里用到它（按名字或 key 出现在公式里判断）的列也给 null；表格文字、CSV 导出、MCP 的 `db_query` 和行属性写“无权查看”。
+9. **反向链接、最近**：代码里还没有这两个功能，没有要改的。
+10. **通知**：看不到的通知不再给——收件箱里那条标成已读（未读数不算它），agent 自己的标成已处理；一页被滤空时接着往后取，游标不会卡住。webhook 投递前再判断一次，看不到就放弃（错误“已经看不到这个页面”，不再重试）。建议被接受 / 拒绝的通知同样只发给还看得到的 agent。
+11. **`GET /pages/{id}`、`GET /workspaces/{ws}/pages`** 带 `access`、`my_role`（`orphan` 只在是的时候给）；别的返回 `Page` 的接口（建、改、放回）不带，字段是可选的。
+12. **MCP `set_access`**：`general`、`grants` 不给时保持现在的（继承中时以继承来的设置为起点）；HTTP 照约定（`grants` 不给 = 空单子）。
+13. **组的接口**（和 C 路网页对齐过）：`GET /workspaces/{ws}/groups` 回 `{ "groups": [{ id, name, about, external, members: 人数, … }] }`；`GET /groups/{id}` 的 `members` 是组员数组 `[{ id, name, kind: user|agent, email?, avatar? }]`；`POST` 收 `{ name, about?, external? }`（201），`PATCH` 收 `name`、`about`、`external`（`external: null` 清掉，不给不改）；重名 409，code `name_taken`（也加进了 `ErrorCode`）。加组员要是工作区成员（人或 agent）；重复加 200；移出不在组里的人 404；组名必填、最长 100 字，说明最长 2000 字，`external` 最长 200 字。不是成员或组不存在都是 404“组 X 不存在”。加减组员、删组后 SSE 发 `resync`。`external` 只存着，按它同步组员是 B 路的事。
+14. **授权单子**：`type` 收 `user`、`agent`、`group`；agent 用 `user` 或 `agent` 都行（网页发 `user`），存成 user，`GET` 返回 `type: "user", kind: "agent"`。`PUT` 回完整的访问设置，和 `GET` 一样。新错误码 `would_lock_out`（400）加进了 OpenAPI 的 `ErrorCode`。管理员（所有者、管理员）不受锁死保护限制。节点第一次有自己的设置时，单子里没有调用者就把他以 full 加进去（管理员也加），之后整个换掉单子时不再自动加。
+15. **operationId**：`get_page_access`、`set_page_access`、`list_groups`、`create_group`、`get_group`、`update_group`、`delete_group`、`add_group_member`、`remove_group_member`，都在 `sdks/operations.json` 的 skip 里（“M5 合并时登记”）。
+16. **审计**：没写审计代码。`set_access` 里留了注释，B 路接 `access.changed`；`admin.private_access`（管理员只靠管理员规则打开节点）也要 B 路在 `node_for` 里接。
+
+**已知不足**
+
+- 关系列：按看不到的关联列筛选、排序、分组时仍按真实值算（能被拿来试探）；公开分享页里的库表格不做“无权查看”处理。
+- 一个看得到的页面里链到看不到的页面时，公开分享页仍显示链接文字（M4 原样）。
+- 搜索结果先多取再过滤，看不到的很多时一页可能不满（最多取 2000 条）。
+
+**性能**（`cargo test --release -p oad-server --test access_bench -- --ignored --nocapture`，Mac mini，SQLite）
+
+1 万个节点（每层 3 个子节点，8 层，最深一层补齐），查的是工作区的 editor bob：
+
+| | 没有设置 | 200 个节点各自带设置 |
+|---|---|---|
+| 单次检查（索引里算，§1.5 要求中位数 ≤ 5 µs） | 中位数 209 ns，p99 292 ns | 中位数 334 ns，p99 542 ns |
+| `node_role` 整个入口（含取工作区角色的一次查询） | 中位数 15.8 µs | 中位数 15.7 µs |
+| 改了设置以后第一次检查（重建索引） | 3.5 ms | 5.0 ms |
+| `storage.pages`（不过滤，直接读库） | 7.4 ms | 7.2 ms |
+| 有过滤的 `list_pages`（§1.5 要求 ≤ 30 ms） | 11.9 ms | 13.3 ms |
+
+- §1.5 的两条都达标。
+- §8 第 9 条（`list_pages` 比 M4 慢不超过 10%）：在核心这一层，1 万个节点时过滤比直接读库多 4.5–6 ms（多 60%–80%），主要花在逐个节点算角色、给每个页面填 `access`、`my_role`。经 HTTP 时还有 1 万个页面的 JSON 序列化和传输，比例会小一些，但没有单独量。打开文档（`page_for` → `node_for`）多出来的是一次索引里的检查（中位数 0.2–0.3 µs），角色查询 M4 也有；索引过期后的第一次要重建（3.5–5 ms）。
+- 这次基准里 200 个设置一半是 `none` 加上 bob 的授权、一半是 `view`，bob 每个都看得到，量的是逐个算角色的开销，不是“看不到的很多”的情况。
+
+**测试**
+
+- `crates/oad-server/tests/access.rs`：规则和继承、锁死保护、参数检查、行、agent 封顶、组、事件过滤和 resync、同步和 room 的 4404、文件、搜索、回收站、通知、关系列、公开分享、orphan（8 个）。
+- `crates/oad-server/tests/access_matrix.rs`：矩阵（§8 第 1 条）。读 `docs/openapi.json`，HTTP 75 个（方法, 路径）用受限节点的真实编号（页面、块、版本、建议、评论串、评论、回收站里的子页、库、行、视图、作品、作品的集合和行、状态键、文件）都是 404 `not_found`，错误里不带标题和内容；同步、room 的 WebSocket 拒绝原因是 `not_found`；MCP `tools/list` 里每个涉及节点的工具都报“不存在”，列表类工具里看不到受限节点。不涉及节点的接口、工具在白名单里；新加的接口或工具既不在白名单、又填不上参数时测试失败。
+- `crates/oad-core/src/access.rs` 里的单元测试：角色、agent 封顶、索引里没有的节点。
+- 行为改了的旧测试：
+  - `crates/oad-server/tests/artifacts.rs` 的 `migration_backfills_state_creator`：退回到迁移 8 时要连 011 的四张表一起删。
+  - `crates/oad-core/tests/storage_pg.rs` 的 `migrate_users_pages`：迁移版本 10 → 11。
+  - `crates/oad-server/tests/media.rs` 的 `uploads_and_file_serving`：只读成员读别人刚传、还没写进任何页面的文件，以前 200，现在 404；写进页面后（等索引跟上）200。
+  - `crates/oad-server/tests/mcp.rs` 的 `every_tool`、`crates/oad-server/tests/mcp_i18n.rs` 的 `english_agent`：MCP 工具从 31 个变成 34 个（加了 `get_access`、`set_access`、`list_groups`）。
+
+### B-auth-audit-settings
+
+服务器的 OIDC 登录、审计日志、按工作区的管理员设置。代码：oad-core 的 `oidc.rs`、`audit.rs`、`wsettings.rs`，oad-server 的同名三个文件，迁移 012；测试 `crates/oad-server/tests/{oidc,audit,wsettings}.rs`，e2e `apps/web/e2e-artifacts/{oidc-mock.mjs,m5-oidc.spec.ts}`。
+
+**OIDC**
+
+- 回调地址是 `{OAD_PUBLIC_URL，没配就用请求的源}/api/v1/auth/oidc/callback`，要在提供方登记；`OAD_COOKIE_SECURE` 时是 https。只能和 `OAD_AUTH=local` 一起用，别的模式下配了启动就报错。`OAD_OIDC_ISSUER` 和 `OAD_OIDC_CLIENT_ID` 要一起设；`OAD_OIDC_DEFAULT_ROLE` 不接受 owner。
+- 失败跳 `/login?error=<码>&next=<next>`（next 是 `/` 时不带）。码和网页那一路对齐过：`invalid_state`（流程 cookie 没有或签名不对）、`state_mismatch`、`expired`（过期时也带 next）、`access_denied`（提供方回 `error=access_denied`）、`provider_error`（别的提供方错误、换 token 失败、发现文档取不到）、`invalid_token`、`nonce_mismatch`、`domain_not_allowed`、`email_not_verified`、`signup_closed`、`oidc_not_configured`（`/auth/oidc/start` 没配时也跳登录页，不回 404）。C 的列表里没有、新加的两个：`account_conflict`（已验证邮箱对上的账号已经连着另一个外部身份）、`server_error`（服务器自己出错），网页要补这两条的文案。没用到 `state_expired`、`not_invited`、`account_disabled`。
+- 流程 cookie `oad_oidc`：`Path=/api/v1/auth/oidc; HttpOnly; SameSite=Lax`，Secure 跟 `OAD_COOKIE_SECURE`；值是 `base64url(JSON).HMAC`，HMAC 用已有的 `url_signing_key`（`core.signer`）。里面的 exp 是 10 分钟，cookie 的 Max-Age 是 1 小时，为了分清“过期”和“没有”；回调以后不论成败都删掉。
+- 账号对应：外部编号 `oidc:{issuer}#{sub}` → 已验证的邮箱（`email_verified` 是 true 或 `"true"`）对上本地的人就连上（那个账号已经有外部编号 → `account_conflict`）→ 新建。
+  - 没验证的邮箱不拿来对账号，也不存进新账号（防止先占住别人的邮箱）。
+  - 新建按 `OAD_SIGNUP`：off → `signup_closed`；invite 和 open 都让建（SSO 的人算公司的人，不要邀请）。
+  - 名字：name → preferred_username → 已验证邮箱 @ 前面 → sub。
+  - 只有新建时自动加入默认工作区：里面还没有别的人类成员就当 owner，否则按 `OAD_OIDC_DEFAULT_ROLE`（默认 editor，none 不加）。
+  - 配了 OIDC 时 `auth_config.needs_admin` 是 false（第一个用 SSO 登录的人当 owner）。
+- 允许的域名：配了 `OAD_OIDC_ALLOWED_DOMAINS` 就要有邮箱、已验证、域名完全一样（不含子域名）；没邮箱 → `domain_not_allowed`，没验证 → `email_not_verified`。已知问题：Azure AD 不给 `email_verified`，配了域名限制就登不进。
+- id_token：只认非对称算法（RS256/384/512、ES256/384、EdDSA），HS* 和 none 拒绝；iss 要等于发现文档里的 issuer（它又要等于 `OAD_OIDC_ISSUER`，末尾的 `/` 不算）；aud 要有 client_id，aud 有好几个时 azp 要是 client_id；必须有 exp，误差 60 秒；nonce 按常数时间比较。
+- 发现文档缓存 1 小时，到期了取不到就接着用旧的。JWKS 和 jwt.rs 共用抽出来的 `Jwks`（同样的缓存时间、kid 找不到时强制再取一次的节流，JwtAuth 的行为没变）。请求提供方：连接 5 秒、总共 10 秒超时。
+- 客户端认证：有密钥时默认 client_secret_basic（两段先按表单编码，RFC 6749 §2.3.1），提供方只支持 client_secret_post 时用 post；没密钥是公开客户端（client_id + PKCE）。
+- 组同步（配了 `OAD_OIDC_GROUPS_CLAIM`）：每次登录都同步。claim 是字符串数组或一个字符串；没有这个 claim 当空的（从所有外部组移出）。只动这个人所在工作区里 `external` 非空的组，`external` 和 claim 里的值完全一样才算（分大小写）。每个变化记 `group.member_added` / `group.member_removed`，detail `{ user_id, user_name, via: "oidc" }`。
+- **合并时要做**：
+  - 迁移 012 末尾的 `CREATE TABLE IF NOT EXISTS groups / group_members`（和 §1.3 同一份）在 A 的 011 合进来后删掉。
+  - `Core::oidc_sync_groups`（oad-core/src/oidc.rs，有注释）：组成员变了要让 A 的 AccessIndex 代次加一。
+  - 存储 trait 的 `sync_external_groups` 是 B 加的，A 的组存储合进来后可以改用 A 的方法。
+
+**审计**
+
+- 写：`core.audit(Entry)` 不是 async，进一个无界通道，后台任务一批最多 200 条、一个事务写入；写不进去只 `tracing::error!`，原来的操作照常。`core.audit_flush().await` 等队列写完（列表、导出、关机前都会调）。
+- 构造：`Entry::new(ws, action).by(&principal)`（或 `.by_user(&user)`）`.target(type, id, Some(name))` 或 `.page(&page)`（type 取 page.kind）`.detail(json!(…))`。没有 by 的 actor_kind 是 system。
+- IP、UA：每个请求过 `audit::request_meta` 中间件，放进 task-local。IP 是 TCP 对端（`ConnectInfo`），仓库里本来没有处理 X-Forwarded-For 的逻辑，在反向代理后面记到的是代理的地址（已知问题）。MCP 工具由 rmcp 另起任务执行，可能记不到 IP、UA。
+- **给合并的人（A 的部分）**：
+  - access.changed：`core.audit(Entry::new(&page.workspace_id, "access.changed").by(who).page(&page).detail(json!({ "before": { "general": …, "grants": … }, "after": { … } })))`（网页读 `detail.before` / `detail.after`）。
+  - 组接口：`group.created` / `group.updated` / `group.deleted` / `group.member_added` / `group.member_removed`，`target("group", id, Some(name))`，成员变化的 detail 放 `user_id`、`user_name`。
+  - admin.private_access：在“只靠管理员兜底才能进”的地方调 `core.audit_private_access(who, &page)`，里面自己去重：同一个人、同一个节点每天（UTC）一条（内存里记，重启清零）。
+- 动作和 detail（§4 之外的取舍）：
+  - `auth.login {method: password|oidc}`、`auth.password_changed {}`：记到这个人所在的每个工作区（还不在任何工作区的记到默认工作区）。
+  - `auth.login_failed {method, reason, email_hash?}`：记到默认工作区；reason 是 `bad_credentials` 或 OIDC 的错误码；email_hash 是小写邮箱 SHA-256 的前 8 位十六进制。
+  - `member.joined {via: signup|invite|admin|oidc, role, invite?}`；header / JWT 模式下自动加入的不记。`member.role_changed {from, to, via?}`（已是成员的人接受更高角色的邀请也记，via = invite；角色没变不记）。`member.removed {role, self}`。
+  - `invite.created {role, expires_at}`、`invite.revoked {role}`：target_id 是令牌哈希的前 12 位，不记令牌本身。
+  - `agent.created {scope, webhook}`、`agent.updated {fields, scope}`、`agent.token_rotated {kind: token|webhook_secret}`（换 webhook 密钥也记成这个）、`agent.revoked`。
+  - `share.created`、**`share.updated`**（新加的：改了 include_children、indexable 时记，没变不记）、`share.revoked`；detail 放 share_id 和两个开关，不记分享令牌。
+  - `page.trashed`、`page.restored {count}`、`page.purged`（到期自动清的 actor 是 system，detail `{auto: true, days}`）；数据库的行不记。
+  - `type.installed {version}`、`type.uninstalled {versions}`。
+  - `settings.changed {fields}`：字段名是 `content_csp_sources`、`types_install`、`sample.enabled` / `sample.base_url` / `sample.model` / `sample.api_key` / `sample.rate`，没变不记。`workspace.updated {fields}`。
+  - `workspace.exported`：页面导出 `{format}`、数据库 CSV `{format: "csv", rows}`、作品打包 `{format: "zip", version}`，target 是那一页（现在没有整个工作区导出的接口）。
+- 接口（和网页对齐过）：
+  - `GET /workspaces/{ws}/audit?before=&cursor=&limit=&action=&actor=&target=` → `{ "items": [...], "next_cursor": "…" | null }`。before 和 cursor 一样（cursor 是别的列表接口的叫法）；limit 默认 50、最多 500；action 完全匹配，以 `*` 结尾时按前缀（如 `auth.*`，多出来的）；actor 是 actor_id，target 是 target_id。按 id 倒序（id 和写入顺序一致）。游标不对 400。
+  - 每条：`{ id, at（毫秒）, actor_id, actor_name, actor_kind, action, target_type, target_id, target_name, detail（对象）, ip, user_agent }`。
+  - `GET /workspaces/{ws}/audit.csv`：参数一样，limit 是导出的总条数上限（不给 = 全部）。UTF-8 带 BOM，列同上（at 是 RFC 3339 的 UTC 时间），每批 1000 条流式输出；`=`、`+`、`-`、`@` 开头的格子前面加 `'`。`Content-Disposition: attachment; filename="audit.csv"`，`Cache-Control: no-store`。
+  - 人类的 owner、admin 能看；编辑、只读、agent 403。
+  - 多加了两个索引：`audit_ws_id(workspace_id, id)`（翻页）、`audit_at(at)`（清理）。
+- 保留：`OAD_AUDIT_DAYS`（默认 365，0 = 一直留着），启动 1 分钟后清一次，之后每天一次。
+
+**管理员设置**
+
+- 存在 settings 表的 `ws:{id}:content_csp_sources`、`ws:{id}:sample`、`ws:{id}:types_install`（JSON），默认值不存。
+- GET、PATCH 都只给人类的 owner、admin（编辑、只读、agent 403）。PATCH 只改给了的项，回完整设置（和 GET 一样）；认不出的字段 400。
+- 返回 `{ content_csp_sources: string[] | null, content_csp_default: string[], sample: { enabled, base_url, model, api_key_set, rate: "N/min", overridden: string[] }, types_install: "admins" | "editors" }`。sample 里是**合上环境变量以后实际生效的**配置；`overridden` 是多出来的字段，列出工作区自己设了哪几项。
+- content_csp_sources 的细节：主机名转小写、去掉末尾的 `/`、去重；`https://*.host` 的 host 至少两段（`*.com` 不行）；IPv6、非 ASCII、路径、用户名、端口 0 或大于 65535 都拒绝；最多 50 项；`[]` 是都不许，null 回到服务器默认。错误信息是给人看的话（有英文翻译）。
+- CSP 生效：内容服务按作品找到工作区（作品 → 工作区记在内存里，作品不会换工作区）、取它的设置（缓存 15 秒，本进程改了马上清；几个进程连同一个库时，别的进程最多晚 15 秒）。HTML 的 ETag 带上白名单的指纹，Cache-Control 从 `private, max-age=300` 改成 `private, no-cache`（浏览器每次都问一下，304 很便宜），不然浏览器缓存里的旧 CSP 还能用 5 分钟。别的文件还是 5 分钟。**改了原来的一个测试**：tests/artifacts.rs 的 `publish_edit_and_serve` 里 cache-control 的断言。
+- sample：
+  - PATCH 的 `sample` 也是只改给了的项：null 或 `""` 清掉这一项（回到环境变量），`"sample": null` 全部清掉。
+  - `enabled: false` 关掉：作品的 `features.sample` 是 false，调用回 503 `not_configured`。`enabled: true` 但凑不齐 base_url 和 model → 400。
+  - rate：数字或 `"N/min"`，1 到 10000（网页只读，服务器也能写）。
+  - api_key 只能写，明文存库（数据库备份里有它），读的时候只给 api_key_set。
+  - **换了 base_url**（和服务器的不一样）时不发服务器的 `OAD_LLM_API_KEY`，只用工作区自己填的 key。这个地址按 webhook 的规矩只能是公网（`OAD_WEBHOOK_ALLOW_PRIVATE` 时可以内网）：保存时查一次，连的时候用 GuardedResolver 再查，不跟重定向。
+  - 每个工作区一个 sampler，次数按它算；配置变了换新的（重新计数）。
+- types_install：`editors` 时编辑者也能装、卸类型；agent 总是不行；改了马上生效。
+
+**其他**
+
+- 存储 trait 末尾（`// M5 审计和设置`）：`add_audit`、`audit`、`purge_audit`、`setting`、`put_setting`、`link_external_id`、`sync_external_groups`。
+- 迁移 012 全部写成 IF NOT EXISTS：tests/artifacts.rs 的 `migration_backfills_state_creator` 把 user_version 退回 8 再升级，011、012 会重跑一遍，A 的 011 也要能重跑。sqlite.rs、pg.rs 里 012 前面留了一行注释，011 插在那里。SQLite 的语句缓存从 360 调到 400。**改了原来的一个测试**：oad-core/tests/storage_pg.rs 的 `migrate_users_pages` 断言迁移个数，10 改成 11，A 的 011 合进来以后要改成 12。
+- 新接口（`oidc_start`、`oidc_callback`、`list_audit`、`audit_csv`、`get_ws_settings`、`patch_ws_settings`）先放在 `sdks/operations.json` 的 skip 里（“M5 合并时登记”）。
+
+### C-web
+
+网页按本约定的接口写，服务器（A、B）还没合进来，用 `apps/web/e2e-mock/access-mock.ts` 照下面的形状模拟，用例在 `apps/web/e2e-mock/m5.spec.ts`。合并时请 A、B 对一下这些假设，对不上的以服务器为准，告诉合并的人改网页。
+
+**访问设置（§1）**
+
+- `GET /pages/{id}/access`：继承时 `general`、`grants` 给的是访问根的设置，`root` 是访问根的 id（一直到顶都没有就是 `null`）。网页显示“继承自‘‹访问根的标题›’”；访问根不在自己的页面列表里（看不到）时显示“继承自上级页面”，`root` 为 `null` 时显示“用工作区的默认设置”。
+- `PUT` 的 `grants` 里，agent 用 `type: 'user'`，和 `GET` 回来的一样（`type: 'user'` 加 `kind: 'agent'`）。§1.1 写的是 `'user' | 'agent' | 'group'`，请 A 两种都收。网页读的时候 `type: 'agent'` 也认。
+- `PUT` 回完整的访问设置（和 `GET` 一样）；回的不是（没有 `general`），网页再 `GET` 一次。
+- `GET` 回 404 / 405 时当成老服务器，分享对话框里不显示“谁能访问”，公开链接照旧。
+- 回应里不认识的值，显示时按最严的算：`general` 当 `none`，角色当 `viewer`，`can_manage` 只认 `true`。权限由服务器管，这只影响显示。
+- `400 would_lock_out` 显示固定的一句话，不显示服务器的 message。
+- 一页能不能改：有 `my_role` 就按它（`editor`、`full` 能改），没有就按工作区角色。编辑器只读、侧栏的拖动、改名、右键菜单都按它。
+- 公开链接的按钮：`can_manage` 为真才显示（建链接要 full）；没有访问接口时照旧按“能写”。
+
+**收回权限（§1.2）**
+
+- 同步 WebSocket 的 4404：y-websocket 3.1 对 4400–4499 本来就不重连，`packages/client` 没改。网页收到后再 `GET /pages/{id}` 确认一次（是作品、数据库就不算），然后显示“这一页不存在，或你已没有权限”，并清掉这一页的本地快照、IndexedDB 里的离线副本、“最近打开”、侧栏里的这一项。
+- room 的 4404：`packages/artifact-runtime` 的 `openRoom` 现在不管关闭码都重连。网页这边给 `createHttpAdapter` 传了一个 WebSocket 子类，收到 4404 就把作品页换成“没有权限”并卸掉宿主，重连随之停止。**请 D** 在 `openRoom` 里对 4400–4499 不重连（和 y-websocket 一样），嵌入的 `<oaa-artifact>` 也需要。
+- SSE `resync`：网页重新拉页面列表（原来就这样），开着的页面、作品、数据库再 `GET` 一次，404 就显示没有权限。
+
+**提到时的提示（§1.6）**
+
+- 只在页面的 `access` 是 `none` 时才算（`workspace`、`view` 时成员都看得到）。用到 `GET /pages/{id}/access`、成员表、agent 列表、单子上每个组的 `GET /groups/{id}`。读不到组成员时不提示。所有者、管理员总是看得到；不在成员表里的人当看不到。这只是提示，通知要由服务器按权限过滤。
+
+**用户组（§2）**
+
+- 列表回 `{ "groups": [...] }`（也认数组和 `items`），每项是 `{ id, name, about, external, members: <人数> }`；`GET /groups/{id}` 的 `members` 是数组 `[{ id, name, kind: 'user'|'agent', email?, avatar? }]`。
+- 说明的字段名用 `about`（和 agent 的一样），读的时候也认 `description`。`external` 是对应的 SSO 组名，没有就是 `null`。
+- `POST` 的请求体是 `{ name, about?, external? }`；`PATCH` 收 `name`、`about`、`external`（`null` 表示清掉）。重名回 409（code 是 `name_taken` 或 `conflict`），网页显示“已经有叫这个名字的组了”。
+- 加减成员、删组以后 SSE 发 `resync`（有人的访问权限可能变了）。
+- 审计动作名：`group.created`、`group.updated`、`group.deleted`、`group.member_added`、`group.member_removed`（§4 写的是 `group.*`）。
+
+**审计日志（§4）**
+
+- 回应是 `{ "items": [...], "next_cursor": "…" | null }`（也认 `next_before`、`next`）。没给游标时，这一页满了（`limit` 条）就拿最后一条的 id 当下一页的 `before`。网页一页要 50 条。
+- 筛选：`action` 完全匹配；`actor` 是人或 agent 的 id；`target` 是 `target_id`。
+- CSV：网页用 fetch 带登录取回来再存（出错时能显示一句话），文件名取 `Content-Disposition`。
+- 每条的字段照迁移 012。`detail` 是 JSON 对象（是字符串也会解析）。网页拿来写摘要的：`auth.login` 的 `method`（`password` / `oidc`）、`auth.login_failed` 的 `email_hash`、`member.role_changed` 的 `from` / `to`、`access.changed` 的 `before` / `after`（`{ "inherit": true }` 或 `{ general, grants }`）、`settings.changed` 的 `fields`。别的点“详情”看原样。
+
+**工作区设置（§5）**
+
+- `PATCH` 只发改了的那一块。回完整的设置（和 `GET` 一样），回的不是就再 `GET` 一次。
+- `sample.base_url`、`sample.model` 是空字符串时表示用环境变量；`api_key: ""` 表示清掉；`rate` 只读。
+- CSP 白名单网页先按 §5 的规则查一遍格式，服务器仍要查，出错回 400，网页显示服务器的 message。
+- `types_install` 只在这里改。“设置 → 类型”的安装、卸载按钮还是只给管理员看，真正能不能装由服务器按这个设置判断。
+
+**SSO 登录（§3）**
+
+- 按钮链到 `/api/v1/auth/oidc/start?next=<本站相对路径>`；以 `/login` 开头的 `next` 换成 `/`。
+- 回调失败时跳到 `/login?error=<code>`。网页认这些码：`state_mismatch`、`invalid_state`、`expired`、`state_expired`、`domain_not_allowed`、`email_not_verified`、`provider_error`、`access_denied`、`invalid_token`、`nonce_mismatch`、`not_invited`、`signup_closed`、`account_disabled`、`oidc_not_configured`。别的码显示通用的一句话，不显示提供方的原始报错。显示后从地址栏去掉。
+- `only` 为真时登录页只有 SSO 按钮和一个“用密码登录”的小链接，链到 `/login?password=1`。
+
+### 整合
+
+**合并和迁移**
+
+- 按 A、B、C 的顺序合进来，每合一路编译、跑测试。`docs/m5-contract.md` §9 各路的小节都留着；`sdks/operations.json`、`docs/openapi.json` 和生成的 SDK 代码不手工合，合完跑 `sdks/regen.sh` 重新生成。
+- 迁移：011（A 的节点访问设置和组表）是准的，改成能重跑；012（B 的审计、设置）去掉了重复建的组表，也能重跑。Postgres 迁移个数 12；退回迁移的测试把 011、012 建的表一起删。
+
+**接线**
+
+- 审计：
+  - `access.changed` 在 `Core::set_access` 里记，HTTP 和 MCP 都走这里。detail 是 `{ before, after }`，每边是 `{ "inherit": true }` 或 `{ general, grants: [{ type, id, name, role }] }`。授权给 agent 的那条 `type` 写 `agent`（存储里只分 user / group）。设置没变、被 `would_lock_out` 拒掉的都不记。
+  - `group.created` / `updated` / `deleted` / `member_added` / `member_removed`。加减成员的 detail 带 `user_id`、`user_name`。
+  - `admin.private_access`：管理员打开一个“不是管理员就看不到”的节点时记（`node_for` 里判断）。同一个人、同一个节点一天只记一条。
+- `Core::access_changed(ws)` 的调用点：
+  - OIDC 组同步真的改了组员时调（没变不调，长连接不用重新判断）；
+  - OIDC 登录改了工作区角色时调；
+  - JWT 登录按 claims 改了角色时也调。为此 `JwtAuth` 拿到了 `Arc<AccessHub>`，`Core::access` 改成 `Arc`。
+  - 测试：`tests/m5_wiring.rs`、`tests/oidc.rs` 的 group_sync（看代次变没变）。
+- SDK：
+  - `operations.json` 补了 13 个接口：A 的 `pages.access.get` / `set`、`groups.list` / `create` / `get` / `update` / `delete`、`groups.members.add` / `remove`，B 的 `workspaces.audit.list`（翻页）/ `export_csv`（下载）、`workspaces.settings.get` / `update`。
+  - `oidc_start`、`oidc_callback` 留在 skip，它们是浏览器跳转，不是 API。
+  - js 的方法名（`pageAccess`、`setPageAccess`、`groups`、`createGroup`、`group`、`patchGroup`、`deleteGroup`、`addGroupMember`、`removeGroupMember`、`auditLog`、`eachAudit`、`auditCsv`、`wsSettings`、`patchWsSettings`）在 `packages/client/src/core.ts` 里都有实现，`operations.test.ts` 会查。
+  - 服务器的 `IntoParams` 结构体都加了 `#[into_params(parameter_in = Query)]`（D 在 §9 提的问题），`docs/openapi.json` 里的查询参数不再标成 `in: path`。
+  - `sdks/regen.sh --check` 通过。
+- 网页：
+  - `frame.tsx` 去掉自己包的 WebSocket，改用 `createHttpAdapter({ …, onRoomClosed })`。
+  - 登录页认 `account_conflict`、`server_error` 两个码（中英文各一句）。
+  - “设置 → 类型”的安装、卸载按钮跟着 `types_install` 走。**和 C 的 §9 不一样**：`GET /workspaces/{ws}/types` 多了 `can_install: bool`，由服务器按调用者和 `types_install` 算（`Core::can_install_types`）。网页按它显示按钮；老服务器没有这个字段时照旧只给管理员看。
+
+**安全**
+
+1. **关联到看不到的库**（A 的已知不足）：
+   - 查询、导出、行属性、Word 导出都按调用者算一份 `RelMask`（`access::RelMask::new`）：关联列指向的库看不到时，这一列，以及从它出发的汇总、引用它的公式（传递闭包）都算“看不到的列”。
+   - 引擎用 `DbCache::engine_masked(page, meta, skip)`，不加载 `skip` 里的库。这样筛选、排序、分组、合计、公式、汇总里那个库就和不存在一样：关联筛选都不命中，汇总是空的，公式里取不到值。拿“标题 = X”去试探某行存不存在、排序看先后、按关联分组数个数、用合计反推数值，这些办法都不灵。缓存键是 `库 id + \u{1f} + 跳过的库`；`forget(db)` 连带清掉所有带这个前缀的键。
+   - 写：`add_db_rows`、`patch_db_rows` 在规范化之前就查 `check_hidden_writes`，写看不到的列回 403。行存不存在都是这个回应，不会因为按标题找行而泄露。
+   - 改结构（`check_hidden_schema_ops`）：
+     - 看不到的关联列不能改类型、改选项、改公式、改配置（403），改名照旧可以；
+     - 新建关联、或者把关联改指到看不到的库，回 400“关联的库 X 不存在”，和指到真不存在的库一模一样；
+     - 结构文本（`schema_text`）里列可选的库时只列看得到的。
+   - **行为变化**：以前新建关联指向不存在的库是接受的，现在回 400。
+   - 测试：`tests/m5_security.rs` 的 `hidden_relation_cannot_be_probed`，HTTP 和 MCP 都测了。
+2. **公开分享**（A 的已知不足）：分享出去的库表格、行属性、“加载更多”里，关联到分享范围以外的库（`Core::share_hidden_dbs`）的格子显示“无权查看”（英文 “No access”），汇总和公式同样当那个库不存在。比 M4 严：以前公开页上能看到关联行的标题。测试：`share_masks_relations_outside_scope`。
+3. **搜索**（A 的已知不足：先取 2000 条再按权限过滤，看不到的多了，看得到的就排不进来）：
+   - `oad-search` 的 `SearchQuery` 加了 `exclude: &[String]`，在 tantivy 查询里用 `MustNot` + `TermSetQuery` 排除，对页面 id 和行所在的库 id 都排。
+   - 要排除的节点由 `AccessIndex::hidden_nodes(subject)` 给：没有任何设置，或者调用者是管理员时是空的；否则是索引里所有对他解析成看不到的节点。
+   - 原来的事后过滤留着兜底：刚建、还没进索引的节点，在下次重建索引之前仍然按“取 2000 条再过滤”处理。
+   - 测试：
+     - `search_finds_visible_behind_many_hidden`：2100 个看不到的页面都命中同一个词，看得到的那一页仍然搜得到；
+     - `oad-search` 的单元测试 `exclude_pages_and_rows_of_dbs`。
+
+**客户端 IP（`OAD_TRUSTED_PROXIES`）**
+
+- 新的环境变量，逗号分隔的 CIDR 或单个地址，默认空，谁都不信。连接的对端在名单里时，才按 `X-Forwarded-For` 从右往左找第一个不在名单里的地址；对端不在名单里，就忽略这个头。
+- 多个 `X-Forwarded-For` 头按出现顺序连起来。认 `ip`、`ip:port`、`[v6]:port`，也认带引号的。遇到不认识的项、或者头里有非 ASCII 字符，就停在当前这一跳。IPv4 映射的 IPv6 地址先规范成 IPv4 再比较。
+- 实现：`oad-server/src/client_ip.rs` 是最外层中间件，把算出来的地址放进 extensions 的 `ClientIp`。审计的 `request_meta`、登录限流、请求限流都用它。B 在 §9 写的“IP 是 TCP 对端”从此作废，配了信得过的代理就是真实客户端。
+- 文档：`docs/{zh,en}/configuration.md` 的环境变量表，`docs/{zh,en}/deployment.md` 的反向代理一节。systemd 示例里加了 `OAD_TRUSTED_PROXIES=127.0.0.1`。
+- 测试：
+  - 单元测试：默认谁都不信、伪造的头、一层代理、多层代理、IPv6 和映射地址、名单的解析和报错；
+  - `forwarded_for_only_from_trusted_proxies`：不配时伪造头绕不过登录限流；配了以后按客户端分别限流，审计记到真实地址。
+
+**性能**
+
+- `list_pages`：
+  - 工作区角色只取一次，`subject` 里取了，不再先 `require` 一次；
+  - 快路径：工作区里没有任何节点设置、调用者按工作区角色看得到时，每页直接填 `access: workspace` 和自己的角色，不逐个判断，也不做“管理员看了私有节点”的记录。
+  - 有设置时走原来的逐个判断。
+- 基准：`crates/oad-server/tests/list_bench.rs`（`--ignored`，同一份文件也放到 M4 的代码上跑）。1 万个节点，每层 3 个，8 层；一个编辑者经 HTTP：
+  - 读完整个 `GET /workspaces/{ws}/pages`；
+  - 打开 1000 块的文档 `GET /pages/{id}/content?format=json`，看首字节时间。
+  - 各 60 次。
+
+- 结果：发布版，Mac mini，SQLite，HTTP 走本机回环。M4 是 `3e11d3f`（D 路合并后、A/B/C 合并前，还没有访问控制），用 `git archive` 取出来，用同一份网页产物、单独的 target 目录编译。两边各跑两遍，和 M5 前后交替。
+
+| | M4 | M5 | 差 |
+|---|---|---|---|
+| `GET /workspaces/{ws}/pages`，1 万个节点，没有访问设置（走快路径） | 中位数 18.36 / 18.51 ms | 中位数 19.47 / 19.77 ms | +6.4%（要求 ≤ 10%） |
+| 同上，10 棵子树设成只有 alice（bob 看到 6200 个） | —— | 中位数 20.20 ms | |
+| 打开 1000 块的文档，首字节 | 中位数 1.43 / 1.37 ms | 中位数 1.37 / 1.38 ms | 没有差别 |
+
+- 列表多出来的时间主要花在两处：每页多了 `access`、`my_role` 两个字段（1 万页约多 40 万字节的 JSON），还有取访问索引。快路径加上之前，核心这一层多 60%–80%（A 在 §9 的数字）。打开文档只多一次索引里的检查（亚微秒），量不出来。
+- **共用 target 目录的坑**：两个工作区里相对路径一样的 crate，编出来的产物名字也一样。M4 那边会直接拿 M5 编好的 `oad-search`，结果编不过。所以 M4 要用单独的 `CARGO_TARGET_DIR`。
+
+**二进制体积**（§8 第 8 条）：发布版 `target/release/open-agent-docs`，同一工具链、同一份网页产物、同一份 `types/`，M4（`3e11d3f`）34,837,792 字节，M5 36,178,224 字节，多 1,340,432 字节（1.28 MiB，预算 1.5 MiB）。
+
+**分享对话框的竞态**（真服务器 e2e 查出来的，C 的代码）
+
+- 现象：连着点“单独设置”和“仅指定的人”，第二次保存不等第一次回来就发了，带的是空单子。服务器先处理完第一次（把操作人加进单子）以后，把第二次当成“把自己锁在外面”，回 400，界面退回“工作区成员”。并发的两个 PUT 还可能被倒着处理。
+- 改法：
+  - 不是管理员时，点“单独设置”就先把自己（full）放进单子，和服务器的做法一样；
+  - 保存按顺序发，前一次回来才发下一次，仍然只认最后一次的回应。
+
+**验收**
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| Rust 全量（SQLite） | `cargo test --workspace --no-fail-fast -- --test-threads=4` | 378 过，18 个默认不跑（基准之类） |
+| Rust 全量（Postgres） | 同上，加 `OAD_TEST_POSTGRES_URL` | 378 过；其中服务器的集成测试 157 个走 Postgres |
+| clippy、格式 | `cargo clippy --workspace --tests`、`cargo fmt --all --check` | 没有警告 |
+| JS 单元测试 | `pnpm -r test` | 运行时 148、类型工具包 887、client 76（另 17 个要服务器的跳过）、编辑器 61、网页 91、元素 29、db-wasm 5、server-node 2、迁移脚本 4，全过 |
+| JS 类型检查 | `pnpm -r typecheck` | 全过 |
+| 网页 mock e2e | `playwright test -c playwright.mock.config.ts` | 41 过 |
+| 真服务器 e2e | `playwright test -c playwright.artifacts.config.ts`（`OAD_BIN`、`OAD_WEB_DIR`、`OAD_PORT=19701`） | M1–M5 共 51 个，连跑三遍都全过。最后一次修改以后又连跑了三遍，也全过。M5 新加的是 `m5.spec.ts` 7 个，加上 B 的 `m5-oidc.spec.ts` 2 个 |
+| SDK | `sdks/regen.sh --check`；`sdks/conformance/run.sh` | 最新；Python 29、Go、Rust 18、JS 19 个场景全过 |
+
+- `m5.spec.ts` 对应 §8 第 2–5 条：
+  - 管理员在设置里建组、加组员、填 SSO 组名；
+  - A（编辑者）在分享对话框里设成“仅指定的人”、授给设计组。组外的人：侧栏没有，接口搜索、⌘K 搜索都搜不到，链接卡片里没有标题，直接打开是“这一页不存在，或你已没有权限”，接口和不存在的页面同样是 404。组员能在网页里改；
+  - agent 进组以后 MCP `read_page` / `search_pages` 能读能搜，出组以后读不到；
+  - 打开着这一页的组员被移出组，14–34 ms 看到“你已没有权限”（两组连跑三遍：33、34、14 ms 和 29、31、31 ms；要求 2 秒内），侧栏里也没了；
+  - SSO 按钮登录，第一次自动加入，`groups` 里的 `design` 让他进了设计组，看得到设计稿；另起一个 `OAD_OIDC_ONLY=1` 的服务器，登录页只有 SSO 按钮；
+  - 审计页：按 `group.created`、`group.updated`、`group.member_added`、`group.member_removed`、`auth.login`、`access.changed` 筛选，每样都有；导出的 CSV 只有筛选的那种动作；agent 读审计是 403；
+  - CSP：作品从本机另一个端口加载脚本，先是被拦，在“安全与集成”里加上这个来源以后能加载；
+  - 模型：换成第二个假模型（`fake-llm.mjs` 可以带标记，`GET /__last` 看最近一次请求用的模型和 key）以后 `sample` 回的是新模型的话，服务器发出去的是新的模型名和 key。key 在设置接口、页面里都读不出来。
+- 截图（亮色、暗色）在 `apps/web/test-results/m5/`，录屏在 `apps/web/test-results/m5/videos/`。
+- 验收时查出来、顺手修了的：
+  - 分享对话框的竞态，见上；
+  - 用户组详情：加减成员以后会再拉一次组，晚到的回应把正在填的说明、SSO 组名清掉，回车保存时就什么也没发。改成那次再拉只更新成员表（mock e2e 在机器忙时偶发失败查出来的）；
+  - `helpers.makeAgent` 返回的 `id` 原来是 `undefined`：创建接口回的是 `{ agent, token, … }`；
+  - 新加的三条报错补了英文（`i18n_tables` 测试查出来的）；
+  - 表格验收第 2 条偶发失败：有时 iframe 左上角收得到鼠标事件，下半截却一直派给外层页面的 iframe 元素。外层那一点上没有遮挡；换回 M4 的网页也出现过（8 次里 1 次），是浏览器跨进程派发鼠标事件的问题。`waitForFrameInput` 改成在捕获阶段听，可以选择再查左下角；表格的 `openSheets` 查不到就重新打开页面，最多三次。改完以后单跑表格 8 遍、全部 51 个连跑三遍都过。
+
+**已知不足、待办**
+
+- 关联的遮挡：每种“看不到的库”的组合各缓存一份引擎（同一个 LRU，16 个），看得到的库各不相同的人多了，缓存命中率会下降。
+- 搜索：新建的节点在进索引之前仍然走事后过滤（2000 条上限）。
+- 公开分享里，指向分享范围外页面的链接文字没改（A 的已知不足，这次没做）。
+- `db_history`、按钮（`press_button`）的返回里有没有带出看不到的库的关联标题，这次没逐个查。
+- 新建关联指向不存在的库从“接受”改成 400，用到这个行为的脚本要改。
+- 分享对话框：管理员连着改两下时，第二次可能把服务器自动加进去的那条（管理员自己）去掉。管理员本来就不受单子限制，所以没处理。

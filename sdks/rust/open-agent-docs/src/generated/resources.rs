@@ -130,6 +130,13 @@ impl Client {
         }
     }
 
+    /// `groups.*` 的接口
+    pub fn groups(&self) -> GroupsApi {
+        GroupsApi {
+            client: self.clone(),
+        }
+    }
+
     /// `invites.*` 的接口
     pub fn invites(&self) -> InvitesApi {
         InvitesApi {
@@ -3930,6 +3937,310 @@ impl FilesApi {
     }
 }
 
+/// `groups.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct GroupsApi {
+    pub(crate) client: Client,
+}
+
+/// `groups.list` 的请求：`GET /api/v1/workspaces/{ws}/groups`；返回响应里的 `groups`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct GroupsListRequest {
+    client: Client,
+    ws: String,
+}
+
+impl GroupsListRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/workspaces/{}/groups", enc(&self.ws)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for GroupsListRequest {
+    type Output = Result<Vec<Group>>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move {
+            let r: GroupList = client.send_json(spec?).await?;
+            Ok(r.groups)
+        })
+    }
+}
+
+/// `groups.create` 的请求：`POST /api/v1/workspaces/{ws}/groups`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct GroupsCreateRequest {
+    client: Client,
+    ws: String,
+    body: CreateGroup,
+}
+
+impl GroupsCreateRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/workspaces/{}/groups", enc(&self.ws)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for GroupsCreateRequest {
+    type Output = Result<Group>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `groups.get` 的请求：`GET /api/v1/groups/{id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct GroupsGetRequest {
+    client: Client,
+    id: String,
+}
+
+impl GroupsGetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(reqwest::Method::GET, format!("/groups/{}", enc(&self.id)));
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for GroupsGetRequest {
+    type Output = Result<GroupDetail>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `groups.update` 的请求：`PATCH /api/v1/groups/{id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct GroupsUpdateRequest {
+    client: Client,
+    id: String,
+    body: PatchGroup,
+}
+
+impl GroupsUpdateRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(reqwest::Method::PATCH, format!("/groups/{}", enc(&self.id)));
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for GroupsUpdateRequest {
+    type Output = Result<Group>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `groups.delete` 的请求：`DELETE /api/v1/groups/{id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct GroupsDeleteRequest {
+    client: Client,
+    id: String,
+}
+
+impl GroupsDeleteRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::DELETE,
+            format!("/groups/{}", enc(&self.id)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for GroupsDeleteRequest {
+    type Output = Result<()>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_empty(spec?).await })
+    }
+}
+
+impl GroupsApi {
+    /// `groups.members.*` 的接口
+    pub fn members(&self) -> GroupsMembersApi {
+        GroupsMembersApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// `GET /api/v1/workspaces/{ws}/groups`；返回响应里的 `groups`
+    pub fn list(&self, ws: impl Into<String>) -> GroupsListRequest {
+        GroupsListRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+        }
+    }
+
+    /// `POST /api/v1/workspaces/{ws}/groups`
+    pub fn create(&self, ws: impl Into<String>, body: CreateGroup) -> GroupsCreateRequest {
+        GroupsCreateRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            body,
+        }
+    }
+
+    /// `GET /api/v1/groups/{id}`
+    pub fn get(&self, id: impl Into<String>) -> GroupsGetRequest {
+        GroupsGetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+        }
+    }
+
+    /// `PATCH /api/v1/groups/{id}`
+    pub fn update(&self, id: impl Into<String>, body: PatchGroup) -> GroupsUpdateRequest {
+        GroupsUpdateRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            body,
+        }
+    }
+
+    /// `DELETE /api/v1/groups/{id}`
+    pub fn delete(&self, id: impl Into<String>) -> GroupsDeleteRequest {
+        GroupsDeleteRequest {
+            client: self.client.clone(),
+            id: id.into(),
+        }
+    }
+}
+
+/// `groups.members.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct GroupsMembersApi {
+    pub(crate) client: Client,
+}
+
+/// `groups.members.add` 的请求：`PUT /api/v1/groups/{id}/members/{user_id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct GroupsMembersAddRequest {
+    client: Client,
+    id: String,
+    user_id: String,
+}
+
+impl GroupsMembersAddRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::PUT,
+            format!("/groups/{}/members/{}", enc(&self.id), enc(&self.user_id)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for GroupsMembersAddRequest {
+    type Output = Result<Group>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `groups.members.remove` 的请求：`DELETE /api/v1/groups/{id}/members/{user_id}`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct GroupsMembersRemoveRequest {
+    client: Client,
+    id: String,
+    user_id: String,
+}
+
+impl GroupsMembersRemoveRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::DELETE,
+            format!("/groups/{}/members/{}", enc(&self.id), enc(&self.user_id)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for GroupsMembersRemoveRequest {
+    type Output = Result<Group>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+impl GroupsMembersApi {
+    /// `PUT /api/v1/groups/{id}/members/{user_id}`
+    pub fn add(
+        &self,
+        id: impl Into<String>,
+        user_id: impl Into<String>,
+    ) -> GroupsMembersAddRequest {
+        GroupsMembersAddRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            user_id: user_id.into(),
+        }
+    }
+
+    /// `DELETE /api/v1/groups/{id}/members/{user_id}`
+    pub fn remove(
+        &self,
+        id: impl Into<String>,
+        user_id: impl Into<String>,
+    ) -> GroupsMembersRemoveRequest {
+        GroupsMembersRemoveRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            user_id: user_id.into(),
+        }
+    }
+}
+
 /// `invites.*` 的接口。
 #[derive(Clone, Debug)]
 pub struct InvitesApi {
@@ -4776,6 +5087,13 @@ impl IntoFuture for PagesImportRequest {
 }
 
 impl PagesApi {
+    /// `pages.access.*` 的接口
+    pub fn access(&self) -> PagesAccessApi {
+        PagesAccessApi {
+            client: self.client.clone(),
+        }
+    }
+
     /// `pages.blocks.*` 的接口
     pub fn blocks(&self) -> PagesBlocksApi {
         PagesBlocksApi {
@@ -4884,6 +5202,93 @@ impl PagesApi {
             filename: None,
             data: data.into(),
             content_type: None,
+        }
+    }
+}
+
+/// `pages.access.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct PagesAccessApi {
+    pub(crate) client: Client,
+}
+
+/// `pages.access.get` 的请求：`GET /api/v1/pages/{id}/access`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesAccessGetRequest {
+    client: Client,
+    id: String,
+}
+
+impl PagesAccessGetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/pages/{}/access", enc(&self.id)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesAccessGetRequest {
+    type Output = Result<AccessView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `pages.access.set` 的请求：`PUT /api/v1/pages/{id}/access`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct PagesAccessSetRequest {
+    client: Client,
+    id: String,
+    body: AccessInput,
+}
+
+impl PagesAccessSetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::PUT,
+            format!("/pages/{}/access", enc(&self.id)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for PagesAccessSetRequest {
+    type Output = Result<AccessView>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+impl PagesAccessApi {
+    /// `GET /api/v1/pages/{id}/access`
+    pub fn get(&self, id: impl Into<String>) -> PagesAccessGetRequest {
+        PagesAccessGetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+        }
+    }
+
+    /// `PUT /api/v1/pages/{id}/access`
+    pub fn set(&self, id: impl Into<String>, body: AccessInput) -> PagesAccessSetRequest {
+        PagesAccessSetRequest {
+            client: self.client.clone(),
+            id: id.into(),
+            body,
         }
     }
 }
@@ -6500,9 +6905,23 @@ impl IntoFuture for WorkspacesEventsRequest {
 }
 
 impl WorkspacesApi {
+    /// `workspaces.audit.*` 的接口
+    pub fn audit(&self) -> WorkspacesAuditApi {
+        WorkspacesAuditApi {
+            client: self.client.clone(),
+        }
+    }
+
     /// `workspaces.members.*` 的接口
     pub fn members(&self) -> WorkspacesMembersApi {
         WorkspacesMembersApi {
+            client: self.client.clone(),
+        }
+    }
+
+    /// `workspaces.settings.*` 的接口
+    pub fn settings(&self) -> WorkspacesSettingsApi {
+        WorkspacesSettingsApi {
             client: self.client.clone(),
         }
     }
@@ -6525,6 +6944,293 @@ impl WorkspacesApi {
         WorkspacesEventsRequest {
             client: self.client.clone(),
             ws: ws.into(),
+        }
+    }
+}
+
+/// `workspaces.audit.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct WorkspacesAuditApi {
+    pub(crate) client: Client,
+}
+
+/// `workspaces.audit.list` 的请求：审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+///
+/// `GET /api/v1/workspaces/{ws}/audit`。一页；逐条取完所有页用 `list_all` 或 `.into_stream()`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct WorkspacesAuditListRequest {
+    client: Client,
+    ws: String,
+    before: Option<String>,
+    cursor: Option<String>,
+    limit: Option<i64>,
+    action: Option<String>,
+    actor: Option<String>,
+    target: Option<String>,
+}
+
+impl crate::Paginated for WorkspacesAuditListRequest {
+    type Item = AuditRow;
+
+    fn cursor(&self) -> Option<String> {
+        self.cursor.clone()
+    }
+
+    fn with_cursor(&self, cursor: Option<String>) -> Self {
+        let mut r = self.clone();
+        r.cursor = cursor;
+        r
+    }
+
+    fn fetch(self) -> crate::pagination::PageFuture<AuditRow> {
+        Box::pin(async move {
+            let p: AuditList = self.await?;
+            Ok((p.items, p.next_cursor))
+        })
+    }
+}
+
+impl crate::ListAll<WorkspacesAuditListRequest> {
+    /// 只要编号比它小的：上一页给的 `next_cursor`
+    pub fn before(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.before(v.into()))
+    }
+
+    /// 同 `before`（和别的列表接口的翻页参数一样）
+    pub fn cursor(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.cursor(v.into()))
+    }
+
+    /// 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部）
+    pub fn limit(self, v: i64) -> Self {
+        self.map_request(|r| r.limit(v))
+    }
+
+    /// 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*`
+    pub fn action(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.action(v.into()))
+    }
+
+    /// 操作人的编号
+    pub fn actor(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.actor(v.into()))
+    }
+
+    /// 对象的编号
+    pub fn target(self, v: impl Into<String>) -> Self {
+        self.map_request(|r| r.target(v.into()))
+    }
+}
+
+impl WorkspacesAuditListRequest {
+    /// 只要编号比它小的：上一页给的 `next_cursor`（查询参数 `before`）
+    pub fn before(mut self, v: impl Into<String>) -> Self {
+        self.before = Some(v.into());
+        self
+    }
+
+    /// 同 `before`（和别的列表接口的翻页参数一样）（查询参数 `cursor`）
+    pub fn cursor(mut self, v: impl Into<String>) -> Self {
+        self.cursor = Some(v.into());
+        self
+    }
+
+    /// 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部）（查询参数 `limit`）
+    pub fn limit(mut self, v: i64) -> Self {
+        self.limit = Some(v);
+        self
+    }
+
+    /// 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*`（查询参数 `action`）
+    pub fn action(mut self, v: impl Into<String>) -> Self {
+        self.action = Some(v.into());
+        self
+    }
+
+    /// 操作人的编号（查询参数 `actor`）
+    pub fn actor(mut self, v: impl Into<String>) -> Self {
+        self.actor = Some(v.into());
+        self
+    }
+
+    /// 对象的编号（查询参数 `target`）
+    pub fn target(mut self, v: impl Into<String>) -> Self {
+        self.target = Some(v.into());
+        self
+    }
+
+    /// 逐条取完所有页（自动带 `cursor`）。
+    pub fn into_stream(self) -> crate::ListAll<Self> {
+        crate::ListAll::new(self)
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/workspaces/{}/audit", enc(&self.ws)),
+        );
+        if let Some(v) = &self.before {
+            spec.query("before", v.to_string());
+        }
+        if let Some(v) = &self.cursor {
+            spec.query("cursor", v.to_string());
+        }
+        if let Some(v) = &self.limit {
+            spec.query("limit", v.to_string());
+        }
+        if let Some(v) = &self.action {
+            spec.query("action", v.to_string());
+        }
+        if let Some(v) = &self.actor {
+            spec.query("actor", v.to_string());
+        }
+        if let Some(v) = &self.target {
+            spec.query("target", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for WorkspacesAuditListRequest {
+    type Output = Result<AuditList>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `workspaces.audit.export_csv` 的请求：审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+///
+/// `GET /api/v1/workspaces/{ws}/audit.csv`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct WorkspacesAuditExportCsvRequest {
+    client: Client,
+    ws: String,
+    before: Option<String>,
+    cursor: Option<String>,
+    limit: Option<i64>,
+    action: Option<String>,
+    actor: Option<String>,
+    target: Option<String>,
+}
+
+impl WorkspacesAuditExportCsvRequest {
+    /// 只要编号比它小的：上一页给的 `next_cursor`（查询参数 `before`）
+    pub fn before(mut self, v: impl Into<String>) -> Self {
+        self.before = Some(v.into());
+        self
+    }
+
+    /// 同 `before`（和别的列表接口的翻页参数一样）（查询参数 `cursor`）
+    pub fn cursor(mut self, v: impl Into<String>) -> Self {
+        self.cursor = Some(v.into());
+        self
+    }
+
+    /// 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部）（查询参数 `limit`）
+    pub fn limit(mut self, v: i64) -> Self {
+        self.limit = Some(v);
+        self
+    }
+
+    /// 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*`（查询参数 `action`）
+    pub fn action(mut self, v: impl Into<String>) -> Self {
+        self.action = Some(v.into());
+        self
+    }
+
+    /// 操作人的编号（查询参数 `actor`）
+    pub fn actor(mut self, v: impl Into<String>) -> Self {
+        self.actor = Some(v.into());
+        self
+    }
+
+    /// 对象的编号（查询参数 `target`）
+    pub fn target(mut self, v: impl Into<String>) -> Self {
+        self.target = Some(v.into());
+        self
+    }
+
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/workspaces/{}/audit.csv", enc(&self.ws)),
+        );
+        if let Some(v) = &self.before {
+            spec.query("before", v.to_string());
+        }
+        if let Some(v) = &self.cursor {
+            spec.query("cursor", v.to_string());
+        }
+        if let Some(v) = &self.limit {
+            spec.query("limit", v.to_string());
+        }
+        if let Some(v) = &self.action {
+            spec.query("action", v.to_string());
+        }
+        if let Some(v) = &self.actor {
+            spec.query("actor", v.to_string());
+        }
+        if let Some(v) = &self.target {
+            spec.query("target", v.to_string());
+        }
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for WorkspacesAuditExportCsvRequest {
+    type Output = Result<bytes::Bytes>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_bytes(spec?).await })
+    }
+}
+
+impl WorkspacesAuditApi {
+    /// 审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+    ///
+    /// `GET /api/v1/workspaces/{ws}/audit`。一页；逐条取完所有页用 `list_all` 或 `.into_stream()`
+    pub fn list(&self, ws: impl Into<String>) -> WorkspacesAuditListRequest {
+        WorkspacesAuditListRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            before: None,
+            cursor: None,
+            limit: None,
+            action: None,
+            actor: None,
+            target: None,
+        }
+    }
+
+    /// 和 [`list`](Self::list) 一样，但逐条取完所有页：返回 `Stream<Item = Result<条目>>`，停止条件是没有下一页、这页是空的或游标没变。
+    pub fn list_all(&self, ws: impl Into<String>) -> crate::ListAll<WorkspacesAuditListRequest> {
+        self.list(ws).into_stream()
+    }
+
+    /// 审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+    ///
+    /// `GET /api/v1/workspaces/{ws}/audit.csv`
+    pub fn export_csv(&self, ws: impl Into<String>) -> WorkspacesAuditExportCsvRequest {
+        WorkspacesAuditExportCsvRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            before: None,
+            cursor: None,
+            limit: None,
+            action: None,
+            actor: None,
+            target: None,
         }
     }
 }
@@ -6663,6 +7369,117 @@ impl WorkspacesMembersApi {
             client: self.client.clone(),
             ws: ws.into(),
             user: user.into(),
+        }
+    }
+}
+
+/// `workspaces.settings.*` 的接口。
+#[derive(Clone, Debug)]
+pub struct WorkspacesSettingsApi {
+    pub(crate) client: Client,
+}
+
+/// `workspaces.settings.get` 的请求：工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+///
+/// `GET /api/v1/workspaces/{ws}/settings`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct WorkspacesSettingsGetRequest {
+    client: Client,
+    ws: String,
+}
+
+impl WorkspacesSettingsGetRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::GET,
+            format!("/workspaces/{}/settings", enc(&self.ws)),
+        );
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for WorkspacesSettingsGetRequest {
+    type Output = Result<WsSettingsBody>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+/// `workspaces.settings.update` 的请求：改工作区的设置（所有者、管理员），只改给了的项。
+///
+/// - `content_csp_sources`：每一项只能是 `https://主机[:端口]`、`https://*.主机`，或者 `http://localhost[:端口]`、`http://127.0.0.1[:端口]`，最多 50 项；null 回到服务器的默认，`[]` 是都不许。改了马上生效。
+/// - `sample`：只改给了的项，给 null 或空字符串是清掉这一项（回到服务器的配置）；`sample: null` 全部清掉。`api_key` 只能写不能读，明文存在库里（数据库的备份里也有）。换了 `base_url` 时不会用服务器的 key；工作区填的地址只能是公网地址。`rate` 是数字或 `"30/min"`。
+/// - `types_install`：`admins`（默认）或 `editors`。
+///
+/// 每次改都记一条审计 `settings.changed`（只记改了哪些项）。
+///
+/// `PATCH /api/v1/workspaces/{ws}/settings`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct WorkspacesSettingsUpdateRequest {
+    client: Client,
+    ws: String,
+    body: SettingsPatch,
+}
+
+impl WorkspacesSettingsUpdateRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::PATCH,
+            format!("/workspaces/{}/settings", enc(&self.ws)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for WorkspacesSettingsUpdateRequest {
+    type Output = Result<WsSettingsBody>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
+impl WorkspacesSettingsApi {
+    /// 工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+    ///
+    /// `GET /api/v1/workspaces/{ws}/settings`
+    pub fn get(&self, ws: impl Into<String>) -> WorkspacesSettingsGetRequest {
+        WorkspacesSettingsGetRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+        }
+    }
+
+    /// 改工作区的设置（所有者、管理员），只改给了的项。
+    ///
+    /// - `content_csp_sources`：每一项只能是 `https://主机[:端口]`、`https://*.主机`，或者 `http://localhost[:端口]`、`http://127.0.0.1[:端口]`，最多 50 项；null 回到服务器的默认，`[]` 是都不许。改了马上生效。
+    /// - `sample`：只改给了的项，给 null 或空字符串是清掉这一项（回到服务器的配置）；`sample: null` 全部清掉。`api_key` 只能写不能读，明文存在库里（数据库的备份里也有）。换了 `base_url` 时不会用服务器的 key；工作区填的地址只能是公网地址。`rate` 是数字或 `"30/min"`。
+    /// - `types_install`：`admins`（默认）或 `editors`。
+    ///
+    /// 每次改都记一条审计 `settings.changed`（只记改了哪些项）。
+    ///
+    /// `PATCH /api/v1/workspaces/{ws}/settings`
+    pub fn update(
+        &self,
+        ws: impl Into<String>,
+        body: SettingsPatch,
+    ) -> WorkspacesSettingsUpdateRequest {
+        WorkspacesSettingsUpdateRequest {
+            client: self.client.clone(),
+            ws: ws.into(),
+            body,
         }
     }
 }

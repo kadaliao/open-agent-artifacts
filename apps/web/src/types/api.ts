@@ -13,12 +13,21 @@ const enc = encodeURIComponent
 // ---------- 读 ----------
 
 const lists = new Map<string, Promise<TypeSummary[]>>()
+/** 调用者能不能装、卸类型（列表里的 can_install；看工作区设置 types_install）。老服务器没有这个字段：undefined */
+const installable = new Map<string, boolean>()
+
+/** 上次列类型时服务器说的“能不能装、卸”（还没列过、老服务器：undefined） */
+export const canInstallTypes = (ws: string): boolean | undefined => installable.get(ws)
 
 /** 工作区里的类型（内置 + 已安装 + 原生）。fresh：不用上次的 */
 export function listTypes(ws: string, fresh = false): Promise<TypeSummary[]> {
   let p = lists.get(ws)
   if (!p || fresh) {
-    p = client.request<{ types?: TypeSummary[] } | TypeSummary[]>('GET', `/workspaces/${enc(ws)}/types`).then((r) => (Array.isArray(r) ? r : (r?.types ?? [])))
+    p = client.request<{ types?: TypeSummary[]; can_install?: boolean } | TypeSummary[]>('GET', `/workspaces/${enc(ws)}/types`).then((r) => {
+      if (Array.isArray(r)) return r
+      if (typeof r?.can_install === 'boolean') installable.set(ws, r.can_install)
+      return r?.types ?? []
+    })
     lists.set(ws, p)
     p.catch(() => lists.get(ws) === p && lists.delete(ws))
   }

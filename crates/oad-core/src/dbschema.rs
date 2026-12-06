@@ -665,6 +665,72 @@ fn revert_schema(cur: &Schema, before: &Schema, after: &Schema) -> Schema {
 }
 
 impl Core {
+    /// 改表结构前，按调用者看得到什么检查（§1.2 关系列）：
+    /// - 新关联到的库要看得到：看不到的和不存在的一样，400“关联的库 X 不存在”；
+    /// - 关联到看不到的库的关系列不能改类型、改设置（改类型会把那边的行名抄成文字；删、改名、挪位置可以）。
+    async fn check_hidden_schema_ops(
+        &self,
+        page: &Page,
+        meta: &DbMeta,
+        who: &Principal,
+        ops: &[Value],
+    ) -> Result<()> {
+        let schema = parse_schema(&meta.schema)?;
+        let mask = if crate::access::related_dbs(page, &schema).is_empty() {
+            crate::access::RelMask::default()
+        } else {
+            self.relation_mask(page, &schema, who).await?
+        };
+        for op in ops {
+            let kind = op["op"].as_str().unwrap_or("");
+            if matches!(
+                kind,
+                "change_type" | "set_options" | "set_formula" | "update" | "set_config"
+            ) && let Some(p) = op["prop"].as_str().and_then(|r| schema.find(r))
+                && p.kind == PropType::Relation
+                && mask.props.contains(&p.key)
+            {
+                return Err(Error::Forbidden(format!(
+                    "看不到「{}」关联的库，不能改这一列的类型和设置",
+                    p.name
+                )));
+            }
+            // 这一步要关联到的库：type 是 relation 时的 db_id / relation（字符串或 { db_id }）
+            let is_rel = op["type"].as_str() == Some("relation")
+                || (kind == "set_config"
+                    && op["prop"]
+                        .as_str()
+                        .and_then(|r| schema.find(r))
+                        .is_some_and(|p| p.kind == PropType::Relation));
+            if !is_rel {
+                continue;
+            }
+            let target = op["db_id"]
+                .as_str()
+                .or_else(|| op["relation"].as_str())
+                .or_else(|| op["relation"]["db_id"].as_str());
+            let Some(t) = target.map(str::trim) else {
+                continue;
+            };
+            if t.is_empty() || t == "self" || t == page.id {
+                continue;
+            }
+            let ok = match self.storage.page(t).await? {
+                Some(p) => {
+                    p.workspace_id == page.workspace_id
+                        && p.kind == "database"
+                        && p.deleted_at.is_none()
+                        && self.node_role(t, who).await?.can_view()
+                }
+                None => false,
+            };
+            if !ok {
+                return Err(Error::BadRequest(format!("关联的库 {t} 不存在")));
+            }
+        }
+        Ok(())
+    }
+
     /// 改表结构。返回 { schema, seq, changes, warnings? }。
     pub async fn change_schema(
         &self,
@@ -674,7 +740,9 @@ impl Core {
         lang: crate::i18n::Lang,
     ) -> Result<Value> {
         let (page, meta) = self.db_for(db_id, who, true).await?;
-        // 关联到的库（现有的、这批里新指向的）的表结构
+        self.check_hidden_schema_ops(&page, &meta, who, &ops)
+            .await?;
+        // 关联到的库（现有的、这批里新指向的）的表结构；看不到的库不给（汇总的目标属性不按它检查，和不存在一样）
         let mut others = Others::new();
         let mut want: Vec<String> = parse_schema(&meta.schema)?
             .props
@@ -694,6 +762,7 @@ impl Core {
             }
             if let Some(p) = self.storage.page(&id).await?
                 && p.workspace_id == page.workspace_id
+                && self.node_role(&id, who).await?.can_view()
                 && let Some(m) = self.storage.database(&id).await?
             {
                 others.insert(id, parse_schema(&m.schema)?);

@@ -8,6 +8,7 @@ pub mod sql;
 pub mod sqlite;
 
 use crate::Result;
+use crate::access::{AccessSnapshot, General, GrantRow, Group, GroupPatch, NodeAccessRow};
 use crate::model::*;
 use async_trait::async_trait;
 
@@ -394,4 +395,57 @@ pub trait Storage: Send + Sync + 'static {
         id: &str,
         if_rev: Option<i64>,
     ) -> Result<RecordOutcome>;
+
+    // 访问控制（M5 §1）
+    /// 建访问索引用的快照（一个读事务）：节点（不含行，含回收站里的）、设置、单子、组成员、没撤销的 agent。
+    async fn access_snapshot(&self, workspace_id: &str) -> Result<AccessSnapshot>;
+    /// 节点自己的设置（None = 继承）。
+    async fn node_access(&self, page_id: &str) -> Result<Option<NodeAccessRow>>;
+    /// 换成自己的设置（单子整个换掉），或者 None = 改回继承（删掉设置和单子）。
+    async fn set_node_access(
+        &self,
+        page_id: &str,
+        set: Option<(General, Vec<GrantRow>)>,
+        by: &str,
+    ) -> Result<()>;
+    // 用户组（M5 §2）
+    /// 建组。同一个工作区里名字重复报 Conflict。
+    async fn create_group(&self, g: Group) -> Result<Group>;
+    /// 组（带成员数）。
+    async fn group(&self, id: &str) -> Result<Option<Group>>;
+    /// 工作区的组（带成员数），按名字排。
+    async fn groups(&self, workspace_id: &str) -> Result<Vec<Group>>;
+    async fn update_group(&self, id: &str, patch: GroupPatch) -> Result<Group>;
+    /// 删组，连同单子里给这个组的授权。
+    async fn delete_group(&self, id: &str) -> Result<bool>;
+    /// 组的成员（人和 agent），按注册的先后排。
+    async fn group_members(&self, id: &str) -> Result<Vec<User>>;
+    /// 加进组（true）或移出（false）；返回有没有变。
+    async fn set_group_member(&self, group_id: &str, user_id: &str, member: bool) -> Result<bool>;
+    /// 引用这个上传文件的节点（file_refs）。
+    async fn file_pages(&self, file_id: &str) -> Result<Vec<String>>;
+    // M5 审计和设置
+    /// 写一批审计（一个事务；编号由库给）。
+    async fn add_audit(&self, rows: Vec<crate::audit::AuditRow>) -> Result<()>;
+    /// 工作区的审计，编号倒序（见 [`crate::audit::AuditQuery`]）。
+    async fn audit(
+        &self,
+        workspace_id: &str,
+        q: crate::audit::AuditQuery,
+    ) -> Result<Vec<crate::audit::AuditRow>>;
+    /// 删掉早于 before 的审计，返回删了几条。
+    async fn purge_audit(&self, before: i64) -> Result<u64>;
+    /// 服务器的一项设置（没有是 None）。
+    async fn setting(&self, key: &str) -> Result<Option<String>>;
+    /// 写一项设置；None = 删掉。
+    async fn put_setting(&self, key: &str, value: Option<String>) -> Result<()>;
+    /// 给还没有外部编号的用户写上（OIDC 按邮箱对上已有用户时）。已经有了（不管是不是这个）：false，什么也不改。
+    async fn link_external_id(&self, user_id: &str, external_id: &str) -> Result<bool>;
+    /// 按 OIDC 给的组名同步这个人的组：他所在的每个工作区里 `external` 不是 NULL 的组，名字在 `names` 里就加进去，
+    /// 不在就移出来；别的组不动。返回改了的（加进 / 移出）。
+    async fn sync_external_groups(
+        &self,
+        user_id: &str,
+        names: Vec<String>,
+    ) -> Result<Vec<crate::oidc::GroupChange>>;
 }

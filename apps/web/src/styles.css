@@ -212,6 +212,44 @@ input {
 .login-card .login-note p {
   margin: 0;
 }
+.login-alert {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--oad-line-2));
+  background: color-mix(in srgb, var(--bad) 7%, var(--oad-bg));
+  color: var(--oad-fg);
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* SSO（docs/m5-contract.md §3） */
+.btn-sso {
+  gap: 8px;
+  text-decoration: none;
+}
+.login-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+}
+.login-or::before,
+.login-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--oad-line);
+}
+.login-alt {
+  justify-self: center;
+  color: var(--oad-fg-3);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.login-alt:hover {
+  color: var(--oad-fg);
+}
 .login-note code {
   display: block;
   padding: 8px 10px;
@@ -407,6 +445,27 @@ input {
 }
 .tree-title.is-untitled {
   color: var(--oad-fg-3);
+}
+/* 受限的节点（docs/m5-contract.md §1.6）：标题后面一个小锁 */
+.tree-lock {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-left: -2px;
+  color: var(--oad-fg-3);
+  opacity: 0.85;
+}
+.tree-row:hover .tree-lock {
+  opacity: 1;
+}
+/* 共享给我：上级看不到、自己能看到的节点 */
+.tree-section {
+  margin-top: 10px;
+}
+.side-label.tree-section-label {
+  padding: 4px 10px;
 }
 .tree-actions {
   display: none;
@@ -649,6 +708,36 @@ input {
   gap: 12px;
   justify-items: center;
   color: var(--oad-fg-2);
+}
+/* 不存在，或没有权限（access/NoAccess.tsx） */
+.page-missing.no-access {
+  max-width: 400px;
+  padding: 0 24px;
+  gap: 0;
+  text-align: center;
+}
+.no-access-icon {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--oad-bg-2);
+  color: var(--oad-fg-2);
+  box-shadow: inset 0 0 0 1px var(--oad-line);
+}
+.no-access-title {
+  margin: 0 0 6px;
+  color: var(--oad-fg);
+  font-size: 16px;
+  font-weight: 600;
+}
+.no-access-hint {
+  margin: 0 0 20px;
+  color: var(--oad-fg-3);
+  font-size: 13.5px;
+  line-height: 1.6;
 }
 
 .doc-live.is-pending {

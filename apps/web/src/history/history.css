@@ -354,16 +354,31 @@
 .share-pop {
   position: fixed;
   z-index: 70;
-  width: 360px;
+  width: 440px;
   max-width: calc(100vw - 16px);
   display: grid;
-  gap: 10px;
-  padding: 16px;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 12px;
   background: var(--oad-bg);
   box-shadow: var(--oad-shadow);
   animation: oad-pop 0.12s ease-out;
   font-size: 14px;
+  outline: none;
+}
+/* 下半部分：公开链接 */
+.share-public {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 16px;
+}
+@media (max-width: 520px) {
+  .share-pop {
+    left: 8px;
+    right: 8px !important;
+    width: auto;
+  }
 }
 .share-head {
   display: flex;

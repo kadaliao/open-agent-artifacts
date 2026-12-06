@@ -911,6 +911,7 @@ impl Core {
             name: "artifact.db",
             data,
             to: Audience::Rows {
+                node: page.id.clone(),
                 read: collection_rules(&art.capabilities, &r.collection).map(|x| x.read),
                 owner: r.created_by.clone(),
             },
