@@ -153,6 +153,16 @@ describe('liveDoc', () => {
     expect(doc.data.elements[0].x).toBe(2)
   })
 
+  it('update 带 flush：马上存，不等防抖', async () => {
+    const f = fakeServer(board())
+    const doc = await liveDoc(f.cap, { path: 'p', debounce: 5000 })
+    doc.update((d) => void (d.elements[0].x = 9), { flush: true })
+    await settle(20)
+    expect(f.server.saves).toBe(1)
+    expect(f.json().elements[0].x).toBe(9)
+    expect(doc.status).toBe('saved')
+  })
+
   it('一直在改：最多 maxWait 存一次', async () => {
     const f = fakeServer(board())
     const doc = await liveDoc(f.cap, { path: 'p', debounce: 500, maxWait: 1200 })
