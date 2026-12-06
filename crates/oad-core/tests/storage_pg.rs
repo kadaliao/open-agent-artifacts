@@ -109,7 +109,7 @@ async fn migrate_users_pages() {
             sc.name
         ))
         .await;
-    assert_eq!(v[0].get::<_, i64>(0), 9);
+    assert_eq!(v[0].get::<_, i64>(0), 10);
 
     // 邮箱不分大小写
     let u = s
@@ -411,6 +411,7 @@ fn art_version(files: &[(&str, &str)], by: &str) -> NewArtifactVersion {
         label: None,
         created_by: Some(by.into()),
         capabilities: None,
+        ..Default::default()
     }
 }
 

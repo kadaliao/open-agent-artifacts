@@ -535,8 +535,10 @@ pub struct ArtifactRow {
     pub page_id: String,
     /// M3 起用；None = 自由 HTML 作品
     pub type_id: Option<String>,
+    /// 建它时类型的大版本号（自由作品是 None）
+    pub type_major: Option<i64>,
     pub live_version: i64,
-    /// 声明的能力（JSON 对象）
+    /// 声明的能力（JSON 对象）。存的是作品自己声明的；经 [`crate::Core::artifact_row`] 取出的是加上了类型的能力的
     pub capabilities: serde_json::Value,
 }
 
@@ -550,16 +552,52 @@ pub struct ArtifactVersion {
     pub label: Option<String>,
     pub created_by: Option<String>,
     pub created_at: i64,
+    /// 发布这一版时用的类型版本（只用来显示；自由作品是 None）
+    pub type_version: Option<String>,
 }
 
 /// 要发的新版本：文件（按 path 排好）、这些文件内容的信息（没记过的记进 blobs 表）、标签、作者；
 /// capabilities 给了就同时换掉能力声明（JSON 原文）。
+#[derive(Default)]
 pub struct NewArtifactVersion {
     pub files: Vec<ArtifactFile>,
     pub blobs: Vec<BlobInfo>,
     pub label: Option<String>,
     pub created_by: Option<String>,
     pub capabilities: Option<String>,
+    /// 记在这一版上的类型版本
+    pub type_version: Option<String>,
+    /// 给了就把作品的类型设成 (类型 id, 大版本号)（建作品、换类型的大版本时）
+    pub set_type: Option<(String, i64)>,
+}
+
+/// 工作区安装的一个类型版本（artifact_types 的一行）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeRow {
+    pub workspace_id: String,
+    pub id: String,
+    pub version: String,
+    pub major: i64,
+    /// 校验、补全过的 type.json
+    pub meta: serde_json::Value,
+    /// 类型的文件（按 path 排好）
+    pub files: Vec<ArtifactFile>,
+    pub created_by: Option<String>,
+    pub created_at: i64,
+}
+
+/// 卸载类型的结果。
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeDelete {
+    /// 卸掉了这些版本；blobs 是没有别处再用、已经从 blobs 表删掉的内容（要再从文件存储里删）
+    Done {
+        versions: Vec<String>,
+        blobs: Vec<String>,
+    },
+    /// 还有这么多作品（不含回收站里的）在用要卸掉的大版本，什么都没删
+    InUse(i64),
+    /// 没装这个类型（或这个版本）
+    NotFound,
 }
 
 /// 作品共享状态里的一个键。
@@ -644,6 +682,18 @@ pub struct RecordScan {
     pub by_updated: bool,
     pub desc: bool,
     /// 从这一行之后（不含）：(时间, id)
+    pub after: Option<(i64, String)>,
+    pub limit: i64,
+}
+
+/// 列工作区里的作品（不含回收站里的），按 updated_at 倒序，同一时刻按 id 倒序。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtifactScan {
+    /// 只要这个类型的；`Some("")` 表示只要自由 HTML 作品
+    pub type_id: Option<String>,
+    /// 标题里含这段（不分大小写）
+    pub q: Option<String>,
+    /// 从这一个之后（不含）：(updated_at, id)
     pub after: Option<(i64, String)>,
     pub limit: i64,
 }

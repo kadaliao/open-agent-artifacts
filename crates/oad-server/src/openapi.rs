@@ -29,7 +29,11 @@ pub struct ErrorInfo {
 /// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
 /// M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
 /// no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
-/// upstream_error 502（模型服务出错）。
+/// upstream_error 502（模型服务出错）；
+/// M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
+/// （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
+/// type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
+/// type_unavailable 409（作品的类型被卸载了，发布时）。
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -52,6 +56,13 @@ pub enum ErrorCode {
     RowExists,
     LimitReached,
     InvalidCapabilities,
+    InvalidType,
+    UnsupportedRuntime,
+    InvalidContent,
+    PathReservedByType,
+    TypeExists,
+    TypeInUse,
+    TypeUnavailable,
     NoAgent,
     RateLimited,
     NotConfigured,
@@ -351,6 +362,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     for part in [
         crate::api::Doc::openapi(),
         crate::artifacts::Doc::openapi(),
+        crate::types::Doc::openapi(),
         crate::artifact_db::Doc::openapi(),
         crate::sample::Doc::openapi(),
         crate::collab::Doc::openapi(),

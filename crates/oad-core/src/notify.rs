@@ -117,6 +117,11 @@ impl Notifier {
         })
     }
 
+    /// 出站请求的客户端（webhook、从网址装类型）：只连公网地址（除非 `allow_private`），不自动跟随跳转。
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     /// 网页里页面的地址。
     pub fn page_url(&self, page_id: &str) -> String {
         let base = self

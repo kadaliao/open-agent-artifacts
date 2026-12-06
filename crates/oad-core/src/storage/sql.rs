@@ -2,7 +2,7 @@
 //! 读写都是一个同步闭包，交给引擎去跑：SQLite 写交给写线程、读用连接池；Postgres 每次一个事务，写的时候整个库排队
 //! （和 SQLite 只有一个写入者一样，算位置、加 seq 不会撞）。SQL 按 SQLite 写，Postgres 那边换写法见 [`super::db::pg_sql`]。
 use super::Storage;
-use super::db::{Conn, DbError, OptionalExt, Row, RowResult, params};
+use super::db::{Conn, DbError, OptionalExt, Row, RowResult, Value, params};
 use crate::model::*;
 use crate::{Error, Result, ids, tree};
 use async_trait::async_trait;
@@ -2459,10 +2459,14 @@ impl<E: Engine> Storage for SqlStore<E> {
             let mut tx = c.transaction()?;
             let page = insert_page(&mut tx, page, None)?;
             let caps = v.capabilities.clone().unwrap_or_else(|| "{}".into());
+            let (type_id, type_major) = match v.set_type.clone() {
+                Some((t, m)) => (Some(t), Some(m)),
+                None => (None, None),
+            };
             tx.prepare_cached(
-                "INSERT INTO artifacts (page_id, type_id, live_version, capabilities) VALUES (?1, NULL, 1, ?2)",
+                "INSERT INTO artifacts (page_id, type_id, type_major, live_version, capabilities) VALUES (?1, ?2, ?3, 1, ?4)",
             )?
-            .execute(params![&page.id, caps])?;
+            .execute(params![&page.id, type_id, type_major, caps])?;
             let ver = insert_artifact_version(&mut tx, &page.id, 1, v)?;
             let row = get_artifact(&mut tx, &page.id)?
                 .ok_or_else(|| Error::Internal("刚建的作品不见了".into()))?;
@@ -2475,6 +2479,78 @@ impl<E: Engine> Storage for SqlStore<E> {
     async fn artifact(&self, page_id: &str) -> Result<Option<ArtifactRow>> {
         let id = page_id.to_string();
         self.read(move |c| get_artifact(c, &id)).await
+    }
+
+    async fn artifact_list(
+        &self,
+        workspace_id: &str,
+        q: ArtifactScan,
+    ) -> Result<Vec<(Page, ArtifactRow)>> {
+        let ws = workspace_id.to_string();
+        self.read(move |c| {
+            // 条件是代码里拼的，值都走参数
+            let cols: Vec<String> = PAGE_COLS.split(", ").map(|c| format!("p.{c}")).collect();
+            let mut sql = format!(
+                "SELECT {}, a.type_id, a.live_version, a.capabilities, a.type_major
+                 FROM pages p JOIN artifacts a ON a.page_id = p.id
+                 WHERE p.workspace_id = ?1 AND p.deleted_at IS NULL AND p.kind = 'artifact'",
+                cols.join(", ")
+            );
+            let like = q.q.as_deref().map(|t| {
+                let mut s = String::from("%");
+                for ch in t.to_lowercase().chars() {
+                    if matches!(ch, '\\' | '%' | '_') {
+                        s.push('\\');
+                    }
+                    s.push(ch);
+                }
+                s.push('%');
+                s
+            });
+            let mut vals: Vec<Value> = vec![Value::Text(&ws)];
+            match q.type_id.as_deref() {
+                None => {}
+                Some("") => sql.push_str(" AND a.type_id IS NULL"),
+                Some(t) => {
+                    vals.push(Value::Text(t));
+                    sql.push_str(&format!(" AND a.type_id = ?{}", vals.len()));
+                }
+            }
+            if let Some(l) = &like {
+                vals.push(Value::Text(l));
+                sql.push_str(&format!(
+                    " AND lower(p.title) LIKE ?{} ESCAPE '\\'",
+                    vals.len()
+                ));
+            }
+            if let Some((at, id)) = &q.after {
+                vals.push(Value::Int(*at));
+                vals.push(Value::Text(id));
+                let (n, m) = (vals.len() - 1, vals.len());
+                sql.push_str(&format!(
+                    " AND (p.updated_at < ?{n} OR (p.updated_at = ?{n} AND p.id < ?{m}))"
+                ));
+            }
+            vals.push(Value::Int(q.limit));
+            sql.push_str(&format!(
+                " ORDER BY p.updated_at DESC, p.id DESC LIMIT ?{}",
+                vals.len()
+            ));
+            Ok(c.prepare_cached(&sql)?.query_map(&vals, |r| {
+                let page = page_row(r)?;
+                let caps: String = r.get(13)?;
+                let row = ArtifactRow {
+                    page_id: page.id.clone(),
+                    type_id: r.get(11)?,
+                    type_major: r.get(14)?,
+                    live_version: r.get(12)?,
+                    capabilities: serde_json::from_str(&caps)
+                        .unwrap_or_else(|_| serde_json::json!({})),
+                };
+                Ok((page, row))
+            })?)
+        })
+        .await
     }
 
     async fn add_artifact_version(
@@ -2500,6 +2576,12 @@ impl<E: Engine> Storage for SqlStore<E> {
                 |r| r.get(0),
             )?;
             let caps = v.capabilities.clone();
+            if let Some((t, m)) = v.set_type.clone() {
+                tx.execute(
+                    "UPDATE artifacts SET type_id = ?2, type_major = ?3 WHERE page_id = ?1",
+                    params![&id, t, m],
+                )?;
+            }
             let ver = insert_artifact_version(&mut tx, &id, seq, v)?;
             match caps {
                 Some(caps) => tx.execute(
@@ -2713,6 +2795,162 @@ impl<E: Engine> Storage for SqlStore<E> {
             }
             tx.commit()?;
             Ok(StateOutcome::Done(cur))
+        })
+        .await
+    }
+
+    async fn put_type(&self, t: TypeRow, blobs: Vec<BlobInfo>) -> Result<()> {
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM artifact_types WHERE workspace_id = ?1 AND id = ?2 AND version = ?3)",
+                params![&t.workspace_id, &t.id, &t.version],
+                |r| r.get(0),
+            )?;
+            if exists {
+                return Err(Error::coded(
+                    409,
+                    "type_exists",
+                    format!("类型 {} 的 {} 版已经装过了", t.id, t.version),
+                    serde_json::json!({ "id": t.id, "version": t.version }),
+                ));
+            }
+            let now = ids::now_ms();
+            for b in &blobs {
+                tx.prepare_cached(
+                    "INSERT OR IGNORE INTO blobs (hash, size, mime, width, height, blurhash, duration_ms, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )?
+                .execute(params![b.hash, b.size, b.mime, b.width, b.height, b.blurhash, b.duration_ms, now])?;
+            }
+            let meta = t.meta.to_string();
+            let files =
+                serde_json::to_string(&t.files).map_err(|e| Error::Internal(e.to_string()))?;
+            tx.prepare_cached(&format!(
+                "INSERT INTO artifact_types ({TYPE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+            ))?
+            .execute(params![
+                &t.workspace_id,
+                &t.id,
+                &t.version,
+                t.major,
+                meta,
+                files,
+                t.created_by,
+                t.created_at
+            ])
+            .map_err(sql_err)?;
+            for f in &t.files {
+                tx.prepare_cached(
+                    "INSERT OR IGNORE INTO type_blobs (workspace_id, type_id, version, hash) VALUES (?1, ?2, ?3, ?4)",
+                )?
+                .execute(params![&t.workspace_id, &t.id, &t.version, f.hash])?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn types(&self, workspace_id: &str) -> Result<Vec<TypeRow>> {
+        let ws = workspace_id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {TYPE_COLS} FROM artifact_types WHERE workspace_id = ?1 ORDER BY id, created_at, version"
+            ))?
+            .query_map(params![ws], type_row)?)
+        })
+        .await
+    }
+
+    async fn type_versions(&self, workspace_id: &str, id: &str) -> Result<Vec<TypeRow>> {
+        let (ws, id) = (workspace_id.to_string(), id.to_string());
+        self.read(move |c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {TYPE_COLS} FROM artifact_types WHERE workspace_id = ?1 AND id = ?2 ORDER BY created_at, version"
+            ))?
+            .query_map(params![ws, id], type_row)?)
+        })
+        .await
+    }
+
+    async fn delete_types(
+        &self,
+        workspace_id: &str,
+        id: &str,
+        version: Option<&str>,
+    ) -> Result<TypeDelete> {
+        let (ws, id, version) = (
+            workspace_id.to_string(),
+            id.to_string(),
+            version.map(str::to_string),
+        );
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            // (版本, 大版本号)
+            let all: Vec<(String, i64)> = tx
+                .prepare_cached(
+                    "SELECT version, major FROM artifact_types WHERE workspace_id = ?1 AND id = ?2",
+                )?
+                .query_map(params![&ws, &id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let gone: Vec<(String, i64)> = all
+                .iter()
+                .filter(|(v, _)| version.as_deref().is_none_or(|x| x == v))
+                .cloned()
+                .collect();
+            if gone.is_empty() {
+                return Ok(TypeDelete::NotFound);
+            }
+            // 卸完不剩别的版本的大版本：还有作品在用就整次不卸
+            let mut majors: Vec<i64> = gone.iter().map(|(_, m)| *m).collect();
+            majors.sort_unstable();
+            majors.dedup();
+            let mut in_use = 0i64;
+            for m in majors {
+                let left = all
+                    .iter()
+                    .any(|(v, x)| *x == m && !gone.iter().any(|(g, _)| g == v));
+                if left {
+                    continue;
+                }
+                let n: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM artifacts a JOIN pages p ON p.id = a.page_id
+                     WHERE p.workspace_id = ?1 AND p.deleted_at IS NULL AND a.type_id = ?2 AND a.type_major = ?3",
+                    params![&ws, &id, m],
+                    |r| r.get(0),
+                )?;
+                in_use += n;
+            }
+            if in_use > 0 {
+                return Ok(TypeDelete::InUse(in_use));
+            }
+            let mut hashes: Vec<String> = Vec::new();
+            for (v, _) in &gone {
+                hashes.extend(
+                    tx.prepare_cached(
+                        "SELECT hash FROM type_blobs WHERE workspace_id = ?1 AND type_id = ?2 AND version = ?3",
+                    )?
+                    .query_map(params![&ws, &id, v], |r| r.get::<String>(0))?,
+                );
+                tx.execute(
+                    "DELETE FROM artifact_types WHERE workspace_id = ?1 AND id = ?2 AND version = ?3",
+                    params![&ws, &id, v],
+                )?;
+            }
+            hashes.sort();
+            hashes.dedup();
+            let mut blobs = Vec::new();
+            for h in hashes {
+                if !blob_in_use(&mut tx, &h)? {
+                    tx.execute("DELETE FROM blobs WHERE hash = ?1", params![&h])?;
+                    blobs.push(h);
+                }
+            }
+            tx.commit()?;
+            Ok(TypeDelete::Done {
+                versions: gone.into_iter().map(|(v, _)| v).collect(),
+                blobs,
+            })
         })
         .await
     }
@@ -2965,13 +3203,31 @@ fn get_record(
 fn blob_in_use(tx: &mut Conn, hash: &str) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM files WHERE hash = ?1) OR EXISTS (SELECT 1 FROM media WHERE hash = ?1)
-         OR EXISTS (SELECT 1 FROM artifact_blobs WHERE hash = ?1)",
+         OR EXISTS (SELECT 1 FROM artifact_blobs WHERE hash = ?1) OR EXISTS (SELECT 1 FROM type_blobs WHERE hash = ?1)",
         params![hash],
         |r| r.get(0),
     )?)
 }
 
-const ART_VERSION_COLS: &str = "page_id, seq, files, label, created_by, created_at";
+const TYPE_COLS: &str = "workspace_id, id, version, major, meta, manifest, created_by, created_at";
+
+fn type_row(r: &Row) -> RowResult<TypeRow> {
+    let meta: String = r.get(4)?;
+    let files: String = r.get(5)?;
+    Ok(TypeRow {
+        workspace_id: r.get(0)?,
+        id: r.get(1)?,
+        version: r.get(2)?,
+        major: r.get(3)?,
+        // 都是服务器自己写的；读不出来当空的
+        meta: serde_json::from_str(&meta).unwrap_or(serde_json::Value::Null),
+        files: serde_json::from_str(&files).unwrap_or_default(),
+        created_by: r.get(6)?,
+        created_at: r.get(7)?,
+    })
+}
+
+const ART_VERSION_COLS: &str = "page_id, seq, files, label, created_by, created_at, type_version";
 
 fn artifact_version_row(r: &Row) -> RowResult<ArtifactVersion> {
     let files: String = r.get(2)?;
@@ -2983,18 +3239,20 @@ fn artifact_version_row(r: &Row) -> RowResult<ArtifactVersion> {
         label: r.get(3)?,
         created_by: r.get(4)?,
         created_at: r.get(5)?,
+        type_version: r.get(6)?,
     })
 }
 
 fn get_artifact(c: &mut Conn, id: &str) -> Result<Option<ArtifactRow>> {
     Ok(c.prepare_cached(
-        "SELECT page_id, type_id, live_version, capabilities FROM artifacts WHERE page_id = ?1",
+        "SELECT page_id, type_id, live_version, capabilities, type_major FROM artifacts WHERE page_id = ?1",
     )?
     .query_row(params![id], |r| {
         let caps: String = r.get(3)?;
         Ok(ArtifactRow {
             page_id: r.get(0)?,
             type_id: r.get(1)?,
+            type_major: r.get(4)?,
             live_version: r.get(2)?,
             capabilities: serde_json::from_str(&caps).unwrap_or_else(|_| serde_json::json!({})),
         })
@@ -3023,9 +3281,17 @@ fn insert_artifact_version(
     }
     let files = serde_json::to_string(&v.files).map_err(|e| Error::Internal(e.to_string()))?;
     tx.prepare_cached(&format!(
-        "INSERT INTO artifact_versions ({ART_VERSION_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+        "INSERT INTO artifact_versions ({ART_VERSION_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
     ))?
-    .execute(params![page_id, seq, files, v.label, v.created_by, now])?;
+    .execute(params![
+        page_id,
+        seq,
+        files,
+        v.label,
+        v.created_by,
+        now,
+        v.type_version
+    ])?;
     Ok(ArtifactVersion {
         page_id: page_id.to_string(),
         seq,
@@ -3033,6 +3299,7 @@ fn insert_artifact_version(
         label: v.label,
         created_by: v.created_by,
         created_at: now,
+        type_version: v.type_version,
     })
 }
 

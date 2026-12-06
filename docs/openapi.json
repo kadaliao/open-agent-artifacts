@@ -374,6 +374,28 @@
         ],
         "type": "object"
       },
+      "ArtifactList": {
+        "description": "工作区里的作品，最近更新的在前。",
+        "properties": {
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactView"
+            },
+            "type": "array"
+          },
+          "cursor": {
+            "description": "还有下一页时，把它原样作为 `cursor` 传回来；没有了是 null",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "artifacts"
+        ],
+        "type": "object"
+      },
       "ArtifactStateList": {
         "properties": {
           "entries": {
@@ -386,6 +408,54 @@
         },
         "required": [
           "entries"
+        ],
+        "type": "object"
+      },
+      "ArtifactTypeRef": {
+        "description": "作品的类型（`ArtifactView.type`）。类型不可用（卸载了、没有作品的大版本）时 `ArtifactView.type` 是 null，\n`type_id`、`type_major` 照旧有值。",
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/TypeContent",
+            "description": "作品自己的内容放在哪：`{ root, index, template, schema }`"
+          },
+          "entry": {
+            "description": "页面入口（类型里的路径）",
+            "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "major": {
+            "description": "作品记的大版本号",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "$ref": "#/components/schemas/I18nText"
+          },
+          "native": {
+            "description": "总是 false（原生类型的文档、数据库不是作品）",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "作品记的大版本里装着的最新版（内容服务用的就是它）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "major",
+          "name",
+          "native",
+          "content",
+          "entry"
         ],
         "type": "object"
       },
@@ -419,7 +489,7 @@
             ]
           },
           "capabilities": {
-            "description": "声明的能力，如 `{ \"state\": {}, \"user\": {} }`",
+            "description": "能力，如 `{ \"state\": {}, \"user\": {} }`。类型作品是类型的能力加上作品自己声明的（同名的用作品的设置）",
             "type": "object"
           },
           "created_at": {
@@ -430,6 +500,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "creator": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef",
+                "description": "创建者（带名字）；创建者的账号不在了时名字是空字符串"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "features": {
@@ -462,10 +543,29 @@
           "title": {
             "type": "string"
           },
+          "type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactTypeRef",
+                "description": "作品类型（M3）：`{ id, version, major, name, icon, native: false, content, entry }`。\n自由作品是 null；`type_id` 有值而这里是 null 表示类型不可用（卸载了、没有这个大版本），页面显示“类型不可用”"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "type_id": {
-            "description": "作品类型（M3 起用）；null = 自由 HTML 作品",
+            "description": "作品类型的 id（M3）；null = 自由 HTML 作品",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "type_major": {
+            "description": "建作品时类型的大版本号（M3）；自由作品是 null",
+            "format": "int64",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -897,7 +997,7 @@
             ]
           },
           "files": {
-            "description": "文件，要有 index.html",
+            "description": "文件。自由作品要有 index.html；类型作品盖在类型的模板上（同名的换掉），都要在类型的 content.root 下",
             "items": {
               "$ref": "#/components/schemas/FileInput"
             },
@@ -924,16 +1024,20 @@
             ]
           },
           "title": {
-            "description": "标题；不给用 index.html 的 `<title>`",
+            "description": "标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品",
             "type": [
               "string",
               "null"
             ]
           }
         },
-        "required": [
-          "files"
-        ],
         "type": "object"
       },
       "CreatePage": {
@@ -1564,7 +1668,7 @@
         "type": "object"
       },
       "ErrorCode": {
-        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；\n作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、\ncapability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、\nforbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；\nM2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、\nno_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、\nupstream_error 502（模型服务出错）。",
+        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；\n作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、\ncapability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、\nforbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；\nM2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、\nno_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、\nupstream_error 502（模型服务出错）；\nM3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400\n（主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、\ntype_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、\ntype_unavailable 409（作品的类型被卸载了，发布时）。",
         "enum": [
           "not_found",
           "bad_request",
@@ -1585,6 +1689,13 @@
           "row_exists",
           "limit_reached",
           "invalid_capabilities",
+          "invalid_type",
+          "unsupported_runtime",
+          "invalid_content",
+          "path_reserved_by_type",
+          "type_exists",
+          "type_in_use",
+          "type_unavailable",
           "no_agent",
           "rate_limited",
           "not_configured",
@@ -1645,6 +1756,22 @@
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      },
+      "I18nText": {
+        "description": "中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。",
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "zh": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "zh",
+          "en"
         ],
         "type": "object"
       },
@@ -1775,6 +1902,19 @@
         },
         "required": [
           "data"
+        ],
+        "type": "object"
+      },
+      "InstallTypeBody": {
+        "description": "从网址装。",
+        "properties": {
+          "url": {
+            "description": "zip 的地址（http / https，不能是内网地址）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
         ],
         "type": "object"
       },
@@ -2630,6 +2770,14 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "type_major": {
+            "description": "类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3830,6 +3978,234 @@
         ],
         "type": "object"
       },
+      "TypeContent": {
+        "description": "type.json 的 `content`：作品自己的内容放在哪里。",
+        "properties": {
+          "index": {
+            "description": "主内容文件（作品里的完整路径，在 root 下），建作品时必须有",
+            "type": "string"
+          },
+          "root": {
+            "description": "作品自己的文件只能放在这个目录下（以 `/` 结尾，默认 `content/`）",
+            "type": "string"
+          },
+          "schema": {
+            "description": "类型包里主内容文件的 JSON Schema（有的话发布时服务器校验）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template": {
+            "description": "类型包里的模板目录（以 `/` 结尾，默认 `template/`）：新建作品时复制进作品",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "index",
+          "template"
+        ],
+        "type": "object"
+      },
+      "TypeDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TypeSummary"
+          },
+          {
+            "properties": {
+              "files": {
+                "description": "类型的文件",
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactFile"
+                },
+                "type": "array"
+              },
+              "schema": {
+                "description": "主内容文件的 JSON Schema（有的话）",
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "skill": {
+                "description": "SKILL.md 原文（给 agent 看的写作说明）",
+                "type": "string"
+              },
+              "type": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TypeMeta",
+                    "description": "这个版本的 type.json（校验、补全过的；原生类型是 null）"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "skill",
+              "files"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "类型的详情。"
+      },
+      "TypeList": {
+        "description": "工作区能用的类型。",
+        "properties": {
+          "types": {
+            "description": "内置 + 工作区装的 + 原生（文档、数据库），按英文名排",
+            "items": {
+              "$ref": "#/components/schemas/TypeSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "types"
+        ],
+        "type": "object"
+      },
+      "TypeMeta": {
+        "description": "校验、补全过的 type.json。",
+        "properties": {
+          "capabilities": {
+            "description": "类型的页面要用的能力（从类型建的作品自动带上）",
+            "type": "object"
+          },
+          "content": {
+            "$ref": "#/components/schemas/TypeContent"
+          },
+          "description": {
+            "$ref": "#/components/schemas/I18nText"
+          },
+          "entry": {
+            "description": "页面入口（类型包里的 HTML，默认 index.html）",
+            "type": "string"
+          },
+          "icon": {
+            "description": "图标（一个词，如 kanban，或一个 emoji）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "`[a-z0-9-]{2,40}`",
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/components/schemas/I18nText"
+          },
+          "runtime": {
+            "description": "运行时大版本，现在只有 \"1\"",
+            "type": "string"
+          },
+          "version": {
+            "description": "semver",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name",
+          "description",
+          "entry",
+          "content",
+          "capabilities",
+          "runtime"
+        ],
+        "type": "object"
+      },
+      "TypeRemoved": {
+        "description": "卸掉的版本。",
+        "properties": {
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "TypeSummary": {
+        "description": "类型列表里的一项。",
+        "properties": {
+          "builtin": {
+            "description": "内置类型（随服务器带的，不能卸载）",
+            "type": "boolean"
+          },
+          "description": {
+            "$ref": "#/components/schemas/I18nText"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "installed_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRef",
+                "description": "装最新版的人（内置、原生类型是 null）"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "$ref": "#/components/schemas/I18nText"
+          },
+          "native": {
+            "description": "原生类型（文档、数据库）：新建走它们自己的接口",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "最新版本（原生类型是 null）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "versions": {
+            "description": "装着的所有版本（新的在前；内置类型只有一个，原生类型是空的）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "versions",
+          "name",
+          "description",
+          "native",
+          "builtin"
+        ],
+        "type": "object"
+      },
       "Undo": {
         "properties": {
           "seq": {
@@ -4120,7 +4496,7 @@
             "type": "integer"
           },
           "files": {
-            "description": "文件清单（按路径排；版本列表里不带）",
+            "description": "文件清单（按路径排；版本列表里不带）。类型作品只有作品自己的文件（都在类型的 content.root 下）",
             "items": {
               "$ref": "#/components/schemas/ArtifactFile"
             },
@@ -4143,6 +4519,13 @@
             "description": "所有文件合计（字节）",
             "format": "int64",
             "type": "integer"
+          },
+          "type_version": {
+            "description": "类型作品：发布这一版时用的类型版本（只用来显示）；自由作品是 null",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -6661,7 +7044,7 @@
         ]
       },
       "post": {
-        "description": "发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。",
+        "description": "发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。类型作品只能动类型的 content.root 下的文件（不然 400 `path_reserved_by_type`）；写了主内容文件要符合类型的 schema（400 `invalid_content`）；类型不可用（被卸载、没有这个大版本）时 409 `type_unavailable`，可以用 type_major 换到装着的大版本。",
         "operationId": "publish_artifact_version",
         "parameters": [
           {
@@ -11636,8 +12019,140 @@
       }
     },
     "/workspaces/{ws}/artifacts": {
+      "get": {
+        "description": "工作区里的作品（不含回收站里的），最近更新的在前；能看工作区就能列。每项和 get_artifact 一样（最新版带文件清单），`creator` 是创建者（带名字）。`cursor` 不是 null 时还有下一页，原样传回来接着取。",
+        "operationId": "list_artifacts",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "排序：只有 `updated`（默认，最近更新的在前）",
+            "in": "path",
+            "name": "sort",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "只要这个类型的作品；`html` 表示自由 HTML 作品",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "标题里含这段（不分大小写）",
+            "in": "path",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "上一页返回的 cursor",
+            "in": "path",
+            "name": "cursor",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "一页几个，1–200，默认 50",
+            "in": "path",
+            "name": "limit",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactList"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "工作区里的作品。",
+        "tags": [
+          "artifacts"
+        ]
+      },
       "post": {
-        "description": "建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。",
+        "description": "建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。给了 type 是从类型建：文件是类型的模板（template/）盖上给的 files，路径都要在类型的 content.root 下（不然 400 `path_reserved_by_type`），要有主内容文件 content.index、符合类型的 schema（不然 400 `invalid_content`，`error.errors`）；capabilities 是作品自己的声明，不能多出类型的（400 `invalid_capabilities`，`error.capability`）。",
         "operationId": "create_artifact",
         "parameters": [
           {
@@ -11730,7 +12245,7 @@
     },
     "/workspaces/{ws}/artifacts/import": {
       "post": {
-        "description": "导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。",
+        "description": "导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。给了 type 是导入成类型作品：zip 里的文件都要在类型的 content.root 下（没有一个在的话整体放进 content.root），单个文件存成主内容文件，再盖在类型的模板上。",
         "operationId": "import_artifact",
         "parameters": [
           {
@@ -11743,7 +12258,7 @@
             }
           },
           {
-            "description": "标题；不给用 index.html 的 `<title>`",
+            "description": "标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）",
             "in": "path",
             "name": "title",
             "required": true,
@@ -11758,6 +12273,18 @@
             "description": "放在哪个页面下面",
             "in": "path",
             "name": "parent_id",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件）",
+            "in": "path",
+            "name": "type",
             "required": true,
             "schema": {
               "type": [
@@ -12981,6 +13508,448 @@
         "summary": "GET /workspaces/{ws}/trash",
         "tags": [
           "trash"
+        ]
+      }
+    },
+    "/workspaces/{ws}/types": {
+      "get": {
+        "operationId": "list_types",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeList"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "类型列表：内置、工作区装的、原生的。",
+        "tags": [
+          "types"
+        ]
+      },
+      "post": {
+        "description": "装一个类型（工作区管理员才行）。请求体是 zip（`application/zip`），或 JSON `{ \"url\": \"https://…/x.zip\" }`（不连内网地址，大小上限同作品）。zip 里所有文件都在同一个顶层目录下时去掉这一层。类型不合规 400 `invalid_type`（message 说明是哪一项），运行时版本不认识 400 `unsupported_runtime`；同一 id、同一版本已装，或者和内置类型重名，409 `type_exists`。",
+        "operationId": "install_type",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallTypeBody"
+              }
+            },
+            "application/zip": {}
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeSummary"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "太大"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "外部网站出错"
+          }
+        },
+        "summary": "装类型：请求体是 zip，或 JSON `{ \"url\": … }`。",
+        "tags": [
+          "types"
+        ]
+      }
+    },
+    "/workspaces/{ws}/types/{id}": {
+      "delete": {
+        "description": "卸载：给了 version 只卸这一版，否则所有版本。还有作品（不算回收站里的）在用要卸掉的大版本（同一大版本没有别的版本留下）时 409 `type_in_use`，`error.count` 是作品数。内置、原生类型不能卸（400）。卸掉以后不再被引用的文件会被回收。",
+        "operationId": "uninstall_type",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "类型",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "哪个版本（不给是最新的）",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeRemoved"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          }
+        },
+        "summary": "卸载类型（工作区管理员才行）。",
+        "tags": [
+          "types"
+        ]
+      },
+      "get": {
+        "description": "类型的详情。原生类型（doc、database）没有 meta、文件，skill 是一段说明。",
+        "operationId": "get_type",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "类型",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "哪个版本（不给是最新的）",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeDetail"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "类型的详情：type.json（补全过的）、SKILL.md 原文、主内容的 JSON Schema、文件清单。",
+        "tags": [
+          "types"
+        ]
+      }
+    },
+    "/workspaces/{ws}/types/{id}/files/{path}": {
+      "get": {
+        "description": "类型的文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 ETag。",
+        "operationId": "get_type_file",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "类型",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "类型里的路径",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "哪个版本（不给是最新的）",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "文件内容"
+          },
+          "304": {
+            "description": "没变"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "类型的一个文件：和读作品的文件一样是附件、`nosniff`、`CSP: sandbox`，HTML、脚本按纯文本给。",
+        "tags": [
+          "types"
         ]
       }
     }

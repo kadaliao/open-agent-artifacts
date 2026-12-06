@@ -185,11 +185,42 @@ pub struct ArtifactFileList {
     pub version: i64,
 }
 
+/// 工作区里的作品，最近更新的在前。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactList {
+    pub artifacts: Vec<ArtifactView>,
+    /// 还有下一页时，把它原样作为 `cursor` 传回来；没有了是 null
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtifactStateList {
     /// 按 key 排
     pub entries: Vec<StateEntry>,
+}
+
+/// 作品的类型（`ArtifactView.type`）。类型不可用（卸载了、没有作品的大版本）时 `ArtifactView.type` 是 null，
+/// `type_id`、`type_major` 照旧有值。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactTypeRef {
+    /// 作品自己的内容放在哪：`{ root, index, template, schema }`
+    pub content: TypeContent,
+    /// 页面入口（类型里的路径）
+    pub entry: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub id: String,
+    /// 作品记的大版本号
+    pub major: i64,
+    pub name: I18nText,
+    /// 总是 false（原生类型的文档、数据库不是作品）
+    pub native: bool,
+    /// 作品记的大版本里装着的最新版（内容服务用的就是它）
+    pub version: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -206,11 +237,14 @@ pub struct ArtifactView {
     /// 页面请求（`agent` 能力）交给的 agent：声明里指定的名字，否则最新版的作者、作品的创建者里是 agent 的那个；都不是时 null
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AuthorRef>,
-    /// 声明的能力，如 `{ "state": {}, "user": {} }`
+    /// 能力，如 `{ "state": {}, "user": {} }`。类型作品是类型的能力加上作品自己声明的（同名的用作品的设置）
     pub capabilities: serde_json::Value,
     pub created_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
+    /// 创建者（带名字）；创建者的账号不在了时名字是空字符串
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator: Option<AuthorRef>,
     /// 服务器提供的功能（宿主据此决定 `use()` 给不给）
     pub features: Features,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -222,9 +256,16 @@ pub struct ArtifactView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub title: String,
-    /// 作品类型（M3 起用）；null = 自由 HTML 作品
+    /// 作品类型（M3）：`{ id, version, major, name, icon, native: false, content, entry }`。
+    /// 自由作品是 null；`type_id` 有值而这里是 null 表示类型不可用（卸载了、没有这个大版本），页面显示“类型不可用”
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<ArtifactTypeRef>,
+    /// 作品类型的 id（M3）；null = 自由 HTML 作品
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_id: Option<String>,
+    /// 建作品时类型的大版本号（M3）；自由作品是 null
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_major: Option<i64>,
     pub updated_at: i64,
     /// 网页里的地址
     pub url: String,
@@ -473,8 +514,9 @@ pub struct CreateArtifactBody {
     /// 声明的能力，如 `{ "state": {}, "user": {} }`
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub capabilities: crate::Nullable<serde_json::Value>,
-    /// 文件，要有 index.html
-    pub files: Vec<FileInput>,
+    /// 文件。自由作品要有 index.html；类型作品盖在类型的模板上（同名的换掉），都要在类型的 content.root 下
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<FileInput>>,
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub icon: crate::Nullable<String>,
     /// 版本标签
@@ -483,9 +525,12 @@ pub struct CreateArtifactBody {
     /// 放在哪个页面下面（不给在根上）
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub parent_id: crate::Nullable<String>,
-    /// 标题；不给用 index.html 的 `<title>`
+    /// 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub title: crate::Nullable<String>,
+    /// 从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub r#type: crate::Nullable<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -832,7 +877,11 @@ pub struct ErrorBody {
 /// forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
 /// M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
 /// no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
-/// upstream_error 502（模型服务出错）。
+/// upstream_error 502（模型服务出错）；
+/// M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
+/// （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
+/// type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
+/// type_unavailable 409（作品的类型被卸载了，发布时）。
 ///
 /// 服务器以后加了新的值时是 `Other`。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -877,6 +926,20 @@ pub enum ErrorCode {
     LimitReached,
     /// `invalid_capabilities`
     InvalidCapabilities,
+    /// `invalid_type`
+    InvalidType,
+    /// `unsupported_runtime`
+    UnsupportedRuntime,
+    /// `invalid_content`
+    InvalidContent,
+    /// `path_reserved_by_type`
+    PathReservedByType,
+    /// `type_exists`
+    TypeExists,
+    /// `type_in_use`
+    TypeInUse,
+    /// `type_unavailable`
+    TypeUnavailable,
     /// `no_agent`
     NoAgent,
     /// `rate_limited`
@@ -912,6 +975,13 @@ impl ErrorCode {
             ErrorCode::RowExists => "row_exists",
             ErrorCode::LimitReached => "limit_reached",
             ErrorCode::InvalidCapabilities => "invalid_capabilities",
+            ErrorCode::InvalidType => "invalid_type",
+            ErrorCode::UnsupportedRuntime => "unsupported_runtime",
+            ErrorCode::InvalidContent => "invalid_content",
+            ErrorCode::PathReservedByType => "path_reserved_by_type",
+            ErrorCode::TypeExists => "type_exists",
+            ErrorCode::TypeInUse => "type_in_use",
+            ErrorCode::TypeUnavailable => "type_unavailable",
             ErrorCode::NoAgent => "no_agent",
             ErrorCode::RateLimited => "rate_limited",
             ErrorCode::NotConfigured => "not_configured",
@@ -943,6 +1013,13 @@ impl From<&str> for ErrorCode {
             "row_exists" => ErrorCode::RowExists,
             "limit_reached" => ErrorCode::LimitReached,
             "invalid_capabilities" => ErrorCode::InvalidCapabilities,
+            "invalid_type" => ErrorCode::InvalidType,
+            "unsupported_runtime" => ErrorCode::UnsupportedRuntime,
+            "invalid_content" => ErrorCode::InvalidContent,
+            "path_reserved_by_type" => ErrorCode::PathReservedByType,
+            "type_exists" => ErrorCode::TypeExists,
+            "type_in_use" => ErrorCode::TypeInUse,
+            "type_unavailable" => ErrorCode::TypeUnavailable,
             "no_agent" => ErrorCode::NoAgent,
             "rate_limited" => ErrorCode::RateLimited,
             "not_configured" => ErrorCode::NotConfigured,
@@ -999,6 +1076,14 @@ pub struct FileInput {
     pub content_base64: crate::Nullable<String>,
     /// 作品里的路径，如 `index.html`、`js/app.js`
     pub path: String,
+}
+
+/// 中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct I18nText {
+    pub en: String,
+    pub zh: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1058,6 +1143,14 @@ pub struct InsertRowBody {
     /// 行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位）
     #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
     pub id: crate::Nullable<String>,
+}
+
+/// 从网址装。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InstallTypeBody {
+    /// zip 的地址（http / https，不能是内网地址）
+    pub url: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1632,6 +1725,9 @@ pub struct PublishArtifactBody {
     /// 要删的文件
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remove: Option<Vec<String>>,
+    /// 类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub type_major: crate::Nullable<i64>,
 }
 
 /// 发新版本的方式。
@@ -2411,6 +2507,118 @@ pub struct TrashList {
     pub next_cursor: Option<String>,
 }
 
+/// type.json 的 `content`：作品自己的内容放在哪里。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeContent {
+    /// 主内容文件（作品里的完整路径，在 root 下），建作品时必须有
+    pub index: String,
+    /// 作品自己的文件只能放在这个目录下（以 `/` 结尾，默认 `content/`）
+    pub root: String,
+    /// 类型包里主内容文件的 JSON Schema（有的话发布时服务器校验）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// 类型包里的模板目录（以 `/` 结尾，默认 `template/`）：新建作品时复制进作品
+    pub template: String,
+}
+
+/// 类型的详情。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeDetail {
+    /// 内置类型（随服务器带的，不能卸载）
+    pub builtin: bool,
+    pub description: I18nText,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_at: Option<i64>,
+    /// 装最新版的人（内置、原生类型是 null）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_by: Option<AuthorRef>,
+    pub name: I18nText,
+    /// 原生类型（文档、数据库）：新建走它们自己的接口
+    pub native: bool,
+    /// 最新版本（原生类型是 null）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的）
+    pub versions: Vec<String>,
+    /// 类型的文件
+    pub files: Vec<ArtifactFile>,
+    /// 主内容文件的 JSON Schema（有的话）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<serde_json::Value>,
+    /// SKILL.md 原文（给 agent 看的写作说明）
+    pub skill: String,
+    /// 这个版本的 type.json（校验、补全过的；原生类型是 null）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<TypeMeta>,
+}
+
+/// 工作区能用的类型。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeList {
+    /// 内置 + 工作区装的 + 原生（文档、数据库），按英文名排
+    pub types: Vec<TypeSummary>,
+}
+
+/// 校验、补全过的 type.json。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeMeta {
+    /// 类型的页面要用的能力（从类型建的作品自动带上）
+    pub capabilities: serde_json::Value,
+    pub content: TypeContent,
+    pub description: I18nText,
+    /// 页面入口（类型包里的 HTML，默认 index.html）
+    pub entry: String,
+    /// 图标（一个词，如 kanban，或一个 emoji）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `[a-z0-9-]{2,40}`
+    pub id: String,
+    pub name: I18nText,
+    /// 运行时大版本，现在只有 "1"
+    pub runtime: String,
+    /// semver
+    pub version: String,
+}
+
+/// 卸掉的版本。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeRemoved {
+    pub removed: Vec<String>,
+}
+
+/// 类型列表里的一项。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeSummary {
+    /// 内置类型（随服务器带的，不能卸载）
+    pub builtin: bool,
+    pub description: I18nText,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_at: Option<i64>,
+    /// 装最新版的人（内置、原生类型是 null）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_by: Option<AuthorRef>,
+    pub name: I18nText,
+    /// 原生类型（文档、数据库）：新建走它们自己的接口
+    pub native: bool,
+    /// 最新版本（原生类型是 null）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的）
+    pub versions: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Undo {
@@ -2533,7 +2741,7 @@ pub struct VersionView {
     pub author: Option<AuthorRef>,
     pub created_at: i64,
     pub file_count: u64,
-    /// 文件清单（按路径排；版本列表里不带）
+    /// 文件清单（按路径排；版本列表里不带）。类型作品只有作品自己的文件（都在类型的 content.root 下）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<ArtifactFile>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2541,6 +2749,9 @@ pub struct VersionView {
     pub seq: i64,
     /// 所有文件合计（字节）
     pub size: i64,
+    /// 类型作品：发布这一版时用的类型版本（只用来显示）；自由作品是 null
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_version: Option<String>,
 }
 
 /// 一个视图（DbView 的样子；id 不给或重复时分配新的，type 不给是 table，name 不给是“视图”）。

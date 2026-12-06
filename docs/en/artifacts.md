@@ -27,7 +27,11 @@ and redo the change on the latest version.
 
 The HTTP API lives under `/api/v1/workspaces/{ws}/artifacts` and `/api/v1/artifacts/{id}/…` (the `artifacts` tag in
 [openapi.json](../openapi.json)). You can also import: `POST /api/v1/workspaces/{ws}/artifacts/import` with a zip or a single
-HTML file as the body.
+HTML file as the body. To list a workspace's artifacts: `GET /api/v1/workspaces/{ws}/artifacts?type=&q=&cursor=&limit=` returns
+`{ artifacts, cursor }`, most recently updated first (`sort` only supports `updated`), without the trash; `type` filters by type
+(`html` means free-form artifacts), `q` by title (case-insensitive), `limit` is 1–200 (default 50), and when `cursor` isn't
+`null` pass it back as is for the next page. Each item is the same as `GET /artifacts/{id}`, with `creator` the creator as
+`{ kind, id, name }`.
 
 ## Page rules
 
@@ -156,6 +160,88 @@ created or wrote them) and `db`: only
 collections with `read: all` can be read, through `GET /s/{token}/_/db/{collection}?page={artifact}` and
 `GET /s/{token}/_/db/{collection}/{row}?page={artifact}`; rows don't say who created or changed them, and nothing can be
 written.
+
+## Types
+
+A **type** provides a finished page; an artifact made from a type stores only its content (usually one JSON file). Things a
+team uses often (checklists, polls, kanban boards…) become types, so agents write only the content instead of HTML each time,
+and when a type is upgraded its artifacts get the new page.
+
+### Format
+
+A type is a directory (a zip when installed):
+
+```
+type.json        metadata (required)
+SKILL.md         the writing guide for agents (required): content file structure, examples, caveats
+index.html       the page entry (type.json's entry), plus the js / css / fonts it uses
+template/…       initial content copied into new artifacts (optional)
+schema.json      JSON Schema of the main content file (optional; checked by the server on publish)
+```
+
+```json
+{
+  "id": "kanban",
+  "version": "1.2.0",
+  "name": { "zh": "看板", "en": "Kanban" },
+  "description": { "zh": "按列管理卡片", "en": "Cards in columns" },
+  "icon": "kanban",
+  "entry": "index.html",
+  "content": { "root": "content/", "index": "content/board.json", "template": "template/", "schema": "schema.json" },
+  "capabilities": { "content": {}, "state": {} },
+  "runtime": "1"
+}
+```
+
+- `id`: `[a-z0-9-]{2,40}`, not `doc` or `database`; types installed in a workspace can't reuse a built-in type's id. `version` is semver.
+- `content.root` (default `content/`): an artifact's own files must be under it, and the type's files must not be. `content.index`
+  is the main content file and must exist when an artifact is created (from `template/` or the caller's files). Paths in
+  `template/` are paths in the artifact (e.g. `template/content/board.json`).
+- `schema.json`: draft 2020-12, no external references; it's compiled on install, and the template's main content file must match it.
+- `capabilities`: what the type's page uses; artifacts made from the type get them automatically. An artifact's own
+  declaration can't add capabilities the type doesn't have (400 `invalid_capabilities`, `error.capability`); for a capability
+  in both, the artifact's settings win.
+- The same limits as artifacts apply (file count, total size, path rules). An invalid type gets 400 `invalid_type`
+  (`error.message` says what's wrong), an unknown `runtime` 400 `unsupported_runtime`. The full field table is in the
+  repository's `types/README.md`.
+
+### Installing and managing
+
+| Method path | Description |
+| --- | --- |
+| `GET /workspaces/{ws}/types` | `{ types: [...] }`: built-in + installed + native (`doc`, `database`, `native: true`), sorted by English name. Each item is `{ id, version, versions, name, description, icon, native, builtin, installed_by, installed_at }` |
+| `GET /workspaces/{ws}/types/{id}?version=` | Details: the fields above plus `type` (type.json with defaults filled in; `null` for native types), `skill` (SKILL.md as written), `schema`, `files` |
+| `GET /workspaces/{ws}/types/{id}/files/{path}?version=` | A file of the type: an attachment with `nosniff`; HTML and scripts are served as plain text |
+| `POST /workspaces/{ws}/types` | Install: the body is a zip (`application/zip`) or JSON `{ "url": "https://…/x.zip" }`. Workspace admins only. The same id and version already installed (or a built-in type's id) is 409 `type_exists` |
+| `DELETE /workspaces/{ws}/types/{id}?version=` | Uninstall (everything without version); returns `{ removed: [...] }`. If a major version would be left with no installed version while artifacts (not counting the trash) still use it: 409 `type_in_use` (`error.count`). Files no longer referenced are reclaimed |
+
+Installing from a URL never connects to private addresses, like webhooks (unless `OAD_WEBHOOK_ALLOW_PRIVATE`); the size limit is the artifact limit.
+
+### Creating artifacts from a type
+
+- `POST /workspaces/{ws}/artifacts` with `"type": "kanban"`: the files are the type's template overlaid with the request's
+  `files` (same path replaces); without a title the type's name is used. Import (`POST /workspaces/{ws}/artifacts/import?type=kanban`)
+  works the same way: if no file in the zip is under `content.root`, all of them are put there; a single file is stored as the main content file.
+- The artifact records the type's id and the major version it was created with (`ArtifactView.type_id`, `type_major`); it's
+  shown and served with the newest installed version of that major version. `ArtifactView.type` is
+  `{ id, version, major, name, icon, native: false, content, entry }`, or `null` for free-form artifacts; `type_id` set while
+  `type` is `null` means the type is unavailable. A version's `type_version` is the type version used when it was published.
+- A version's file list has only the artifact's own files. The content service `/c/{ticket}/{path}` serves paths under
+  `content.root` from the artifact and everything else from the type; the entry is the type's `entry`, with the runtime injected as usual.
+- Publishing, `edit_artifact` and import reject paths outside `content.root` with 400 `path_reserved_by_type` (`error.path`, `error.root`);
+  writing a main content file that doesn't match the type's schema is 400 `invalid_content` (`error.errors` lists the first 20
+  `{ path, message }`, path being a JSON Pointer).
+- When the type is uninstalled, or the artifact's major version is missing, the artifact shows a "type unavailable" page; its
+  files are still there to read and download. Publishing gets 409 `type_unavailable`; pass `type_major` to move to an installed major version.
+- Agents: `list_types`, `describe_type`, `create_from_type` (`type: "doc"` creates a document, with `content.md` in `files`).
+  `read_artifact`'s summary names the type and version and reads the main content file by default.
+
+### Built-in types and `OAD_TYPES_DIR`
+
+The repository's `types/<id>/` directories are embedded in the binary at build time and validated at startup; invalid ones are
+logged and skipped. While developing a type, put it in the directory `OAD_TYPES_DIR` points to (one subdirectory per type)
+and restart the server; for the same id, the one on disk wins. Built-in types can't be uninstalled in a workspace, and a
+workspace can't install a type with the same id.
 
 ## Security model
 

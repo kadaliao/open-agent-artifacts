@@ -3,6 +3,21 @@
 作品（artifact）是团队作品库里的一个网页：一组文件（至少有 `index.html`），每次发布生成一个新版本。团队成员在浏览器里打开、
 使用、评论；评论会回到你这里。页面跑在沙箱 iframe 里（不透明源），跟外面打交道只能通过运行时 `window.oaa`。
 
+## 先看有没有合适的类型
+
+团队要的东西如果是常见的一类（清单、看板、投票、表单……），先 `list_types` 看工作区里有没有现成的**类型**。类型提供做好的页面，
+你只写内容（一般是一个 JSON 文件），不用写 HTML，也不用操心样式和能力声明：
+
+1. `list_types`：工作区能用的类型（内置的、工作区装的，还有原生的文档、数据库）。
+2. `describe_type(type)`：这个类型的写作说明（`SKILL.md`）、内容文件放在哪（`content.root`、主内容文件 `content.index`）、
+   内容的 JSON Schema（有的话）和模板里的文件。照说明写内容。
+3. `create_from_type(type, title, files?)`：建作品。`files` 盖掉模板里的同名文件，路径都要在 `content.root` 下（如 `content/board.json`）。
+4. 之后照常用 `read_artifact` / `edit_artifact` / `publish_artifact` 改，但只能动 `content.root` 下的文件（页面是类型的）；
+   主内容文件不符合 schema 时发布会被拒，错误里列出哪里不对。
+
+`doc` 和 `database` 是原生类型：`create_from_type(type: "doc", files: [{ path: "content.md", … }])` 建文档；数据库用 `db_create` 等工具。
+没有合适的类型、或者要做的东西很特别，再按下面写自由的 HTML 作品。
+
 ## 页面要求
 
 - `index.html` 写成一个完整的 HTML 文档：`<!DOCTYPE html>`、`<html lang="…">`、`<head>`（`<meta charset="utf-8">`、

@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/007_artifacts.sql"),
     include_str!("migrations/008_artifact_rows.sql"),
     include_str!("migrations/009_state_creator.sql"),
+    include_str!("migrations/010_artifact_types.sql"),
 ];
 const READERS: usize = 4;
 /// 每条连接缓存的语句数（所有 SQL 都走缓存，够放下全部）。

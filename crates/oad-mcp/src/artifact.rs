@@ -109,7 +109,30 @@ fn author_text(lang: Lang, v: &VersionView) -> String {
     }
 }
 
-/// 作品摘要：标题、编号、最新版、能力、文件清单。
+/// 类型作品：类型、版本、内容放在哪；自由作品是空的。
+fn type_text(lang: Lang, a: &ArtifactView) -> String {
+    match (&a.type_, &a.type_id) {
+        (Some(t), _) => tr!(
+            lang,
+            "类型：{name}（{id} {version}）· 只能改 {root} 下的文件，主内容文件 {index}（describe_type 看格式）\n",
+            name = t.name.get(lang),
+            id = t.id,
+            version = t.version,
+            root = t.content.root,
+            index = t.content.index
+        ),
+        // type_id 有值、type 是 null：类型不可用
+        (None, Some(id)) => tr!(
+            lang,
+            "类型：{id}（{major}.x，不可用：没装或被卸载了；文件还在，能读，发新版本时用 type_major 换到装着的大版本）\n",
+            id = id,
+            major = a.type_major.unwrap_or(0)
+        ),
+        (None, None) => String::new(),
+    }
+}
+
+/// 作品摘要：标题、编号、类型、最新版、能力、文件清单。
 pub fn render_summary(lang: Lang, a: &ArtifactView) -> String {
     let mut s = tr!(
         lang,
@@ -121,6 +144,7 @@ pub fn render_summary(lang: Lang, a: &ArtifactView) -> String {
         url = a.url,
         caps = caps_text(lang, &a.capabilities)
     );
+    s.push_str(&type_text(lang, a));
     s.push_str(&render_files(lang, &a.version));
     s
 }
@@ -170,6 +194,7 @@ pub fn render_published(lang: Lang, a: &ArtifactView, created: bool) -> String {
         url = a.url,
         caps = caps_text(lang, &a.capabilities)
     ));
+    s.push_str(&type_text(lang, a));
     s.push_str(&render_files(lang, &a.version));
     s.push_str(&tr!(
         lang,

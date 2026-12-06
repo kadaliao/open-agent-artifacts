@@ -151,6 +151,23 @@ fn coded_text(lang: Lang, status: u16, code: &str, m: &str, extra: &serde_json::
             "没改成，整次都没生效：{m}。先用 read_artifact 看清文件现在的内容，再带上更多上下文重试。",
             m = m
         ),
+        // 类型作品的主内容文件不符合 schema：列出哪里不对
+        "invalid_content" => {
+            let mut s = tr!(lang, "参数不对：{m}", m = m);
+            for e in extra["errors"].as_array().into_iter().flatten() {
+                let path = e["path"].as_str().unwrap_or("");
+                let path = if path.is_empty() {
+                    tr!(lang, "（根）")
+                } else {
+                    path.to_string()
+                };
+                s.push_str(&format!(
+                    "\n- {path}: {}",
+                    e["message"].as_str().unwrap_or("")
+                ));
+            }
+            s
+        }
         "not_a_document" => tr!(
             lang,
             "这是作品，不是文档：用 read_artifact 读，publish_artifact / edit_artifact 改。"
@@ -235,6 +252,9 @@ fn bid(s: &str) -> String {
 fn opt_id(s: Option<String>) -> Option<String> {
     s.map(|x| bid(&x)).filter(|x| !x.is_empty())
 }
+
+// 作品类型的工具（要用上面的宏，放在它们后面）
+mod types;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
@@ -488,6 +508,8 @@ pub struct PublishArgs {
     pub capabilities: Option<serde_json::Value>,
     /// 这一版的说明（比如“改了配色”）。
     pub label: Option<String>,
+    /// 类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）。
+    pub type_major: Option<i64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -503,7 +525,7 @@ pub struct EditArtifactArgs {
     pub artifact_id: String,
     /// 你读到的最新版本号（read_artifact 给的）。
     pub base_version: i64,
-    /// 改哪个文件，默认 index.html。
+    /// 改哪个文件，默认 index.html（类型作品默认主内容文件）。
     pub path: Option<String>,
     /// 依次执行的替换：[{ old_text, new_text }]。
     pub edits: Vec<TextEditArg>,
@@ -514,7 +536,7 @@ pub struct EditArtifactArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ReadArtifactArgs {
     pub artifact_id: String,
-    /// 读哪个文件，默认 index.html。
+    /// 读哪个文件，默认 index.html（类型作品默认主内容文件）。
     pub path: Option<String>,
     /// 读哪一版，默认最新版。
     pub version: Option<i64>,
@@ -607,7 +629,7 @@ impl OadMcp {
     pub fn new(core: Arc<Core>) -> Self {
         OadMcp {
             core,
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router() + Self::type_router(),
         }
     }
 
@@ -1173,7 +1195,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "作品页面能用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。"
+        description = "作品页面能用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample、content）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。"
     )]
     async fn describe_capabilities(
         &self,
@@ -1238,6 +1260,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
                             files,
                             capabilities: a.capabilities,
                             label: a.label,
+                            type_id: None,
                         },
                     )
                     .await
@@ -1269,6 +1292,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
                         mode,
                         label: a.label,
                         capabilities: a.capabilities,
+                        type_major: a.type_major,
                     },
                 )
                 .await
@@ -1317,7 +1341,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "读作品：摘要（标题、最新版本号、声明的能力、文件清单）加一个文件的原文（默认 index.html，按行分段；后面还有时给 offset 接着读）。二进制文件只给大小和类型。改作品前先读，拿最新版本号当 base_version。"
+        description = "读作品：摘要（标题、类型、最新版本号、声明的能力、文件清单）加一个文件的原文（默认 index.html，类型作品默认主内容文件；按行分段，后面还有时给 offset 接着读）。二进制文件只给大小和类型。改作品前先读，拿最新版本号当 base_version。"
     )]
     async fn read_artifact(
         &self,
@@ -1327,13 +1351,25 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
         let (who, lang) = who!(self, parts);
         let id = bid(&a.artifact_id);
         let view = tri!(lang, self.core.get_artifact(&id, &who).await);
+        // 类型作品默认读主内容文件（类型不可用时读第一个文件）
+        let default = match (&view.type_, &view.type_id) {
+            (Some(t), _) => t.content.index.clone(),
+            (None, Some(_)) => view
+                .version
+                .files
+                .as_ref()
+                .and_then(|f| f.first())
+                .map(|f| f.path.clone())
+                .unwrap_or_default(),
+            (None, None) => oad_core::artifacts::INDEX.to_string(),
+        };
         let path = a
             .path
             .as_deref()
             .map(str::trim)
             .filter(|p| !p.is_empty())
-            .unwrap_or(oad_core::artifacts::INDEX)
-            .to_string();
+            .map(str::to_string)
+            .unwrap_or(default);
         let (seq, f) = tri!(
             lang,
             self.core.artifact_file(&id, &who, &path, a.version).await
@@ -1363,7 +1399,7 @@ append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 �
     }
 
     #[tool(
-        description = "声明作品页面要用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。"
+        description = "声明作品页面要用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample、content），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。"
     )]
     async fn declare_capabilities(
         &self,
@@ -1945,7 +1981,7 @@ mod tests {
     fn every_description_has_english() {
         let has = |zh: &str| i18n::MCP.iter().any(|(z, _)| *z == zh);
         assert!(has(INSTRUCTIONS));
-        for t in OadMcp::tool_router().list_all() {
+        for t in (OadMcp::tool_router() + OadMcp::type_router()).list_all() {
             let mut all = vec![t.description.clone().unwrap_or_default().to_string()];
             descs(
                 &serde_json::Value::Object((*t.input_schema).clone()),

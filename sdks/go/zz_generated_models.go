@@ -378,6 +378,23 @@ func (m ArtifactFileList) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// ArtifactList 工作区里的作品，最近更新的在前。
+type ArtifactList struct {
+	Artifacts []ArtifactView `json:"artifacts"`
+	// Cursor 还有下一页时，把它原样作为 `cursor` 传回来；没有了是 null
+	Cursor Opt[string] `json:"cursor"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["artifacts"] = nonNilSlice(m.Artifacts)
+	if m.Cursor.IsSet() {
+		o["cursor"] = m.Cursor
+	}
+	return json.Marshal(o)
+}
+
 // ArtifactStateEvent 是接口里的一个模型（docs/openapi.json）。
 type ArtifactStateEvent struct {
 	By        Opt[ArtifactStateEventBy]        `json:"by"`
@@ -473,6 +490,40 @@ func (m ArtifactStateList) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// ArtifactTypeRef 作品的类型（`ArtifactView.type`）。类型不可用（卸载了、没有作品的大版本）时 `ArtifactView.type` 是 null，
+// `type_id`、`type_major` 照旧有值。
+type ArtifactTypeRef struct {
+	// Content 作品自己的内容放在哪：`{ root, index, template, schema }`
+	Content TypeContent `json:"content"`
+	// Entry 页面入口（类型里的路径）
+	Entry string      `json:"entry"`
+	Icon  Opt[string] `json:"icon"`
+	ID    string      `json:"id"`
+	// Major 作品记的大版本号
+	Major int64    `json:"major"`
+	Name  I18nText `json:"name"`
+	// Native 总是 false（原生类型的文档、数据库不是作品）
+	Native bool `json:"native"`
+	// Version 作品记的大版本里装着的最新版（内容服务用的就是它）
+	Version string `json:"version"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m ArtifactTypeRef) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 8)
+	o["content"] = m.Content
+	o["entry"] = m.Entry
+	if m.Icon.IsSet() {
+		o["icon"] = m.Icon
+	}
+	o["id"] = m.ID
+	o["major"] = m.Major
+	o["name"] = m.Name
+	o["native"] = m.Native
+	o["version"] = m.Version
+	return json.Marshal(o)
+}
+
 // ArtifactVersionEvent 是接口里的一个模型（docs/openapi.json）。
 type ArtifactVersionEvent struct {
 	Author Opt[ArtifactVersionEventAuthor] `json:"author"`
@@ -533,22 +584,26 @@ func (m ArtifactVersionList) MarshalJSON() ([]byte, error) {
 // ArtifactView 作品。
 type ArtifactView struct {
 	Agent Opt[AuthorRef] `json:"agent"`
-	// Capabilities 声明的能力，如 `{ "state": {}, "user": {} }`
+	// Capabilities 能力，如 `{ "state": {}, "user": {} }`。类型作品是类型的能力加上作品自己声明的（同名的用作品的设置）
 	Capabilities map[string]any `json:"capabilities"`
 	CreatedAt    int64          `json:"created_at"`
 	CreatedBy    Opt[string]    `json:"created_by"`
+	Creator      Opt[AuthorRef] `json:"creator"`
 	// Features 服务器提供的功能（宿主据此决定 `use()` 给不给）
 	Features Features    `json:"features"`
 	Icon     Opt[string] `json:"icon"`
 	ID       string      `json:"id"`
 	// Kind 总是 `artifact`
-	Kind        string      `json:"kind"`
-	LiveVersion int64       `json:"live_version"`
-	ParentID    Opt[string] `json:"parent_id"`
-	Title       string      `json:"title"`
-	// TypeID 作品类型（M3 起用）；null = 自由 HTML 作品
-	TypeID    Opt[string] `json:"type_id"`
-	UpdatedAt int64       `json:"updated_at"`
+	Kind        string               `json:"kind"`
+	LiveVersion int64                `json:"live_version"`
+	ParentID    Opt[string]          `json:"parent_id"`
+	Title       string               `json:"title"`
+	Type        Opt[ArtifactTypeRef] `json:"type"`
+	// TypeID 作品类型的 id（M3）；null = 自由 HTML 作品
+	TypeID Opt[string] `json:"type_id"`
+	// TypeMajor 建作品时类型的大版本号（M3）；自由作品是 null
+	TypeMajor Opt[int64] `json:"type_major"`
+	UpdatedAt int64      `json:"updated_at"`
 	// URL 网页里的地址
 	URL string `json:"url"`
 	// Version 最新版（带文件清单）
@@ -558,7 +613,7 @@ type ArtifactView struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m ArtifactView) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 16)
+	o := make(map[string]any, 19)
 	if m.Agent.IsSet() {
 		o["agent"] = m.Agent
 	}
@@ -566,6 +621,9 @@ func (m ArtifactView) MarshalJSON() ([]byte, error) {
 	o["created_at"] = m.CreatedAt
 	if m.CreatedBy.IsSet() {
 		o["created_by"] = m.CreatedBy
+	}
+	if m.Creator.IsSet() {
+		o["creator"] = m.Creator
 	}
 	o["features"] = m.Features
 	if m.Icon.IsSet() {
@@ -578,8 +636,14 @@ func (m ArtifactView) MarshalJSON() ([]byte, error) {
 		o["parent_id"] = m.ParentID
 	}
 	o["title"] = m.Title
+	if m.Type.IsSet() {
+		o["type"] = m.Type
+	}
 	if m.TypeID.IsSet() {
 		o["type_id"] = m.TypeID
+	}
+	if m.TypeMajor.IsSet() {
+		o["type_major"] = m.TypeMajor
 	}
 	o["updated_at"] = m.UpdatedAt
 	o["url"] = m.URL
@@ -935,24 +999,28 @@ func (m CreateAgent) MarshalJSON() ([]byte, error) {
 type CreateArtifactBody struct {
 	// Capabilities 声明的能力，如 `{ "state": {}, "user": {} }`
 	Capabilities Opt[map[string]any] `json:"capabilities"`
-	// Files 文件，要有 index.html
-	Files []FileInput `json:"files"`
-	Icon  Opt[string] `json:"icon"`
+	// Files 文件。自由作品要有 index.html；类型作品盖在类型的模板上（同名的换掉），都要在类型的 content.root 下
+	Files Opt[[]FileInput] `json:"files"`
+	Icon  Opt[string]      `json:"icon"`
 	// Label 版本标签
 	Label Opt[string] `json:"label"`
 	// ParentID 放在哪个页面下面（不给在根上）
 	ParentID Opt[string] `json:"parent_id"`
-	// Title 标题；不给用 index.html 的 `<title>`
+	// Title 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）
 	Title Opt[string] `json:"title"`
+	// Type 从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品
+	Type Opt[string] `json:"type"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m CreateArtifactBody) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 6)
+	o := make(map[string]any, 7)
 	if m.Capabilities.IsSet() {
 		o["capabilities"] = m.Capabilities
 	}
-	o["files"] = nonNilSlice(m.Files)
+	if m.Files.IsSet() {
+		o["files"] = m.Files
+	}
 	if m.Icon.IsSet() {
 		o["icon"] = m.Icon
 	}
@@ -964,6 +1032,9 @@ func (m CreateArtifactBody) MarshalJSON() ([]byte, error) {
 	}
 	if m.Title.IsSet() {
 		o["title"] = m.Title
+	}
+	if m.Type.IsSet() {
+		o["type"] = m.Type
 	}
 	return json.Marshal(o)
 }
@@ -1514,7 +1585,11 @@ func (m ErrorBody) MarshalJSON() ([]byte, error) {
 // forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
 // M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
 // no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
-// upstream_error 502（模型服务出错）。
+// upstream_error 502（模型服务出错）；
+// M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
+// （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
+// type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
+// type_unavailable 409（作品的类型被卸载了，发布时）。
 type ErrorCode string
 
 // ErrorCode 的取值。
@@ -1538,6 +1613,13 @@ const (
 	ErrorCodeRowExists             ErrorCode = "row_exists"
 	ErrorCodeLimitReached          ErrorCode = "limit_reached"
 	ErrorCodeInvalidCapabilities   ErrorCode = "invalid_capabilities"
+	ErrorCodeInvalidType           ErrorCode = "invalid_type"
+	ErrorCodeUnsupportedRuntime    ErrorCode = "unsupported_runtime"
+	ErrorCodeInvalidContent        ErrorCode = "invalid_content"
+	ErrorCodePathReservedByType    ErrorCode = "path_reserved_by_type"
+	ErrorCodeTypeExists            ErrorCode = "type_exists"
+	ErrorCodeTypeInUse             ErrorCode = "type_in_use"
+	ErrorCodeTypeUnavailable       ErrorCode = "type_unavailable"
 	ErrorCodeNoAgent               ErrorCode = "no_agent"
 	ErrorCodeRateLimited           ErrorCode = "rate_limited"
 	ErrorCodeNotConfigured         ErrorCode = "not_configured"
@@ -1592,6 +1674,20 @@ func (m FileInput) MarshalJSON() ([]byte, error) {
 		o["content_base64"] = m.ContentBase64
 	}
 	o["path"] = m.Path
+	return json.Marshal(o)
+}
+
+// I18nText 中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。
+type I18nText struct {
+	En string `json:"en"`
+	Zh string `json:"zh"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m I18nText) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["en"] = m.En
+	o["zh"] = m.Zh
 	return json.Marshal(o)
 }
 
@@ -1694,6 +1790,19 @@ func (m InsertRowBody) MarshalJSON() ([]byte, error) {
 	if m.ID.IsSet() {
 		o["id"] = m.ID
 	}
+	return json.Marshal(o)
+}
+
+// InstallTypeBody 从网址装。
+type InstallTypeBody struct {
+	// URL zip 的地址（http / https，不能是内网地址）
+	URL string `json:"url"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m InstallTypeBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["url"] = m.URL
 	return json.Marshal(o)
 }
 
@@ -2387,11 +2496,13 @@ type PublishArtifactBody struct {
 	Mode Opt[PublishMode] `json:"mode"`
 	// Remove 要删的文件
 	Remove Opt[[]string] `json:"remove"`
+	// TypeMajor 类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）
+	TypeMajor Opt[int64] `json:"type_major"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m PublishArtifactBody) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 6)
+	o := make(map[string]any, 7)
 	o["base_version"] = m.BaseVersion
 	if m.Capabilities.IsSet() {
 		o["capabilities"] = m.Capabilities
@@ -2407,6 +2518,9 @@ func (m PublishArtifactBody) MarshalJSON() ([]byte, error) {
 	}
 	if m.Remove.IsSet() {
 		o["remove"] = m.Remove
+	}
+	if m.TypeMajor.IsSet() {
+		o["type_major"] = m.TypeMajor
 	}
 	return json.Marshal(o)
 }
@@ -3353,6 +3467,190 @@ func (m TrashList) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// TypeContent type.json 的 `content`：作品自己的内容放在哪里。
+type TypeContent struct {
+	// Index 主内容文件（作品里的完整路径，在 root 下），建作品时必须有
+	Index string `json:"index"`
+	// Root 作品自己的文件只能放在这个目录下（以 `/` 结尾，默认 `content/`）
+	Root string `json:"root"`
+	// Schema 类型包里主内容文件的 JSON Schema（有的话发布时服务器校验）
+	Schema Opt[string] `json:"schema"`
+	// Template 类型包里的模板目录（以 `/` 结尾，默认 `template/`）：新建作品时复制进作品
+	Template string `json:"template"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m TypeContent) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 4)
+	o["index"] = m.Index
+	o["root"] = m.Root
+	if m.Schema.IsSet() {
+		o["schema"] = m.Schema
+	}
+	o["template"] = m.Template
+	return json.Marshal(o)
+}
+
+// TypeDetail 类型的详情。
+type TypeDetail struct {
+	// Builtin 内置类型（随服务器带的，不能卸载）
+	Builtin     bool     `json:"builtin"`
+	Description I18nText `json:"description"`
+	// Files 类型的文件
+	Files       []ArtifactFile `json:"files"`
+	Icon        Opt[string]    `json:"icon"`
+	ID          string         `json:"id"`
+	InstalledAt Opt[int64]     `json:"installed_at"`
+	InstalledBy Opt[AuthorRef] `json:"installed_by"`
+	Name        I18nText       `json:"name"`
+	// Native 原生类型（文档、数据库）：新建走它们自己的接口
+	Native bool `json:"native"`
+	// Schema 主内容文件的 JSON Schema（有的话）
+	Schema Opt[map[string]any] `json:"schema"`
+	// Skill SKILL.md 原文（给 agent 看的写作说明）
+	Skill string        `json:"skill"`
+	Type  Opt[TypeMeta] `json:"type"`
+	// Version 最新版本（原生类型是 null）
+	Version Opt[string] `json:"version"`
+	// Versions 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的）
+	Versions []string `json:"versions"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m TypeDetail) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 14)
+	o["builtin"] = m.Builtin
+	o["description"] = m.Description
+	o["files"] = nonNilSlice(m.Files)
+	if m.Icon.IsSet() {
+		o["icon"] = m.Icon
+	}
+	o["id"] = m.ID
+	if m.InstalledAt.IsSet() {
+		o["installed_at"] = m.InstalledAt
+	}
+	if m.InstalledBy.IsSet() {
+		o["installed_by"] = m.InstalledBy
+	}
+	o["name"] = m.Name
+	o["native"] = m.Native
+	if m.Schema.IsSet() {
+		o["schema"] = m.Schema
+	}
+	o["skill"] = m.Skill
+	if m.Type.IsSet() {
+		o["type"] = m.Type
+	}
+	if m.Version.IsSet() {
+		o["version"] = m.Version
+	}
+	o["versions"] = nonNilSlice(m.Versions)
+	return json.Marshal(o)
+}
+
+// TypeList 工作区能用的类型。
+type TypeList struct {
+	// Types 内置 + 工作区装的 + 原生（文档、数据库），按英文名排
+	Types []TypeSummary `json:"types"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m TypeList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["types"] = nonNilSlice(m.Types)
+	return json.Marshal(o)
+}
+
+// TypeMeta 校验、补全过的 type.json。
+type TypeMeta struct {
+	// Capabilities 类型的页面要用的能力（从类型建的作品自动带上）
+	Capabilities map[string]any `json:"capabilities"`
+	Content      TypeContent    `json:"content"`
+	Description  I18nText       `json:"description"`
+	// Entry 页面入口（类型包里的 HTML，默认 index.html）
+	Entry string `json:"entry"`
+	// Icon 图标（一个词，如 kanban，或一个 emoji）
+	Icon Opt[string] `json:"icon"`
+	// ID `[a-z0-9-]{2,40}`
+	ID   string   `json:"id"`
+	Name I18nText `json:"name"`
+	// Runtime 运行时大版本，现在只有 "1"
+	Runtime string `json:"runtime"`
+	// Version semver
+	Version string `json:"version"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m TypeMeta) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 9)
+	o["capabilities"] = nonNilMap(m.Capabilities)
+	o["content"] = m.Content
+	o["description"] = m.Description
+	o["entry"] = m.Entry
+	if m.Icon.IsSet() {
+		o["icon"] = m.Icon
+	}
+	o["id"] = m.ID
+	o["name"] = m.Name
+	o["runtime"] = m.Runtime
+	o["version"] = m.Version
+	return json.Marshal(o)
+}
+
+// TypeRemoved 卸掉的版本。
+type TypeRemoved struct {
+	Removed []string `json:"removed"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m TypeRemoved) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["removed"] = nonNilSlice(m.Removed)
+	return json.Marshal(o)
+}
+
+// TypeSummary 类型列表里的一项。
+type TypeSummary struct {
+	// Builtin 内置类型（随服务器带的，不能卸载）
+	Builtin     bool           `json:"builtin"`
+	Description I18nText       `json:"description"`
+	Icon        Opt[string]    `json:"icon"`
+	ID          string         `json:"id"`
+	InstalledAt Opt[int64]     `json:"installed_at"`
+	InstalledBy Opt[AuthorRef] `json:"installed_by"`
+	Name        I18nText       `json:"name"`
+	// Native 原生类型（文档、数据库）：新建走它们自己的接口
+	Native bool `json:"native"`
+	// Version 最新版本（原生类型是 null）
+	Version Opt[string] `json:"version"`
+	// Versions 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的）
+	Versions []string `json:"versions"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m TypeSummary) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 10)
+	o["builtin"] = m.Builtin
+	o["description"] = m.Description
+	if m.Icon.IsSet() {
+		o["icon"] = m.Icon
+	}
+	o["id"] = m.ID
+	if m.InstalledAt.IsSet() {
+		o["installed_at"] = m.InstalledAt
+	}
+	if m.InstalledBy.IsSet() {
+		o["installed_by"] = m.InstalledBy
+	}
+	o["name"] = m.Name
+	o["native"] = m.Native
+	if m.Version.IsSet() {
+		o["version"] = m.Version
+	}
+	o["versions"] = nonNilSlice(m.Versions)
+	return json.Marshal(o)
+}
+
 // Undo 是接口里的一个模型（docs/openapi.json）。
 type Undo struct {
 	// Seq 要撤销的那次表结构改动
@@ -3559,17 +3857,19 @@ type VersionView struct {
 	Author    Opt[AuthorRef] `json:"author"`
 	CreatedAt int64          `json:"created_at"`
 	FileCount int            `json:"file_count"`
-	// Files 文件清单（按路径排；版本列表里不带）
+	// Files 文件清单（按路径排；版本列表里不带）。类型作品只有作品自己的文件（都在类型的 content.root 下）
 	Files Opt[[]ArtifactFile] `json:"files"`
 	Label Opt[string]         `json:"label"`
 	Seq   int64               `json:"seq"`
 	// Size 所有文件合计（字节）
 	Size int64 `json:"size"`
+	// TypeVersion 类型作品：发布这一版时用的类型版本（只用来显示）；自由作品是 null
+	TypeVersion Opt[string] `json:"type_version"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m VersionView) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 7)
+	o := make(map[string]any, 8)
 	if m.Author.IsSet() {
 		o["author"] = m.Author
 	}
@@ -3583,6 +3883,9 @@ func (m VersionView) MarshalJSON() ([]byte, error) {
 	}
 	o["seq"] = m.Seq
 	o["size"] = m.Size
+	if m.TypeVersion.IsSet() {
+		o["type_version"] = m.TypeVersion
+	}
 	return json.Marshal(o)
 }
 

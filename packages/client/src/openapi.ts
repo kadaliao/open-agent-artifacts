@@ -410,7 +410,7 @@ export interface paths {
         put?: never;
         /**
          * 发新版本（成为最新版）。
-         * @description 发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。
+         * @description 发新版本。base_version 不是最新版时整次不生效：409，`error.code = version_conflict`，`error.live_version` 是最新版本号。类型作品只能动类型的 content.root 下的文件（不然 400 `path_reserved_by_type`）；写了主内容文件要符合类型的 schema（400 `invalid_content`）；类型不可用（被卸载、没有这个大版本）时 409 `type_unavailable`，可以用 type_major 换到装着的大版本。
          */
         post: operations["publish_artifact_version"];
         delete?: never;
@@ -1301,11 +1301,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 工作区里的作品。
+         * @description 工作区里的作品（不含回收站里的），最近更新的在前；能看工作区就能列。每项和 get_artifact 一样（最新版带文件清单），`creator` 是创建者（带名字）。`cursor` 不是 null 时还有下一页，原样传回来接着取。
+         */
+        get: operations["list_artifacts"];
         put?: never;
         /**
          * 建作品（第 1 版）。
-         * @description 建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。
+         * @description 建作品（第 1 版）。files 里每个文件 content（文本）和 content_base64（二进制）恰好给一个；要有 index.html。路径不能以 / 开头或结尾，不能有空段、. 或 ..，不能以 __oaa/ 开头。给了 type 是从类型建：文件是类型的模板（template/）盖上给的 files，路径都要在类型的 content.root 下（不然 400 `path_reserved_by_type`），要有主内容文件 content.index、符合类型的 schema（不然 400 `invalid_content`，`error.errors`）；capabilities 是作品自己的声明，不能多出类型的（400 `invalid_capabilities`，`error.capability`）。
          */
         post: operations["create_artifact"];
         delete?: never;
@@ -1325,7 +1329,7 @@ export interface paths {
         put?: never;
         /**
          * 导入：请求体是 zip 或单个 HTML。
-         * @description 导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。
+         * @description 导入作品：请求体是 zip（`application/zip`）或单个 HTML（`text/html`，存成 index.html）。zip 里如果所有文件都在同一个顶层目录下，去掉这一层；要有 index.html。给了 type 是导入成类型作品：zip 里的文件都要在类型的 content.root 下（没有一个在的话整体放进 content.root），单个文件存成主内容文件，再盖在类型的模板上。
          */
         post: operations["import_artifact"];
         delete?: never;
@@ -1522,6 +1526,71 @@ export interface paths {
         };
         /** GET /workspaces/{ws}/trash */
         get: operations["trash_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 类型列表：内置、工作区装的、原生的。 */
+        get: operations["list_types"];
+        put?: never;
+        /**
+         * 装类型：请求体是 zip，或 JSON `{ "url": … }`。
+         * @description 装一个类型（工作区管理员才行）。请求体是 zip（`application/zip`），或 JSON `{ "url": "https://…/x.zip" }`（不连内网地址，大小上限同作品）。zip 里所有文件都在同一个顶层目录下时去掉这一层。类型不合规 400 `invalid_type`（message 说明是哪一项），运行时版本不认识 400 `unsupported_runtime`；同一 id、同一版本已装，或者和内置类型重名，409 `type_exists`。
+         */
+        post: operations["install_type"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/types/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 类型的详情：type.json（补全过的）、SKILL.md 原文、主内容的 JSON Schema、文件清单。
+         * @description 类型的详情。原生类型（doc、database）没有 meta、文件，skill 是一段说明。
+         */
+        get: operations["get_type"];
+        put?: never;
+        post?: never;
+        /**
+         * 卸载类型（工作区管理员才行）。
+         * @description 卸载：给了 version 只卸这一版，否则所有版本。还有作品（不算回收站里的）在用要卸掉的大版本（同一大版本没有别的版本留下）时 409 `type_in_use`，`error.count` 是作品数。内置、原生类型不能卸（400）。卸掉以后不再被引用的文件会被回收。
+         */
+        delete: operations["uninstall_type"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/types/{id}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 类型的一个文件：和读作品的文件一样是附件、`nosniff`、`CSP: sandbox`，HTML、脚本按纯文本给。
+         * @description 类型的文件的原始字节。一律带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`；HTML、脚本、XML 按 `text/plain; charset=utf-8` 给。支持 ETag。
+         */
+        get: operations["get_type_file"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1957,9 +2026,37 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        /** @description 工作区里的作品，最近更新的在前。 */
+        ArtifactList: {
+            artifacts: components["schemas"]["ArtifactView"][];
+            /** @description 还有下一页时，把它原样作为 `cursor` 传回来；没有了是 null */
+            cursor?: string | null;
+        };
         ArtifactStateList: {
             /** @description 按 key 排 */
             entries: components["schemas"]["StateEntry"][];
+        };
+        /**
+         * @description 作品的类型（`ArtifactView.type`）。类型不可用（卸载了、没有作品的大版本）时 `ArtifactView.type` 是 null，
+         *     `type_id`、`type_major` 照旧有值。
+         */
+        ArtifactTypeRef: {
+            /** @description 作品自己的内容放在哪：`{ root, index, template, schema }` */
+            content: components["schemas"]["TypeContent"];
+            /** @description 页面入口（类型里的路径） */
+            entry: string;
+            icon?: string | null;
+            id: string;
+            /**
+             * Format: int64
+             * @description 作品记的大版本号
+             */
+            major: number;
+            name: components["schemas"]["I18nText"];
+            /** @description 总是 false（原生类型的文档、数据库不是作品） */
+            native: boolean;
+            /** @description 作品记的大版本里装着的最新版（内容服务用的就是它） */
+            version: string;
         };
         ArtifactVersionList: {
             /** @description 新的在前，不带文件清单 */
@@ -1968,11 +2065,12 @@ export interface components {
         /** @description 作品。 */
         ArtifactView: {
             agent?: components["schemas"]["AuthorRef"] | null;
-            /** @description 声明的能力，如 `{ "state": {}, "user": {} }` */
+            /** @description 能力，如 `{ "state": {}, "user": {} }`。类型作品是类型的能力加上作品自己声明的（同名的用作品的设置） */
             capabilities: Record<string, unknown>;
             /** Format: int64 */
             created_at: number;
             created_by?: string | null;
+            creator?: components["schemas"]["AuthorRef"] | null;
             /** @description 服务器提供的功能（宿主据此决定 `use()` 给不给） */
             features: components["schemas"]["Features"];
             icon?: string | null;
@@ -1983,8 +2081,14 @@ export interface components {
             live_version: number;
             parent_id?: string | null;
             title: string;
-            /** @description 作品类型（M3 起用）；null = 自由 HTML 作品 */
+            type?: components["schemas"]["ArtifactTypeRef"] | null;
+            /** @description 作品类型的 id（M3）；null = 自由 HTML 作品 */
             type_id?: string | null;
+            /**
+             * Format: int64
+             * @description 建作品时类型的大版本号（M3）；自由作品是 null
+             */
+            type_major?: number | null;
             /** Format: int64 */
             updated_at: number;
             /** @description 网页里的地址 */
@@ -2125,15 +2229,17 @@ export interface components {
         CreateArtifactBody: {
             /** @description 声明的能力，如 `{ "state": {}, "user": {} }` */
             capabilities?: Record<string, unknown> | null;
-            /** @description 文件，要有 index.html */
-            files: components["schemas"]["FileInput"][];
+            /** @description 文件。自由作品要有 index.html；类型作品盖在类型的模板上（同名的换掉），都要在类型的 content.root 下 */
+            files?: components["schemas"]["FileInput"][];
             icon?: string | null;
             /** @description 版本标签 */
             label?: string | null;
             /** @description 放在哪个页面下面（不给在根上） */
             parent_id?: string | null;
-            /** @description 标题；不给用 index.html 的 `<title>` */
+            /** @description 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字） */
             title?: string | null;
+            /** @description 从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品 */
+            type?: string | null;
         };
         CreatePage: {
             after?: string | null;
@@ -2351,10 +2457,14 @@ export interface components {
          *     forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
          *     M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
          *     no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
-         *     upstream_error 502（模型服务出错）。
+         *     upstream_error 502（模型服务出错）；
+         *     M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
+         *     （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
+         *     type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
+         *     type_unavailable 409（作品的类型被卸载了，发布时）。
          * @enum {string}
          */
-        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin" | "row_exists" | "limit_reached" | "invalid_capabilities" | "no_agent" | "rate_limited" | "not_configured" | "upstream_error";
+        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin" | "row_exists" | "limit_reached" | "invalid_capabilities" | "invalid_type" | "unsupported_runtime" | "invalid_content" | "path_reserved_by_type" | "type_exists" | "type_in_use" | "type_unavailable" | "no_agent" | "rate_limited" | "not_configured" | "upstream_error";
         ErrorInfo: {
             code: components["schemas"]["ErrorCode"];
             /** @description 给人看的原因 */
@@ -2373,6 +2483,11 @@ export interface components {
             content_base64?: string | null;
             /** @description 作品里的路径，如 `index.html`、`js/app.js` */
             path: string;
+        };
+        /** @description 中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。 */
+        I18nText: {
+            en: string;
+            zh: string;
         };
         Ids: {
             /** @description 要删的行（进回收站） */
@@ -2420,6 +2535,11 @@ export interface components {
             data: Record<string, unknown>;
             /** @description 行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位） */
             id?: string | null;
+        };
+        /** @description 从网址装。 */
+        InstallTypeBody: {
+            /** @description zip 的地址（http / https，不能是内网地址） */
+            url: string;
         };
         InviteBy: {
             name: string;
@@ -2665,6 +2785,11 @@ export interface components {
             mode?: components["schemas"]["PublishMode"];
             /** @description 要删的文件 */
             remove?: string[];
+            /**
+             * Format: int64
+             * @description 类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）
+             */
+            type_major?: number | null;
         };
         /**
          * @description 发新版本的方式。
@@ -3053,6 +3178,72 @@ export interface components {
             /** @description 还有下一页时给 */
             next_cursor?: string | null;
         };
+        /** @description type.json 的 `content`：作品自己的内容放在哪里。 */
+        TypeContent: {
+            /** @description 主内容文件（作品里的完整路径，在 root 下），建作品时必须有 */
+            index: string;
+            /** @description 作品自己的文件只能放在这个目录下（以 `/` 结尾，默认 `content/`） */
+            root: string;
+            /** @description 类型包里主内容文件的 JSON Schema（有的话发布时服务器校验） */
+            schema?: string | null;
+            /** @description 类型包里的模板目录（以 `/` 结尾，默认 `template/`）：新建作品时复制进作品 */
+            template: string;
+        };
+        /** @description 类型的详情。 */
+        TypeDetail: components["schemas"]["TypeSummary"] & {
+            /** @description 类型的文件 */
+            files: components["schemas"]["ArtifactFile"][];
+            /** @description 主内容文件的 JSON Schema（有的话） */
+            schema?: Record<string, unknown> | null;
+            /** @description SKILL.md 原文（给 agent 看的写作说明） */
+            skill: string;
+            type?: components["schemas"]["TypeMeta"] | null;
+        };
+        /** @description 工作区能用的类型。 */
+        TypeList: {
+            /** @description 内置 + 工作区装的 + 原生（文档、数据库），按英文名排 */
+            types: components["schemas"]["TypeSummary"][];
+        };
+        /** @description 校验、补全过的 type.json。 */
+        TypeMeta: {
+            /** @description 类型的页面要用的能力（从类型建的作品自动带上） */
+            capabilities: Record<string, unknown>;
+            content: components["schemas"]["TypeContent"];
+            description: components["schemas"]["I18nText"];
+            /** @description 页面入口（类型包里的 HTML，默认 index.html） */
+            entry: string;
+            /** @description 图标（一个词，如 kanban，或一个 emoji） */
+            icon?: string | null;
+            /** @description `[a-z0-9-]{2,40}` */
+            id: string;
+            name: components["schemas"]["I18nText"];
+            /** @description 运行时大版本，现在只有 "1" */
+            runtime: string;
+            /** @description semver */
+            version: string;
+        };
+        /** @description 卸掉的版本。 */
+        TypeRemoved: {
+            removed: string[];
+        };
+        /** @description 类型列表里的一项。 */
+        TypeSummary: {
+            /** @description 内置类型（随服务器带的，不能卸载） */
+            builtin: boolean;
+            description: components["schemas"]["I18nText"];
+            icon?: string | null;
+            id: string;
+            /** Format: int64 */
+            installed_at?: number | null;
+            installed_by?: components["schemas"]["AuthorRef"] | null;
+            name: components["schemas"]["I18nText"];
+            /** @description 原生类型（文档、数据库）：新建走它们自己的接口 */
+            native: boolean;
+            /** @description 最新版本（原生类型是 null） */
+            version?: string | null;
+            /** @description 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的） */
+            versions: string[];
+        };
         Undo: {
             /**
              * Format: int64
@@ -3148,7 +3339,7 @@ export interface components {
             /** Format: int64 */
             created_at: number;
             file_count: number;
-            /** @description 文件清单（按路径排；版本列表里不带） */
+            /** @description 文件清单（按路径排；版本列表里不带）。类型作品只有作品自己的文件（都在类型的 content.root 下） */
             files?: components["schemas"]["ArtifactFile"][] | null;
             label?: string | null;
             /** Format: int64 */
@@ -3158,6 +3349,8 @@ export interface components {
              * @description 所有文件合计（字节）
              */
             size: number;
+            /** @description 类型作品：发布这一版时用的类型版本（只用来显示）；自由作品是 null */
+            type_version?: string | null;
         };
         /** @description 一个视图（DbView 的样子；id 不给或重复时分配新的，type 不给是 table，name 不给是“视图”）。 */
         ViewObj: Record<string, unknown>;
@@ -8756,6 +8949,75 @@ export interface operations {
             };
         };
     };
+    list_artifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+                /** @description 排序：只有 `updated`（默认，最近更新的在前） */
+                sort: string | null;
+                /** @description 只要这个类型的作品；`html` 表示自由 HTML 作品 */
+                type: string | null;
+                /** @description 标题里含这段（不分大小写） */
+                q: string | null;
+                /** @description 上一页返回的 cursor */
+                cursor: string | null;
+                /** @description 一页几个，1–200，默认 50 */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactList"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     create_artifact: {
         parameters: {
             query?: never;
@@ -8835,10 +9097,12 @@ export interface operations {
             path: {
                 /** @description 工作区 */
                 ws: string;
-                /** @description 标题；不给用 index.html 的 `<title>` */
+                /** @description 标题；不给用 index.html 的 `<title>`（类型作品用类型的名字） */
                 title: string | null;
                 /** @description 放在哪个页面下面 */
                 parent_id: string | null;
+                /** @description 导入成这个类型的作品（zip 里是作品自己的文件；单个文件存成主内容文件） */
+                type: string | null;
             };
             cookie?: never;
         };
@@ -9731,6 +9995,327 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_types: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeList"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    install_type: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallTypeBody"];
+                "application/zip": unknown;
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeSummary"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 太大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 外部网站出错 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_type: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+                /** @description 类型 */
+                id: string;
+                /** @description 哪个版本（不给是最新的） */
+                version: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeDetail"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    uninstall_type: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+                /** @description 类型 */
+                id: string;
+                /** @description 哪个版本（不给是最新的） */
+                version: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeRemoved"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_type_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+                /** @description 类型 */
+                id: string;
+                /** @description 类型里的路径 */
+                path: string;
+                /** @description 哪个版本（不给是最新的） */
+                version: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description 没变 */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description 没有登录 */
             401: {
