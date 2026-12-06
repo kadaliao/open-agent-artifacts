@@ -267,15 +267,15 @@ importers:
       katex:
         specifier: ^0.18.10
         version: 0.18.10
+      lib0:
+        specifier: ^0.2.109
+        version: 0.2.120
       mermaid:
         specifier: ^12.3.0
         version: 12.3.0
       shiki:
         specifier: ^4.6.0
         version: 4.6.0
-      y-prosemirror:
-        specifier: ^1.3.7
-        version: 1.3.7(patch_hash=mn5rs56axbegdcgglz3zblu2hm)(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.42.9)(y-protocols@1.0.7)(yjs@13.6.33)
       y-protocols:
         specifier: ^1.0.7
         version: 1.0.7(yjs@13.6.33)
@@ -313,6 +313,9 @@ importers:
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@types/node@26.6.6)(jsdom@31.0.1)(vite@8.3.8)
+      y-prosemirror:
+        specifier: 1.3.7
+        version: 1.3.7(patch_hash=mn5rs56axbegdcgglz3zblu2hm)(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.42.9)(y-protocols@1.0.7)(yjs@13.6.33)
       yjs:
         specifier: ^13.6.33
         version: 13.6.33
@@ -2862,7 +2865,6 @@ packages:
 
   /orderedmap@2.1.1:
     resolution: {integrity: sha512-TvAWxi0nDe1j/rtMcWcIj94+Ffe6n7zhow33h40SKxmsmozs6dz/e+EajymfoFcHd7sxNn8yHM8839uixMOV6g==}
-    dev: false
 
   /package-manager-detector@1.9.0:
     resolution: {integrity: sha512-zAMfbta9nPA8AKkA4WdmNAT8R8s6Dk0/xwPsqNnRidMFcLo1YkLuPDTgs2f64XdzS8vbLNnoJ+uUIkgbz7oRHA==}
@@ -3012,7 +3014,6 @@ packages:
     resolution: {integrity: sha512-MlDMWGjYXaYOeCiO17jcybntCOzPnN+97U0809ke2QsgPtxW3n5/sD6ZKyJONUgMw1iP93ohZTjeKjnRJ7L6kQ==}
     dependencies:
       orderedmap: 2.1.1
-    dev: false
 
   /prosemirror-schema-list@1.6.0:
     resolution: {integrity: sha512-G1srDtan+VqWn+qpmWFj/6j0YsZ5zMU+ZIlGVIW41a5JF2jAI3jzfMRWmSABmEH2Qoq1PmAG/o2mucMMdLOsLg==}
@@ -3028,7 +3029,6 @@ packages:
       prosemirror-model: 1.25.13
       prosemirror-transform: 1.12.6
       prosemirror-view: 1.42.9
-    dev: false
 
   /prosemirror-tables@1.8.5:
     resolution: {integrity: sha512-V/0cDCsHKHe/tfWkeCmthNUcEp1IVO3p6vwN8XtwE9PZQLAZJigbw3QoraAdfJPir4NKJtNvOB8oYGKRl+t0Dw==}
@@ -3044,7 +3044,6 @@ packages:
     resolution: {integrity: sha512-Npot0uIQTDObbDLCiw3TUc08EIT1jNcqbuadG+y5T4jT+4NN8f46AP5h/x+6wE++q7NcW8++oBvc1M0wXvFD/g==}
     dependencies:
       prosemirror-model: 1.25.13
-    dev: false
 
   /prosemirror-view@1.42.9:
     resolution: {integrity: sha512-bKbfzeKZOu2H2JQU2TaJmYu6EBcor3VnGIR4jR31cbEt1ztUnfUB6bKGV1+fJzOJdrVWR+tRU0208zM3oQx4wA==}
@@ -3052,7 +3051,6 @@ packages:
       prosemirror-model: 1.25.13
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.6
-    dev: false
 
   /proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
@@ -3783,7 +3781,7 @@ packages:
       prosemirror-view: 1.42.9
       y-protocols: 1.0.7(yjs@13.6.33)
       yjs: 13.6.33
-    dev: false
+    dev: true
     patched: true
 
   /y-protocols@1.0.7(yjs@13.6.33):
@@ -3794,7 +3792,6 @@ packages:
     dependencies:
       lib0: 0.2.120
       yjs: 13.6.33
-    dev: false
 
   /y-websocket@3.1.0(yjs@13.6.33):
     resolution: {integrity: sha512-ZNzwH84Ysxv7zjpFNZHjTJvrBZgcAqMljTe+6zrWciAML9LQ18aVylyPNH9faxCXqEOV8I0JY4TGtrIHFX+Xwg==}
