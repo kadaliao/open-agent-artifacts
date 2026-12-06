@@ -554,6 +554,11 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
           name: String(p.name ?? ''),
           type: String(p.type ?? ''),
           ...(Array.isArray(p.options) ? { options: p.options } : {}),
+          // 显示用的设置：页面按库里设的格式显示（金额、百分比、日期写法）
+          ...(typeof p.format === 'string' ? { format: p.format } : {}),
+          ...(typeof p.precision === 'number' ? { precision: p.precision } : {}),
+          ...(typeof p.date_format === 'string' ? { date_format: p.date_format } : {}),
+          ...(typeof p.prefix === 'string' ? { prefix: p.prefix } : {}),
         })),
         views: (j?.views ?? []).map((v: Json) => ({ id: String(v.id), name: String(v.name ?? ''), type: String(v.type ?? '') })),
       }
@@ -568,7 +573,9 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
       const [j, tk] = await Promise.all([req('POST', `${dbUrl(id)}/query`, body), titleKey(id)])
       const out = (j?.rows ?? []).map((r: Json) => toDbRow(r, tk))
       const next = offset + out.length
-      return { rows: out, cursor: out.length && next < Number(j?.total ?? 0) ? String(next) : null }
+      const total = Number(j?.total ?? 0)
+      // total：符合条件的总行数（页面据此显示“共 N 行”、判断要不要取全）
+      return { rows: out, cursor: out.length && next < total ? String(next) : null, total }
     },
     async dbAdd(id, props) {
       const j = await req('POST', `${dbUrl(id)}/rows`, { rows: [{ props }] })

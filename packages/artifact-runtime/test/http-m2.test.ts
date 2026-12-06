@@ -165,7 +165,7 @@ describe('databases', () => {
   }
   const qrow = (id: string, title: string) => ({ id, seq: 3, props: { k_title: title, k_status: 'o1' }, computed: { k_f: 2 }, updated_at: 9, created_at: 1 })
 
-  it('dbOpen：GET /databases/{id}；没权限、没有 → null；dbSchema 只给 key、name、type、options', async () => {
+  it('dbOpen：GET /databases/{id}；没权限、没有 → null；dbSchema 给 key、name、type、options 和显示格式', async () => {
     const f = fake((c) =>
       c.url.endsWith('/databases/db1') ? json(info) : c.url.endsWith('/databases/no') ? json({ error: { code: 'forbidden', message: 'x' } }, 403) : json({ error: { code: 'not_found', message: 'x' } }, 404),
     )
@@ -177,7 +177,7 @@ describe('databases', () => {
       props: [
         { key: 'k_title', name: 'Name', type: 'title' },
         { key: 'k_status', name: 'Status', type: 'status', options: [{ id: 'o1', name: 'Done', color: 'green', group: 'done' }] },
-        { key: 'k_n', name: 'Points', type: 'number' },
+        { key: 'k_n', name: 'Points', type: 'number', format: 'number' },
       ],
       views: [{ id: 'v1', name: 'Board', type: 'board' }],
     })
@@ -196,6 +196,7 @@ describe('databases', () => {
         { id: 'r2', title: 'Two', props: { k_title: 'Two', k_status: 'o1', k_f: 2 }, url: 'https://docs.example/p/r2', updated_at: 9 },
       ],
       cursor: '2',
+      total: 3,
     })
     const q = f.calls.find((c) => c.url.endsWith('/query'))!
     expect(q).toMatchObject({ method: 'POST', url: 'https://docs.example/api/v1/databases/db1/query' })

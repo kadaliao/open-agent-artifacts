@@ -292,6 +292,25 @@ docs/m4-contract.md 第 8 节里自己那一小节
 
 （各路完成时在这里记：和约定不一样的地方、为什么、体积和性能的实测。）
 
+### 合并时的公共调整
+
+四个类型的报告里提到的公共问题，合并时处理如下：
+
+- **`OAD_TYPES_DIR` 刷新就生效**：原来只在启动时读一次，和 §1.4 说的不一样。现在服务器每秒看一眼这个目录，文件的路径、大小、修改时间有变化就重新读，不用重启（`types::watch_types_dir`）。
+- **kit**：
+  - `liveDoc.update(fn)` 不再拿回调的返回值当新文档。原来 `d => d.x = 1` 这种写法会把整份文档换成 `1`。要整个换掉用 `replace`。
+  - `update` / `replace` 加了 `{ flush: true }`，马上存、不等防抖，适合拖完、松手这类别人该尽快看到的改动。
+  - `kit.css` 的注释里去掉了小于号和与号。导出图片时这份样式会塞进 SVG，按 XML 解析，有这两个字符就出错。
+- **运行时**：
+  - `databases` 能力的 `schema()` 带上属性的 `format`、`precision`、`date_format`、`prefix`，看板能按库里设的格式显示金额和百分比。
+  - `query()` 多返回一个 `total`，即符合条件的总行数。
+- **录屏**：Playwright 自带的录屏要它那份 ffmpeg，本机不装。`e2e-artifacts/helpers.ts` 新加了 `record` / `recordContext` / `stopRecordings`，用 Chrome 截屏流加系统 ffmpeg 录成 mp4，看板和表格改用它。幻灯片、白板的 spec 还用各自那份，功能一样。
+- **一起跑**：四个 spec 和 M1–M3 的放在一起跑时共用一个服务器。`invite` 给邮箱加 `+<spec 名>`，`makeAgent` 遇到重名时在名字后面加编号。打开作品后用 `waitForFrameInput` 等 iframe 真能收到鼠标事件，不再固定等两三百毫秒：机器忙时，沙箱 iframe 的命中测试要几百毫秒才更新，固定等待会丢点击。
+- **表格的标签点击会丢**：别人的在线状态变了、或有新版本推过来时，标签栏会整个重画。重画正好落在按下和松开之间时，浏览器不发 click。现在鼠标按在标签栏上时先不重画，松手后再补画。
+- **不做**：
+  - 作品 iframe 不加 `clipboard-read`。浏览器的授权框会显示成应用自己的域名在要剪贴板，作品是不受信任的 HTML，用户分辨不出是谁在读。⌘V 粘贴走 paste 事件，不受影响；右键菜单里的“粘贴”提示按 ⌘V。
+  - 页面里取不到 iframe 的报错（`pageerror`），这一条留到以后做。
+
 ### slides
 
 和 §4 不一样或者 §4 没写到的地方：
@@ -448,3 +467,71 @@ e2e（`m4-dashboard.spec.ts`，6 个用例，连跑 3 次都通过）：MCP 建�
   建议把注释里的 `<` 改掉。
 - **e2e 环境**：录屏要 Playwright 自带的 ffmpeg（`ffmpeg-1013`）。不想下载的话，可以用 `PLAYWRIGHT_BROWSERS_PATH`
   指到一个目录，里面放 `ffmpeg-1013/ffmpeg-mac`，链到 Homebrew 的 ffmpeg。这样录得出来，本机就是这么录的。
+
+### sheets
+
+**和约定不一样的地方**
+
+- 文件格式（`schema.json` 是准）：
+  - 顶层多了可选的 `locale`（如 `zh-CN`、`en-US`），管数字、货币、日期怎么显示。不写就跟看的人的界面语言。界面文字始终跟宿主语言，所以英文界面也可以显示 `¥7,200,000`。
+  - 行高写在 `rows: { "3": { "height": 40 } }`，和 `cols` 对称。
+  - `v` 里的 `YYYY-MM-DD` 字符串当日期（Excel 序号）参与计算，格式是 `text` 的除外。
+  - `fmt` 比约定多几种：`general`（默认）、`number` / `percent` 不带位数时分别是 2 位和 0 位、`currency:XXX:N`（任意 ISO 货币代码加小数位）、`date:iso`、`date:long`。
+- 文件怎么写：自己写序列化，一格一行，按行再按列排，键的顺序固定。agent 改一格只动一行，`edit_artifact` 的 `old_text` 好找，版本 diff 也好读。
+- 公式：
+  - 函数 97 个，约定列的都有，另外加了 SUMPRODUCT、ROUND 家族、文本、日期、查找、统计和信息函数，全表见 `SKILL.md`。
+  - 不支持 `INDIRECT`、`OFFSET`（引用在运行时才知道，依赖图就做不了增量）。也不支持命名范围、数组常量、动态数组溢出：`XLOOKUP` 返回多列时只取第一个。函数名不认识时报 `#NAME?`。
+  - 和 Excel 的细小差别：
+    - 公式写错了显示 `#ERROR!`（和 Google 表格一样），悬停能看到原因。
+    - 引用一个空格子显示空白，不显示 0（和 Google 表格一样）。
+    - `ROUND` 的位数可以省略。
+    - 范围的两角按行、列分别排好，`B3:$B$2` 写成 `B$2:$B3`。
+    - `#CYCLE!` 导出 XLSX 时缓存成 `#REF!`，因为 Excel 不认 `#CYCLE!`。
+  - 上限：99999 行、702 列（A–ZZ）、50 张表、10 万个格子。
+- 多人：
+  - liveDoc 的 `merge3` 按格子键合并，两人改不同的格子都会留下。
+  - 插删行列时，格子会整体改名（换地址）。如果有人正好同时改了被挪动的格子，他的改动会落在旧地址上，不会跟着挪。
+  - 排序同理。这些操作不常见，所以没做操作变换（OT）。
+- 剪切：剪切加粘贴等于“复制加粘贴，再清空原处”。挪走的公式里，相对引用会跟着平移；别的格子里指向原处的引用不会改指新位置（Excel 会）。
+- 导出：
+  - CSV 只导出当前表。导出的是算好的值，不是公式：数字不带格式，日期写成 ISO。文件开头带 BOM，这样 Excel 打开中文不乱码。
+  - XLSX 写出这些：值、公式（带算好的缓存值，打开时 Excel 会重算）、新函数的 `_xlfn.` 前缀、加粗、斜体、颜色、底色、对齐、换行、数字格式、列宽、行高、冻结、合并。
+- 验收里的录屏：
+  - 测试自己用 `browser.newContext` 建上下文（要两个人、要切语言和配色），所以录屏写在 `recordVideo` 里。
+  - Playwright 录屏需要它自带的 ffmpeg，这台机器没装，按要求也不下载。所以只在找到 ffmpeg 时才录，装上（`npx playwright install ffmpeg`）就录到 `test-results/m4-sheets/videos/`。
+
+**体积**：不算 `template/` 和 `kit.*`，共 265,384 字节（约 259 KB，gzip -9 后 81 KB）。分项如下，单位是字节：
+
+| 文件 | 大小 |
+|---|---:|
+| `app.js` | 83,826 |
+| `formula.js` | 52,466 |
+| `workbook.js` | 34,339 |
+| `grid.js` | 22,443 |
+| `sheets.css` | 15,419 |
+| `xlsx.js` | 15,183 |
+| `engine.js` | 12,122 |
+| `SKILL.md` | 12,007 |
+| `format.js` | 9,210 |
+| `schema.json` | 3,757 |
+| `fnhelp.js` | 3,540 |
+| 其余 | 1,072 |
+
+**性能（实测，Mac mini）**
+
+- 浏览器，大表（12,008 个格子，其中 2,000 个公式，含 200 个整列 `SUMIF`）：
+  - 从 iframe 开始导航到画好，145–229 ms（机器上同时跑着别的测试时偏高）。其中算全部公式约 30 ms，第一次画网格约 8 ms。
+  - 同时在 DOM 里的格子不到 800 个，只画看得见的。
+- Node，引擎（1 万个数加 2,000 个公式）：
+  - 加载并算完 34 ms。
+  - 改一个数，增量重算 12 ms（只重算受影响的 201 格）。
+  - 5 万个数加 1 万个公式，加载 0.3 s。
+  - 1 万层的链不爆栈。
+- 同一张 2,000 行的表：
+  - 序列化 12 ms，解析加校验 12 ms，文件 458 KB。
+  - 导出 XLSX 19 ms，得到 491 KB。
+
+**测试**
+
+- 单元测试在 `packages/type-kit/test/sheets-*.test.js`，共 5 个文件，分别是 formula、engine、format、workbook、xlsx。
+- e2e 是 `apps/web/e2e-artifacts/m4-sheets.spec.ts` 里的 7 个用例。
