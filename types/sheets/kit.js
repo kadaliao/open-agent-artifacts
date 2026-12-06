@@ -342,12 +342,12 @@ export async function liveDoc(content, opts) {
     get canRedo() {
       return redos.length > 0
     },
-    /** 在 data 的副本上改（fn 可以直接改 draft，也可以返回新值）。opts.group：同一组连续的改动（打字、拖动）撤销时算一步；
-     *  opts.flush：马上存，不等防抖（拖完、松手这类别人该尽快看到的改动） */
+    /** 在 data 的副本上改：fn 直接改 draft，返回值不管（箭头函数顺手返回了什么也不会把文档换掉；整个换掉用 replace）。
+     *  opts.group：同一组连续的改动（打字、拖动）撤销时算一步；opts.flush：马上存，不等防抖（拖完、松手这类别人该尽快看到的改动） */
     update(fn, o) {
       const draft = clone(data)
-      const r = fn(draft)
-      commit(r === undefined ? draft : r, { group: o?.group })
+      fn(draft)
+      commit(draft, { group: o?.group })
       if (o?.flush && content.editable) void flush()
     },
     replace(next, o) {

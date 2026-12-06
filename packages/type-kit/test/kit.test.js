@@ -153,6 +153,16 @@ describe('liveDoc', () => {
     expect(doc.data.elements[0].x).toBe(2)
   })
 
+  it('update 不管回调的返回值（d => d.x = 1 不会把文档换成 1）', async () => {
+    const f = fakeServer(board())
+    const doc = await liveDoc(f.cap, { path: 'p', debounce: 5000 })
+    doc.update((d) => (d.elements[0].x = 4))
+    doc.update((d) => d.elements.push({ id: 'z', x: 1 }))
+    expect(doc.data.elements.map((e) => e.x)).toEqual([4, 0, 1])
+    doc.replace({ ...doc.data, title: 'T' })
+    expect(doc.data.title).toBe('T')
+  })
+
   it('update 带 flush：马上存，不等防抖', async () => {
     const f = fakeServer(board())
     const doc = await liveDoc(f.cap, { path: 'p', debounce: 5000 })
