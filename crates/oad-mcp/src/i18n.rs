@@ -29,6 +29,8 @@ pub const INSTRUCTIONS: &str = "这是 Open Agent Docs：人和 Agent 一起写�
 - 数据库（表格）：db_create 建库，db_schema 改列，db_add 加行，db_update 改格子，db_query 按条件查。属性和值都写名字（“状态”: “进行中”），不用写编号。\n\
   库里的每一行也是一个页面：行的正文照样用 read_page / edit_page（page_id 就是行 id），read_page 读行时先列属性。\n\
 - 作品（artifact）是团队作品库里的网页（HTML 等一组文件，每次发布是一个新版本）：第一次写前先读 artifact_guide；publish_artifact 新建或发新版本，edit_artifact 小改，read_artifact 读。改的时候带上 base_version（最新版本号），冲突了就重读再改。\n\
+- 想让人先过目再生效时，edit_page / rewrite_page 带 mode: \"suggest\"：改动变成修订建议（read_page 里是 {++插入++}[^s:编号]、{--删除--}[^s:编号] 这样的 CriticMarkup），人接受了才算数。\n\
+- 写长文档可以先建骨架：每一节先放一行 <?pending 这一节要写什么?>（占位块，别人能看到你要写什么），再用 edit_page 的 replace 逐个换成正文。详见 artifact_guide(topic: \"docs\")。\n\
 - 写给人看的内容用页面原来的语言。";
 
 const INSTRUCTIONS_EN: &str = "This is Open Agent Docs: documents written together by people and agents.\n\
@@ -40,6 +42,8 @@ const INSTRUCTIONS_EN: &str = "This is Open Agent Docs: documents written togeth
 - Databases (tables): db_create creates one, db_schema changes columns, db_add adds rows, db_update changes cells, db_query queries by conditions. Write properties and values by name (\"Status\": \"In progress\"), not by id.\n\
   Every row of a database is also a page: read and edit a row's body with read_page / edit_page (page_id is the row id); read_page on a row lists its properties first.\n\
 - Artifacts are web pages in the team's library (a set of files such as HTML; every publish is a new version): read artifact_guide before writing your first one; publish_artifact creates one or publishes a new version, edit_artifact makes small changes, read_artifact reads it. Pass base_version (the latest version number) when changing one; on a conflict, read again and redo the change.\n\
+- When people should review a change before it takes effect, pass mode: \"suggest\" to edit_page / rewrite_page: the change becomes a suggestion (CriticMarkup such as {++inserted++}[^s:id] and {--deleted--}[^s:id] in read_page) and only counts once a person accepts it.\n\
+- For a long document you can lay out a skeleton first: put a line <?pending what this section will say?> for each section (a placeholder block, so others see what you are about to write), then replace them one by one with edit_page. See artifact_guide(topic: \"docs\").\n\
 - Write content meant for people in the page's original language.";
 
 pub static MCP: Table = &[
@@ -62,12 +66,12 @@ pub static MCP: Table = &[
         "Create a new page (optionally with a Markdown body). Returns page_id, the web link and base.",
     ),
     (
-        "按块改页面。ops 依次执行、一次提交（一步出错就都不改）：replace{block, markdown} 换掉一块（markdown 可以是多块）；insert_after{block, markdown} / insert_before{block, markdown} 插入；append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 ⟦⟧ 中的编号，只能是顶层块：改列表、表格里的一项就把整个列表 / 表格的新 Markdown 给出来。一定带上 read_page 给的 base。返回每一步涉及的块编号和新的 base（接着改就用新的）。",
-        "Edit a page block by block. ops run in order and commit together (if one step fails nothing changes): replace{block, markdown} replaces a block (markdown may be several blocks); insert_after{block, markdown} / insert_before{block, markdown} insert; append{markdown} adds at the end; delete{block} deletes. block is the id inside ⟦⟧ from read_page and must be a top-level block: to change one item of a list or table, give the new Markdown of the whole list / table. Always pass the base from read_page. Returns the block ids touched by each step and the new base (use it for further edits).",
+        "按块改页面。ops 依次执行、一次提交（一步出错就都不改）：replace{block, markdown} 换掉一块（markdown 可以是多块）；insert_after{block, markdown} / insert_before{block, markdown} 插入；append{markdown} 加到最后；delete{block} 删掉。block 是 read_page 里 ⟦⟧ 中的编号，只能是顶层块：改列表、表格里的一项就把整个列表 / 表格的新 Markdown 给出来。一定带上 read_page 给的 base。返回每一步涉及的块编号和新的 base（接着改就用新的）。mode: \"suggest\" 时改动写成修订建议（换掉的字划掉、新字标成插入，delete 只标删除），人在网页上接受了才生效，返回建议编号。",
+        "Edit a page block by block. ops run in order and commit together (if one step fails nothing changes): replace{block, markdown} replaces a block (markdown may be several blocks); insert_after{block, markdown} / insert_before{block, markdown} insert; append{markdown} adds at the end; delete{block} deletes. block is the id inside ⟦⟧ from read_page and must be a top-level block: to change one item of a list or table, give the new Markdown of the whole list / table. Always pass the base from read_page. Returns the block ids touched by each step and the new base (use it for further edits). With mode: \"suggest\" the change is written as a suggestion (replaced words struck through, new words marked as inserted, delete only marks the block as deleted) and takes effect once a person accepts it on the web; returns the suggestion id.",
     ),
     (
-        "整页换成新的 Markdown（大改时用；小改用 edit_page）。没变的块沿用编号，挂在上面的评论还在。带上 read_page 给的 base。可以顺便改标题。",
-        "Replace the whole page with new Markdown (for big rewrites; use edit_page for small changes). Unchanged blocks keep their ids and their comments stay attached. Pass the base from read_page. Can also change the title.",
+        "整页换成新的 Markdown（大改时用；小改用 edit_page）。没变的块沿用编号，挂在上面的评论还在。带上 read_page 给的 base。可以顺便改标题。mode: \"suggest\" 时按块对齐，把改动写成修订建议，返回建议编号。",
+        "Replace the whole page with new Markdown (for big rewrites; use edit_page for small changes). Unchanged blocks keep their ids and their comments stay attached. Pass the base from read_page. Can also change the title. With mode: \"suggest\" blocks are aligned and the changes are written as a suggestion; returns the suggestion id.",
     ),
     (
         "改页面的标题、图标，或者移动页面（parent_id 给 \"root\" 移到最外层；after 给 \"first\" 放同级最前）。",
@@ -188,6 +192,26 @@ pub static MCP: Table = &[
     (
         "整页的新正文（Markdown）。",
         "The new body of the whole page (Markdown).",
+    ),
+    (
+        "直接改，还是提修订建议。",
+        "Edit directly, or make a suggestion.",
+    ),
+    (
+        "edit（默认）直接改；suggest 把改动写成修订建议，人接受了才生效（同一块一次只能改一步）。",
+        "edit (default) changes the page directly; suggest writes the change as a suggestion that takes effect once a person accepts it (one step per block in a single call).",
+    ),
+    (
+        "edit（默认）直接改；suggest 按块对齐后把改动写成修订建议，人接受了才生效。",
+        "edit (default) changes the page directly; suggest aligns the blocks and writes the changes as a suggestion that takes effect once a person accepts it.",
+    ),
+    (
+        "这次的改动是修订建议，编号 {sid}（read_page 里显示成带 [^s:{sid}] 的 CriticMarkup）。人在网页上接受或拒绝，处理了会通知你。",
+        "This change is a suggestion with id {sid} (shown in read_page as CriticMarkup tagged [^s:{sid}]). A person accepts or rejects it on the web; you will be notified when they do.",
+    ),
+    (
+        "和现在的内容一样，没有提出建议。",
+        "Same as the current content; no suggestion was made.",
     ),
     ("顺便改标题。", "Also change the title."),
     (
@@ -535,8 +559,8 @@ pub static MCP: Table = &[
     ),
     // 作品：工具说明
     (
-        "作品（artifact，团队作品库里的网页）怎么写：页面要求、沙箱里不能用什么、能从哪些 CDN 加载、运行时 window.oaa、发布和改版的规则，带一个完整的例子。第一次写作品前先读。topic: \"capabilities\" 给出能力列表和 oaa.d.ts。",
-        "How to write artifacts (web pages in the team's library): page requirements, what doesn't work in the sandbox, which CDNs can be loaded, the window.oaa runtime, rules for publishing and revising, with a complete example. Read it before writing your first artifact. topic: \"capabilities\" gives the capability list and oaa.d.ts.",
+        "作品（artifact，团队作品库里的网页）怎么写：页面要求、沙箱里不能用什么、能从哪些 CDN 加载、运行时 window.oaa、发布和改版的规则，带一个完整的例子。第一次写作品前先读。topic: \"capabilities\" 给出能力列表和 oaa.d.ts；topic: \"docs\" 讲文档（页面）的建议模式和占位块。",
+        "How to write artifacts (web pages in the team's library): page requirements, what doesn't work in the sandbox, which CDNs can be loaded, the window.oaa runtime, rules for publishing and revising, with a complete example. Read it before writing your first artifact. topic: \"capabilities\" gives the capability list and oaa.d.ts; topic: \"docs\" covers suggest mode and placeholder blocks in documents (pages).",
     ),
     (
         "作品页面能用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。",
@@ -572,8 +596,8 @@ pub static MCP: Table = &[
     ),
     // 作品：参数说明
     (
-        "pages（默认）：怎么写页面；capabilities：能力列表和 oaa.d.ts。",
-        "pages (default): how to write pages; capabilities: the capability list and oaa.d.ts.",
+        "pages（默认）：怎么写作品页面；capabilities：能力列表和 oaa.d.ts；docs：文档的修订建议和占位块。",
+        "pages (default): how to write artifact pages; capabilities: the capability list and oaa.d.ts; docs: suggestions and placeholder blocks in documents.",
     ),
     (
         "能力名：user、state、comments、assets、downloads、db、room、databases、agent、sample。",
@@ -733,8 +757,8 @@ pub static MCP: Table = &[
         "Restored the artifact to v{v} (the new version is v{new})\nartifact_id: {id}\nversion: {new}",
     ),
     (
-        "topic 只能是 pages 或 capabilities",
-        "topic must be pages or capabilities",
+        "topic 只能是 pages、capabilities 或 docs",
+        "topic must be pages, capabilities or docs",
     ),
     (
         "不认识的能力 {name}，可用的有：{all}",

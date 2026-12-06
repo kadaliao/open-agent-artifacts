@@ -17,8 +17,10 @@ pub mod openapi;
 mod room;
 mod sample;
 mod share;
+mod suggestions;
 mod sync;
 pub mod tenant;
+mod transfer;
 mod trash;
 mod web;
 

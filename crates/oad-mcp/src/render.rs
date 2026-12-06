@@ -309,6 +309,18 @@ pub fn render_edit(
     s
 }
 
+/// 建议模式的结果：建议编号，或者没有改动。
+pub fn render_suggested(lang: Lang, sid: Option<&str>) -> String {
+    match sid {
+        Some(sid) => tr!(
+            lang,
+            "这次的改动是修订建议，编号 {sid}（read_page 里显示成带 [^s:{sid}] 的 CriticMarkup）。人在网页上接受或拒绝，处理了会通知你。",
+            sid = sid
+        ),
+        None => tr!(lang, "和现在的内容一样，没有提出建议。"),
+    }
+}
+
 pub fn render_threads(lang: Lang, page: &Page, threads: &[ThreadView], all: bool) -> String {
     let tt = title(lang, page);
     if threads.is_empty() {

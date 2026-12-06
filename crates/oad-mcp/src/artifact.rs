@@ -12,6 +12,8 @@ const PAGES_ZH: &str = include_str!("guide/pages.zh.md");
 const PAGES_EN: &str = include_str!("guide/pages.en.md");
 const CAPS_ZH: &str = include_str!("guide/capabilities.zh.md");
 const CAPS_EN: &str = include_str!("guide/capabilities.en.md");
+const DOCS_ZH: &str = include_str!("guide/docs.zh.md");
+const DOCS_EN: &str = include_str!("guide/docs.en.md");
 
 /// read_artifact 一次最多给多少字符。
 const READ_MAX_CHARS: usize = 60_000;
@@ -22,6 +24,8 @@ pub fn guide(lang: Lang, topic: &str) -> Option<&'static str> {
         ("pages", Lang::En) => PAGES_EN,
         ("capabilities", Lang::Zh) => CAPS_ZH,
         ("capabilities", Lang::En) => CAPS_EN,
+        ("docs", Lang::Zh) => DOCS_ZH,
+        ("docs", Lang::En) => DOCS_EN,
         _ => return None,
     })
 }
