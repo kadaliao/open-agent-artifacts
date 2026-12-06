@@ -44,12 +44,16 @@
 | --- | --- |
 | `name` | 点路径：`pages.versions.list`。前面是资源（可以嵌套），最后一段是方法。只有一段的（`search`）挂在客户端上 |
 | `unwrap` | 响应是 `{ <字段>: [...] }` 这样只包一层的：直接返回那个字段（`pages.list` 返回页面数组） |
-| `paginate` | 有 `next_cursor` 的列表：见 §6 翻页，字段是条目所在的数组 |
+| `paginate` | 有游标的列表：见 §6 翻页，字段是条目所在的数组 |
+| `next_cursor` | 和 `paginate` 一起用：响应里下一页游标的字段名，不写是 `next_cursor`（作品、作品的数据行是 `cursor`） |
 | `null_on_404` | 404 不算错，返回空（`pages.share.get` 没分享时返回 None / nil / `Option::None`） |
 | `sse` | 事件流（`workspace` 或 `agent`），见 §8 |
-| `upload` | 上传：`file`（multipart 的 `file` 字段）或 `csv`（`text/csv` 正文） |
+| `upload` | 上传：`file`（multipart 的 `file` 字段）、`csv`（`text/csv` 正文），或 `body`（请求体就是文件本身，类型由调用方给：作品的 zip / HTML、资源、导入的 Markdown / Word） |
 | `download` | 返回二进制（字节，Go 是 `io.ReadCloser`，Rust 是 `bytes::Bytes`） |
 | `js` | JS 客户端里这个接口的方法名（JS 保留现有的平铺写法，见 §12） |
+
+表的顶层另有 `any_json.fields`：`openapi.json` 里写成 `object`、其实可以是任意 JSON 的字段（`模型.字段`，现在是 `StateEntry.value`、`PutStateBody.value`），
+生成器把它们当任意 JSON（Python `Any`、Go `any`、Rust `serde_json::Value`）。服务器的 schema 改对以后删掉。
 
 ### 各语言怎么转名字
 
@@ -57,9 +61,12 @@
 | --- | --- | --- | --- | --- |
 | `pages.versions.list` | `client.pages.versions.list(...)` | `client.Pages.Versions.List(ctx, ...)` | `client.pages().versions().list(...)` | 看 `js` 字段（`versions`） |
 | `search` | `client.search(...)` | `client.Search(ctx, ...)` | `client.search(...)` | `search` |
+| `artifacts.state.set` | `client.artifacts.state.set(...)` | `client.Artifacts.State.Set(ctx, ...)` | `client.artifacts().state().set(...)` | `setArtifactState` |
+| `artifacts.import`（语言的关键字） | `client.artifacts.import_(...)` | `client.Artifacts.Import(ctx, ...)` | `client.artifacts().import(...)` | `importArtifact` |
 | 模型 `CreatePage` | `oad.CreatePage` | `oad.CreatePage` | `oad::types::CreatePage` | `Types.CreatePage` |
 
 Go 的缩写按 Go 习惯：`Id`→`ID`、`Url`→`URL`、`Csv`→`CSV`、`Html`→`HTML`、`Ws`→`WS`（`ImportCSV`、`ExportCSV`、`DownloadNamed`）。
+Python 的关键字做名字时在后面加 `_`（`import_`）；路径参数和请求体字段同名时，Python 的路径参数改叫 `<资源>_id`（`artifacts.rows.insert(artifact_id, collection, data=, id=)`）。
 
 ## 3. 客户端
 
@@ -127,16 +134,24 @@ u.pages.list(u.default_workspace())
   - 停止条件和 JS 的 `paginate` 一样：`next_cursor` 是空、这页没有条目、或者游标没变。
 - **上传**：Python `files.upload(ws, file)`，`file` 是 bytes、路径（`pathlib.Path`）或者 `(文件名, bytes | 文件对象, 类型)`；Go `Upload(ctx, ws, name string, r io.Reader)`；
   Rust `upload(ws, name, bytes)`。`databases.import_csv(ws, csv_text_or_bytes, title=..., parent_id=...)`。
+  `upload: body`（请求体就是文件）：Python `content`（bytes、文字、路径、打开的文件）加可选的 `content_type`（不给按路径的扩展名猜，给的是路径时 `filename` / `name` 查询参数也用文件名）；
+  Go `body io.Reader, contentType string`（空字符串是 `application/octet-stream`）；Rust `data` 加链式的 `.content_type(..)`；JS 收 `Blob | ArrayBuffer | Uint8Array | string`。
+- **把目录发布成作品**：`publish_dir`（Python `oad.publish_dir(client, dir, ...)` / `publish_dir_async`，Go `client.PublishDir(ctx, dir, PublishDirParams)`，
+  Rust `client.publish_dir(dir, PublishDirOptions)`，JS `publishDir(client, dir, o)`（`@open-agent-docs/client` 的 Node 入口）），四种语言行为一样：
+  跳过 `.` 开头的文件和目录、符号链接；html、css、js、json、svg、md……按 UTF-8 文本发（不是 UTF-8 的按二进制），别的按 base64；
+  单个文件超过上限（默认 100 MB）时不发请求，报“文件太大”（带路径、大小、上限）；不给作品 id 就新建（可给 `type`、`title`、`parent_id`、工作区、`label`、`capabilities`）；
+  给了就带 `base_version` 发新版本（默认 `mode: replace`），冲突时 409 `version_conflict` 的 `details.live_version` 是最新版本号；返回发布后的作品。
 
 ## 7. 错误
 
 | 情况 | Python | Go | Rust |
 | --- | --- | --- | --- |
-| 服务器回了错误 | `oad.APIError(status, code, message, request_id?, retry_after?)` 和子类 `BadRequestError`(400) `AuthenticationError`(401) `PermissionDeniedError`(403) `NotFoundError`(404) `ConflictError`(409) `GoneError`(410) `TooLargeError`(413) `RateLimitError`(429) `BadGatewayError`(502) `InternalServerError`(≥500) | `*oad.APIError{StatusCode, Code, Message, RetryAfter}`；`errors.Is(err, oad.ErrNotFound)` 等哨兵（`ErrBadRequest` `ErrUnauthorized` `ErrForbidden` `ErrNotFound` `ErrConflict` `ErrGone` `ErrTooLarge` `ErrRateLimited` `ErrServer`） | `oad::Error::Api(ApiError { status, code, message, retry_after })`，`err.is_not_found()` 等 |
+| 服务器回了错误 | `oad.APIError(status, code, message, request_id?, retry_after?, details)` 和子类 `BadRequestError`(400) `AuthenticationError`(401) `PermissionDeniedError`(403) `NotFoundError`(404) `ConflictError`(409) `GoneError`(410) `TooLargeError`(413) `RateLimitError`(429) `BadGatewayError`(502) `InternalServerError`(≥500) | `*oad.APIError{StatusCode, Code, Message, RetryAfter, Details}`（`Detail(key, &v)` 解一个字段）；`errors.Is(err, oad.ErrNotFound)` 等哨兵（`ErrBadRequest` `ErrUnauthorized` `ErrForbidden` `ErrNotFound` `ErrConflict` `ErrGone` `ErrTooLarge` `ErrRateLimited` `ErrServer`） | `oad::Error::Api(ApiError { status, code, message, retry_after, details })`，`err.is_not_found()` 等，`e.detail::<T>(key)` |
 | 连不上、超时 | `oad.APIConnectionError`、`oad.APITimeoutError` | 包住原错误，`errors.Is(err, context.DeadlineExceeded)` 能用 | `Error::Connection`、`Error::Timeout` |
 | 配置错误、webhook 验签失败 | `oad.OADError` 的子类（`WebhookVerificationError(kind)`） | `oad.ErrWebhookSignature` 等 | `Error::Config`、`Error::Webhook(kind)` |
 
 `code` 取响应 `{ "error": { "code", "message" } }`，不是 JSON 时是 `http_<状态码>`。所有错误的基类 Python 是 `oad.OADError`。
+`details` 是整个 `error` 对象（JS 的 `ApiError.details` 也是）：作品发版本冲突（409 `version_conflict`）有 `live_version`，共享状态修订号对不上（409 `rev_conflict`）有 `current`（`StateEntry`）。
 
 ## 8. 事件流
 
@@ -241,6 +256,10 @@ Python `sdks/python/tests/conformance/`（pytest），Go `go test ./... -run Con
 | S13 | HTML | `content.get(id, format="html").html` 含 `<h1`、不含 `<script` |
 | S14 | 重试（本地假服务器，不用二进制） | 先回 429 + `Retry-After: 1` 再回 200 → 成功且等了 ≥ 1 秒；`max_retries=0` → RateLimit 错误，`retry_after == 1` |
 | S15 | 文件 | `files.upload(ws, b"hello", "a.txt")` 后 `files.download(id)` 字节一样 |
+| S16 | 作品：建一个（index.html 里有“第一版”），`artifacts.edit(id, base_version=1, edits=[{old_text: "第一版", new_text: "第二版"}])` | 新版本 seq 是 2；`files.get` 的 index.html 含“第二版”；`versions.list` 是 [2, 1]；再用 `base_version=1` 改 → 409 `version_conflict`，`details.live_version == 2` |
+| S17 | 共享状态：声明 `state` 的作品，`state.set(id, "votes/alice", value={choice: "A"}, if_rev=0)` | rev 1；再 `if_rev=0` → 409 `rev_conflict`，`details.current` 的 rev 1、value 是原来的；`if_rev=1` 成功（rev 2）；值可以是数字（`3`）；没有的键 `state.get` 是空；`state.list(prefix="votes/")` 只有那一条 |
+| S18 | 从类型建：`types.list(ws)` 里有 `checklist`，`artifacts.create(ws, type="checklist", title="上线清单")` | `type_id == "checklist"`、标题对；`files.list` 的文件都在 `content/` 下 |
+| S19 | `publish_dir`：目录里 index.html、js/app.js、logo.png（二进制）、`.env`、`.git/config` | 新建的作品标题取 `<title>`，文件只有那三个、内容一样；改 index.html、删 js/ 后带 `base_version=1` 发 → 版本 2、文件剩两个；再用 1 发 → 冲突，`live_version == 2`；只有 `content/checklist.json` 的目录给 `type="checklist"`、`title` 新建成类型作品；上限给 10 字节 → “文件太大”，路径是 index.html，没发请求 |
 
 ## 15. 发布（W-REL）
 
@@ -270,6 +289,9 @@ Python `sdks/python/tests/conformance/`（pytest），Go `go test ./... -run Con
 - **JS**：错误按函数判断（`isNotFound(e)`），不用子类；`@open-agent-docs/elements` 是一个入口文件加按需加载的块（全部打进一个文件会有几 MB）。
 - **只读 HTML 和嵌入里的文件地址带签名**（`OAD_SIGNED_URL_TTL`，默认 24 小时）：不登录也能打开。宿主缓存 HTML 不能超过有效期；拿到 HTML 的人在有效期内都能打开文件。文档里要写明。
 - **CORS**：`OAD_ALLOWED_ORIGINS`（加上 `OAD_PUBLIC_URL`）里的 origin 可以跨域直接调 `/api`，Web Component 不用宿主转发。
+- **作品接口（M5）**：`openapi.json` 里一批查询参数被标成了 `in: path`（服务器的 `IntoParams` 没写 `parameter_in = Query`，比如 `artifacts.files.list` 的 `version`、
+  `artifacts.list` 的 `sort` / `type` / `q` / `cursor` / `limit`）。生成器把“路径模板里没有的 path 参数”当可选的查询参数，服务器改对以后生成的代码不变。
+  `types.install` 只有 JS 能直接传 zip（`installType(ws, blob)`），Python / Go / Rust 走 `{ url }`（请求体在文档里只声明了 JSON）。
 
 ## 17. 文档
 

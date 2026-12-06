@@ -201,7 +201,7 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
 
 <!-- operations:start -->
 <!-- 由 node sdks/gen-docs.mjs 从 sdks/operations.json 生成，不要手改 -->
-83 个接口。Go 的方法第一个参数是 `ctx`；Rust 的要 `.await`；翻页的接口 Go 另有 `ListAll`、Rust 另有 `list_all`、JS 另有 `each*`。
+119 个接口。Go 的方法第一个参数是 `ctx`；Rust 的要 `.await`；翻页的接口 Go 另有 `ListAll`、Rust 另有 `list_all`、JS 另有 `each*`。
 
 | 点路径 | Python | Go | Rust | JS | HTTP |
 | --- | --- | --- | --- | --- | --- |
@@ -245,6 +245,12 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
 | `pages.versions.get` | `client.pages.versions.get()` | `client.Pages.Versions.Get()` | `client.pages().versions().get()` | `client.version()` | `GET /pages/{id}/versions/{v}` |
 | `pages.versions.diff` | `client.pages.versions.diff()` | `client.Pages.Versions.Diff()` | `client.pages().versions().diff()` | `client.versionDiff()` | `GET /pages/{id}/versions/{v}/diff` |
 | `pages.versions.restore` | `client.pages.versions.restore()` | `client.Pages.Versions.Restore()` | `client.pages().versions().restore()` | `client.restoreVersion()` | `POST /pages/{id}/versions/{v}/restore` |
+| `pages.suggestions.list` | `client.pages.suggestions.list()` | `client.Pages.Suggestions.List()` | `client.pages().suggestions().list()` | `client.suggestions()` | `GET /pages/{id}/suggestions` |
+| `pages.suggestions.accept` | `client.pages.suggestions.accept()` | `client.Pages.Suggestions.Accept()` | `client.pages().suggestions().accept()` | `client.acceptSuggestion()` | `POST /pages/{id}/suggestions/{sid}/accept` |
+| `pages.suggestions.reject` | `client.pages.suggestions.reject()` | `client.Pages.Suggestions.Reject()` | `client.pages().suggestions().reject()` | `client.rejectSuggestion()` | `POST /pages/{id}/suggestions/{sid}/reject` |
+| `pages.suggestions.resolve` | `client.pages.suggestions.resolve()` | `client.Pages.Suggestions.Resolve()` | `client.pages().suggestions().resolve()` | `client.resolveSuggestions()` | `POST /pages/{id}/suggestions/resolve` |
+| `pages.export` (下载) | `client.pages.export()` | `client.Pages.Export()` | `client.pages().export()` | `client.exportPage()` | `GET /pages/{id}/export` |
+| `pages.import` (上传) | `client.pages.import_()` | `client.Pages.Import()` | `client.pages().import()` | `client.importPage()` | `POST /workspaces/{ws}/import` |
 | `threads.list` | `client.threads.list()` | `client.Threads.List()` | `client.threads().list()` | `client.threads()` | `GET /pages/{id}/comments` |
 | `threads.create` | `client.threads.create()` | `client.Threads.Create()` | `client.threads().create()` | `client.createThread()` | `POST /pages/{id}/comments` |
 | `threads.update` | `client.threads.update()` | `client.Threads.Update()` | `client.threads().update()` | `client.resolveThread()` | `PATCH /threads/{id}` |
@@ -288,4 +294,34 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
 | `agent.notifications.list` (翻页) | `client.agent.notifications.list()` | `client.Agent.Notifications.List()` | `client.agent().notifications().list()` | `client.agentNotifications()` | `GET /agent/notifications` |
 | `agent.notifications.ack` | `client.agent.notifications.ack()` | `client.Agent.Notifications.Ack()` | `client.agent().notifications().ack()` | `client.ackAgentNotifications()` | `POST /agent/notifications/ack` |
 | `agent.notifications.stream` (事件流) | `client.agent.notifications.stream()` | `client.Agent.Notifications.Stream()` | `client.agent().notifications().stream()` | `client.agentEvents()` | `GET /agent/notifications/stream` |
+| `artifacts.list` (翻页) | `client.artifacts.list()` | `client.Artifacts.List()` | `client.artifacts().list()` | `client.artifacts()` | `GET /workspaces/{ws}/artifacts` |
+| `artifacts.create` | `client.artifacts.create()` | `client.Artifacts.Create()` | `client.artifacts().create()` | `client.createArtifact()` | `POST /workspaces/{ws}/artifacts` |
+| `artifacts.import` (上传) | `client.artifacts.import_()` | `client.Artifacts.Import()` | `client.artifacts().import()` | `client.importArtifact()` | `POST /workspaces/{ws}/artifacts/import` |
+| `artifacts.get` | `client.artifacts.get()` | `client.Artifacts.Get()` | `client.artifacts().get()` | `client.artifact()` | `GET /artifacts/{id}` |
+| `artifacts.publish` | `client.artifacts.publish()` | `client.Artifacts.Publish()` | `client.artifacts().publish()` | `client.publishArtifact()` | `POST /artifacts/{id}/versions` |
+| `artifacts.edit` | `client.artifacts.edit()` | `client.Artifacts.Edit()` | `client.artifacts().edit()` | `client.editArtifact()` | `POST /artifacts/{id}/edit` |
+| `artifacts.declare_capabilities` | `client.artifacts.declare_capabilities()` | `client.Artifacts.DeclareCapabilities()` | `client.artifacts().declare_capabilities()` | `client.declareCapabilities()` | `PUT /artifacts/{id}/capabilities` |
+| `artifacts.ticket` | `client.artifacts.ticket()` | `client.Artifacts.Ticket()` | `client.artifacts().ticket()` | `client.artifactTicket()` | `GET /artifacts/{id}/ticket` |
+| `artifacts.archive` (下载) | `client.artifacts.archive()` | `client.Artifacts.Archive()` | `client.artifacts().archive()` | `client.artifactArchive()` | `GET /artifacts/{id}/archive.zip` |
+| `artifacts.versions.list` | `client.artifacts.versions.list()` | `client.Artifacts.Versions.List()` | `client.artifacts().versions().list()` | `client.artifactVersions()` | `GET /artifacts/{id}/versions` |
+| `artifacts.versions.get` | `client.artifacts.versions.get()` | `client.Artifacts.Versions.Get()` | `client.artifacts().versions().get()` | `client.artifactVersion()` | `GET /artifacts/{id}/versions/{seq}` |
+| `artifacts.versions.restore` | `client.artifacts.versions.restore()` | `client.Artifacts.Versions.Restore()` | `client.artifacts().versions().restore()` | `client.restoreArtifactVersion()` | `POST /artifacts/{id}/versions/{seq}/restore` |
+| `artifacts.files.list` | `client.artifacts.files.list()` | `client.Artifacts.Files.List()` | `client.artifacts().files().list()` | `client.artifactFiles()` | `GET /artifacts/{id}/files` |
+| `artifacts.files.get` (下载) | `client.artifacts.files.get()` | `client.Artifacts.Files.Get()` | `client.artifacts().files().get()` | `client.artifactFile()` | `GET /artifacts/{id}/files/{path}` |
+| `artifacts.state.list` | `client.artifacts.state.list()` | `client.Artifacts.State.List()` | `client.artifacts().state().list()` | `client.artifactState()` | `GET /artifacts/{id}/state` |
+| `artifacts.state.get` | `client.artifacts.state.get()` | `client.Artifacts.State.Get()` | `client.artifacts().state().get()` | `client.getArtifactState()` | `GET /artifacts/{id}/state/{key}` |
+| `artifacts.state.set` | `client.artifacts.state.set()` | `client.Artifacts.State.Set()` | `client.artifacts().state().set()` | `client.setArtifactState()` | `PUT /artifacts/{id}/state/{key}` |
+| `artifacts.state.delete` | `client.artifacts.state.delete()` | `client.Artifacts.State.Delete()` | `client.artifacts().state().delete()` | `client.deleteArtifactState()` | `DELETE /artifacts/{id}/state/{key}` |
+| `artifacts.assets.upload` (上传) | `client.artifacts.assets.upload()` | `client.Artifacts.Assets.Upload()` | `client.artifacts().assets().upload()` | `client.uploadArtifactAsset()` | `POST /artifacts/{id}/assets` |
+| `artifacts.rows.list` (翻页) | `client.artifacts.rows.list()` | `client.Artifacts.Rows.List()` | `client.artifacts().rows().list()` | `client.artifactRows()` | `GET /artifacts/{id}/db/{collection}` |
+| `artifacts.rows.get` | `client.artifacts.rows.get()` | `client.Artifacts.Rows.Get()` | `client.artifacts().rows().get()` | `client.artifactRow()` | `GET /artifacts/{id}/db/{collection}/{row}` |
+| `artifacts.rows.insert` | `client.artifacts.rows.insert()` | `client.Artifacts.Rows.Insert()` | `client.artifacts().rows().insert()` | `client.insertArtifactRow()` | `POST /artifacts/{id}/db/{collection}` |
+| `artifacts.rows.update` | `client.artifacts.rows.update()` | `client.Artifacts.Rows.Update()` | `client.artifacts().rows().update()` | `client.updateArtifactRow()` | `PATCH /artifacts/{id}/db/{collection}/{row}` |
+| `artifacts.rows.replace` | `client.artifacts.rows.replace()` | `client.Artifacts.Rows.Replace()` | `client.artifacts().rows().replace()` | `client.replaceArtifactRow()` | `PUT /artifacts/{id}/db/{collection}/{row}` |
+| `artifacts.rows.delete` | `client.artifacts.rows.delete()` | `client.Artifacts.Rows.Delete()` | `client.artifacts().rows().delete()` | `client.deleteArtifactRow()` | `DELETE /artifacts/{id}/db/{collection}/{row}` |
+| `types.list` | `client.types.list()` | `client.Types.List()` | `client.types().list()` | `client.types()` | `GET /workspaces/{ws}/types` |
+| `types.get` | `client.types.get()` | `client.Types.Get()` | `client.types().get()` | `client.getType()` | `GET /workspaces/{ws}/types/{id}` |
+| `types.file` (下载) | `client.types.file()` | `client.Types.File()` | `client.types().file()` | `client.typeFile()` | `GET /workspaces/{ws}/types/{id}/files/{path}` |
+| `types.install` | `client.types.install()` | `client.Types.Install()` | `client.types().install()` | `client.installType()` | `POST /workspaces/{ws}/types` |
+| `types.uninstall` | `client.types.uninstall()` | `client.Types.Uninstall()` | `client.types().uninstall()` | `client.uninstallType()` | `DELETE /workspaces/{ws}/types/{id}` |
 <!-- operations:end -->

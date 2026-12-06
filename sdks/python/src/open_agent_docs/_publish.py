@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import base64
 import os
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 from ._errors import OADError
 from ._generated.models import ArtifactView
@@ -90,7 +90,7 @@ def _args(
     title: Optional[str],
     parent_id: Optional[str],
     label: Optional[str],
-    capabilities: Optional[Union[Mapping[str, Any], Sequence[str]]],
+    capabilities: Optional[Mapping[str, Any]],
 ) -> Dict[str, Any]:
     if not files:
         raise OADError(f"{path} 里没有要发布的文件（. 开头的不算）")
@@ -112,7 +112,7 @@ def publish_dir(
     title: Optional[str] = None,
     parent_id: Optional[str] = None,
     label: Optional[str] = None,
-    capabilities: Optional[Union[Mapping[str, Any], Sequence[str]]] = None,
+    capabilities: Optional[Mapping[str, Any]] = None,
     mode: str = "replace",
     max_file_size: int = DEFAULT_MAX_FILE_SIZE,
 ) -> ArtifactView:
@@ -139,7 +139,7 @@ async def publish_dir_async(
     title: Optional[str] = None,
     parent_id: Optional[str] = None,
     label: Optional[str] = None,
-    capabilities: Optional[Union[Mapping[str, Any], Sequence[str]]] = None,
+    capabilities: Optional[Mapping[str, Any]] = None,
     mode: str = "replace",
     max_file_size: int = DEFAULT_MAX_FILE_SIZE,
 ) -> ArtifactView:

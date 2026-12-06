@@ -18,13 +18,19 @@ for (const [path, item] of Object.entries(spec.paths))
 const ACRONYMS = { id: 'ID', ids: 'IDs', url: 'URL', csv: 'CSV', html: 'HTML', ws: 'WS', jwt: 'JWT' }
 const pascal = (s) => s.split('_').map((w) => ACRONYMS[w] ?? w[0].toUpperCase() + w.slice(1)).join('')
 
+// Python 的关键字做名字时生成器在后面加 _（artifacts.import → import_）
+const PY_KEYWORDS = new Set(
+  'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield'.split(' '),
+)
+const pyName = (s) => (PY_KEYWORDS.has(s) ? s + '_' : s)
+
 const errors = []
 const rows = []
 for (const [id, e] of Object.entries(table.operations)) {
   const parts = e.name.split('.')
   const method = parts.at(-1)
   const res = parts.slice(0, -1)
-  const py = `client.${e.name}()`
+  const py = `client.${parts.map(pyName).join('.')}()`
   const goRes = res.map(pascal)
   const go = `client.${[...goRes, pascal(method)].join('.')}()`
   if (res.length) {
