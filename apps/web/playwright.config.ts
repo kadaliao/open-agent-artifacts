@@ -1,8 +1,9 @@
 // 端到端测试：默认自己起一个真服务器（cargo run -p oad-bin -- serve，OAD_AUTH=none，临时数据目录），网页用 apps/web/dist。
 // 先 `pnpm --filter @open-agent-docs/web build`。已经有服务器在跑：OAD_URL=http://127.0.0.1:8848 pnpm e2e。
 // 有编好的二进制：OAD_BIN=/path/to/open-agent-docs，省掉 cargo run。
-import { defineConfig, devices } from '@playwright/test'
-import { mkdtempSync } from 'node:fs'
+// 本机没装 Playwright 自带的 Chromium 时用系统的 Chrome（OAA_E2E_CHANNEL 可以指定）。
+import { chromium, defineConfig, devices } from '@playwright/test'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +13,14 @@ const external = process.env.OAD_URL
 const baseURL = external ?? `http://127.0.0.1:${port}`
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const bin = process.env.OAD_BIN ? `"${process.env.OAD_BIN}"` : 'cargo run -q -p oad-bin --'
+const bundled = (() => {
+  try {
+    return existsSync(chromium.executablePath())
+  } catch {
+    return false
+  }
+})()
+const channel = process.env.OAA_E2E_CHANNEL || (bundled ? undefined : 'chrome')
 
 export default defineConfig({
   testDir: './e2e',
@@ -22,6 +31,7 @@ export default defineConfig({
   use: {
     baseURL,
     ...devices['Desktop Chrome'],
+    ...(channel ? { channel } : {}),
     viewport: { width: 1320, height: 900 },
     headless: true,
     // service worker 默认关掉（它发的请求 Playwright 拦不到）；测离线的那个测试自己打开
