@@ -1,0 +1,14 @@
+{
+  "id": "dashboard",
+  "version": "1.0.0",
+  "name": { "zh": "数据看板", "en": "Dashboard" },
+  "description": {
+    "zh": "数字和图表，来自工作区数据库、作品自己的数据或写明出处的数，每个数字点开能看到来源",
+    "en": "Numbers and charts from workspace databases, the artifact's own data or cited figures; every number shows where it comes from"
+  },
+  "icon": "dashboard",
+  "entry": "index.html",
+  "content": { "root": "content/", "index": "content/dashboard.json", "template": "template/", "schema": "schema.json" },
+  "capabilities": { "content": {}, "databases": {}, "db": {}, "user": {}, "downloads": {} },
+  "runtime": "1"
+}

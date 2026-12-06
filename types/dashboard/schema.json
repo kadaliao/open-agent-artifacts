@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dashboard",
+  "description": "content/dashboard.json of a dashboard artifact: a title and a list of widgets laid out on a 12-column grid. Every widget except text has a source: a workspace database, a collection of the artifact's own data, or numbers written in `data` with a `cite`.",
+  "type": "object",
+  "required": ["title", "widgets"],
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "maxLength": 200 },
+    "subtitle": { "type": "string", "maxLength": 300 },
+    "widgets": { "type": "array", "maxItems": 60, "items": { "$ref": "#/$defs/widget" } }
+  },
+  "$defs": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "widget": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "kind": { "enum": ["kpi", "bar", "line", "area", "donut", "table", "text"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "w": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "source": { "$ref": "#/$defs/source" },
+        "data": { "$ref": "#/$defs/data" },
+        "cite": { "$ref": "#/$defs/cite" },
+        "value": { "$ref": "#/$defs/value" },
+        "groupBy": { "$ref": "#/$defs/name" },
+        "bucket": { "enum": ["day", "week", "month"] },
+        "series": { "$ref": "#/$defs/name" },
+        "stack": { "type": "boolean" },
+        "orient": { "enum": ["horizontal", "vertical"] },
+        "sort": { "enum": ["value-desc", "value-asc", "label-asc", "label-desc"] },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "other": { "type": "boolean" },
+        "format": { "$ref": "#/$defs/format" },
+        "compare": { "$ref": "#/$defs/compare" },
+        "target": {
+          "type": "object",
+          "required": ["value"],
+          "additionalProperties": false,
+          "properties": { "value": { "type": "number" }, "label": { "type": "string", "maxLength": 60 } }
+        },
+        "trend": {
+          "type": "object",
+          "required": ["groupBy"],
+          "additionalProperties": false,
+          "properties": {
+            "groupBy": { "$ref": "#/$defs/name" },
+            "bucket": { "enum": ["day", "week", "month"] },
+            "points": { "type": "integer", "minimum": 2, "maximum": 60 }
+          }
+        },
+        "columns": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/name" } },
+        "text": { "type": "string", "minLength": 1, "maxLength": 10000 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "text" } } },
+          "then": { "required": ["text"] },
+          "else": {
+            "oneOf": [
+              { "required": ["source"], "not": { "required": ["data"] } },
+              { "required": ["data", "cite"], "not": { "required": ["source"] } }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["bar", "line", "area", "donut"] } }, "required": ["source"] },
+          "then": { "required": ["groupBy"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "kpi" } }, "required": ["data"] },
+          "then": { "properties": { "data": { "required": ["value"] } } }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["bar", "line", "area", "donut"] } }, "required": ["data"] },
+          "then": { "properties": { "data": { "required": ["labels", "series"] } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "table" } }, "required": ["data"] },
+          "then": { "properties": { "data": { "required": ["columns", "rows"] } } }
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "database": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "collection": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "view": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "filter": { "$ref": "#/$defs/filter" },
+        "sort": {
+          "anyOf": [
+            { "$ref": "#/$defs/sortItem" },
+            { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/sortItem" } }
+          ]
+        }
+      },
+      "oneOf": [{ "required": ["database"] }, { "required": ["collection"] }]
+    },
+    "sortItem": {
+      "type": "object",
+      "required": ["prop"],
+      "additionalProperties": false,
+      "properties": { "prop": { "$ref": "#/$defs/name" }, "dir": { "enum": ["asc", "desc"] } }
+    },
+    "filter": {
+      "type": "object",
+      "anyOf": [{ "$ref": "#/$defs/filterGroup" }, { "$ref": "#/$defs/filterItem" }]
+    },
+    "filterGroup": {
+      "type": "object",
+      "required": ["items"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "enum": ["and", "or"] },
+        "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/filter" } }
+      }
+    },
+    "filterItem": {
+      "type": "object",
+      "required": ["prop", "cond"],
+      "additionalProperties": false,
+      "properties": {
+        "prop": { "$ref": "#/$defs/name" },
+        "cond": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "value": {}
+      }
+    },
+    "value": {
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "enum": ["count", "sum", "avg", "min", "max", "distinct", "share"] },
+        "prop": { "$ref": "#/$defs/name" },
+        "where": { "$ref": "#/$defs/filter" }
+      },
+      "allOf": [
+        { "if": { "properties": { "op": { "enum": ["sum", "avg", "min", "max"] } } }, "then": { "required": ["prop"] } },
+        { "if": { "properties": { "op": { "const": "share" } } }, "then": { "required": ["where"] } }
+      ]
+    },
+    "cite": {
+      "type": "object",
+      "required": ["text"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "url": { "type": "string", "pattern": "^https?://", "maxLength": 2000 }
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": ["number", "null"] },
+        "trend": { "type": "array", "maxItems": 60, "items": { "type": ["number", "null"] } },
+        "labels": { "type": "array", "maxItems": 400, "items": { "type": ["string", "number"] } },
+        "series": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["values"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "maxLength": 100 },
+              "values": { "type": "array", "maxItems": 400, "items": { "type": ["number", "null"] } }
+            }
+          }
+        },
+        "columns": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "type": "string", "maxLength": 100 } },
+        "rows": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "type": "array", "maxItems": 12, "items": { "type": ["string", "number", "boolean", "null"] } }
+        }
+      }
+    },
+    "format": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "style": { "enum": ["number", "currency", "percent"] },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "decimals": { "type": "integer", "minimum": 0, "maximum": 6 },
+        "compact": { "type": "boolean" },
+        "prefix": { "type": "string", "maxLength": 8 },
+        "suffix": { "type": "string", "maxLength": 16 }
+      }
+    },
+    "compare": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string", "maxLength": 60 },
+        "good": { "enum": ["up", "down"] },
+        "source": { "$ref": "#/$defs/source" },
+        "value": { "$ref": "#/$defs/value" },
+        "data": {
+          "type": "object",
+          "required": ["value"],
+          "additionalProperties": false,
+          "properties": { "value": { "type": "number" } }
+        },
+        "cite": { "$ref": "#/$defs/cite" }
+      },
+      "oneOf": [{ "required": ["source"] }, { "required": ["data"] }]
+    }
+  }
+}

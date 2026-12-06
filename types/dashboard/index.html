@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard</title>
+  <!-- 数据看板类型的页面：不引用任何外部资源（离线可用），系统字体，图表自己用 SVG 画。脚本见 app.js。 -->
+  <link rel="stylesheet" href="kit.css">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <div id="app" class="dash" aria-busy="true">
+    <header class="dash-head">
+      <div class="dash-titles">
+        <h1 id="title" class="dash-title"></h1>
+        <p id="subtitle" class="dash-sub"></p>
+      </div>
+      <div class="dash-side">
+        <span id="updated" class="updated" aria-live="off"></span>
+        <div id="tools" class="tools" data-noexport></div>
+      </div>
+    </header>
+    <main id="grid" class="grid"></main>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
