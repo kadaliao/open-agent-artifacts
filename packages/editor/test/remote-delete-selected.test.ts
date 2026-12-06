@@ -1,13 +1,27 @@
 // 本地选中了一个原子块（占位块、分割线……），别人（agent）把它删了：编辑器要跟上，不能停在旧内容上。
 // y-prosemirror 1.3.7 恢复节点选区时，原位置已经没有节点会抛错（NodeSelection.create 读 null.nodeSize），
 // 这次远端改动就没进编辑器；之后本地随便一个事务都会把编辑器里的旧内容写回 Y 文档，盖掉别人的改动。
-// 修在 patches/y-prosemirror@1.3.7.patch。
-import { Editor } from '@tiptap/core'
+// 修在 patches/y-prosemirror@1.3.7.patch。npm 上的 y-prosemirror 是原版，所以发布的包把打过补丁的 y-prosemirror 打进
+// dist（vite.config.ts）：同样的用例对源码跑一遍，dist 在的话对 dist 再跑一遍（用这个包的人拿到的就是 dist）。
+import { type AnyExtension, Editor, type Extension } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
-import { afterEach, describe, expect, it } from 'vitest'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { OadCollaboration } from '../src/extensions/collaboration'
-import { schemaExtensions } from '../src/schema'
+import { OadCollaboration as srcCollaboration } from '../src/extensions/collaboration'
+import { schemaExtensions as srcSchema } from '../src/schema'
+
+type Impl = { OadCollaboration: typeof srcCollaboration; schemaExtensions: () => AnyExtension[] }
+const distEntry = resolve(__dirname, '../dist/index.js')
+const impls: [string, () => Promise<Impl>][] = [
+  ['源码', async () => ({ OadCollaboration: srcCollaboration, schemaExtensions: srcSchema })],
+]
+if (existsSync(distEntry)) impls.push(['dist', async () => (await import(/* @vite-ignore */ pathToFileURL(distEntry).href)) as Impl])
+
+let impl: Impl
+const collab = (fragment: Y.XmlFragment): Extension => impl.OadCollaboration.configure({ fragment }) as Extension
 
 const editors: Editor[] = []
 afterEach(() => editors.splice(0).forEach((e) => e.destroy()))
@@ -44,7 +58,7 @@ function setup(kind: 'pending' | 'horizontalRule') {
   client.on('update', (u: Uint8Array, origin: unknown) => origin !== 'server' && Y.applyUpdate(server, u, 'client'))
   const editor = new Editor({
     element: document.createElement('div'),
-    extensions: [...schemaExtensions(), OadCollaboration.configure({ fragment: client.getXmlFragment('default') })],
+    extensions: [...impl.schemaExtensions(), collab(client.getXmlFragment('default'))],
   })
   editors.push(editor)
   return { server, frag, editor }
@@ -63,7 +77,11 @@ function selectLast(editor: Editor, kind: string) {
   expect(editor.state.selection).toBeInstanceOf(NodeSelection)
 }
 
-describe('选中的原子块被别人删了', () => {
+for (const [label, load] of impls) describe(`选中的原子块被别人删了（${label}）`, () => {
+  beforeAll(async () => {
+    impl = await load()
+  })
+
   for (const kind of ['pending', 'horizontalRule'] as const) {
     it(`${kind}：编辑器跟上远端，之后本地的事务不会把旧内容写回去`, () => {
       const { server, frag, editor } = setup(kind)
@@ -96,7 +114,7 @@ describe('选中的原子块被别人删了', () => {
     client.on('update', (u: Uint8Array, origin: unknown) => origin !== 'server' && Y.applyUpdate(server, u, 'client'))
     const editor = new Editor({
       element: document.createElement('div'),
-      extensions: [...schemaExtensions(), OadCollaboration.configure({ fragment: client.getXmlFragment('default') })],
+      extensions: [...impl.schemaExtensions(), collab(client.getXmlFragment('default'))],
     })
     editors.push(editor)
     selectLast(editor, 'pending')

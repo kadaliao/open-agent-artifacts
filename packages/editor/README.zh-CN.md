@@ -63,6 +63,10 @@ function Doc({ id, me }) {
 组件用到的 class、动画名、CSS 变量都带 `oad-` 前缀（只有 ProseMirror 自己的 `ProseMirror-*` 例外），不会碰到宿主页面自己的 class。
 以前的版本用的是 `.composer`、`.thread`、`.btn`、`.db-table` 这类通用名字；宿主样式里改过这些的，要加上前缀（`.composer` → `.oad-composer`，`.is-active` → `.oad-is-active`）。
 
+## 打进来的 y-prosemirror
+
+`dist/` 里带了一份打过补丁的 [y-prosemirror](https://github.com/yjs/y-prosemirror) 1.3.7，不用另外装。补丁修的是原版的一个问题：你选中一个原子块（占位块、分割线、图片）时别人把它删了，这次远端改动没进编辑器，之后你本地随便一个操作都会把旧内容写回去，盖掉别人的改动。它引用的 ProseMirror 换成了 `@tiptap/pm`，和 Tiptap 用同一份。许可证见 [THIRD_PARTY_LICENSES.md](https://github.com/kadaliao/open-agent-docs/blob/main/packages/editor/THIRD_PARTY_LICENSES.md)。
+
 ## 更多
 
 - [嵌入到自己的应用](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/embedding.md)（[English](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/embedding.md)）

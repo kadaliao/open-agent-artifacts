@@ -53,6 +53,8 @@ jobs:
       # 内置类型里的 kit.js / kit.css 是 packages/type-kit/src 的拷贝，要一致
       - run: node scripts/type-kit.mjs --check
       - run: pnpm -r typecheck
+      # 编辑器的产物里打进了带补丁的 y-prosemirror：build 会检查补丁在不在，测试里的回归用例也对 dist 跑一遍
+      - run: pnpm --filter @open-agent-docs/client --filter @open-agent-docs/editor build
       # server-node 的测试要先编原生模块，放在 conformance 里跑
       - run: pnpm -r --filter '!@open-agent-docs/server' test
 

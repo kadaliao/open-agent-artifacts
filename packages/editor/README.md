@@ -65,6 +65,10 @@ Every class, animation and CSS variable the components use starts with `oad-` (e
 stylesheet doesn't touch the host page's own classes. Older versions used generic names (`.composer`, `.thread`, `.btn`, `.db-table`…); if your
 CSS overrode those, add the prefix (`.composer` → `.oad-composer`, `.is-active` → `.oad-is-active`).
 
+## Bundled y-prosemirror
+
+`dist/` includes a patched copy of [y-prosemirror](https://github.com/yjs/y-prosemirror) 1.3.7, so you don't need to install it. The patch fixes one bug in the upstream release: when you had an atom node selected (a placeholder, a divider, an image) and someone else deleted it, the remote change was dropped, and your next local edit wrote the old content back over theirs. Its ProseMirror imports point at `@tiptap/pm`, so it shares one ProseMirror with Tiptap. License: [THIRD_PARTY_LICENSES.md](https://github.com/kadaliao/open-agent-docs/blob/main/packages/editor/THIRD_PARTY_LICENSES.md).
+
 ## More
 
 - [Embedding in your own app](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/embedding.md) ([简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/embedding.md))
