@@ -58,6 +58,9 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::members::routes())
         .merge(crate::suggestions::routes())
         .merge(crate::transfer::routes())
+        .merge(crate::oidc::routes())
+        .merge(crate::audit::routes())
+        .merge(crate::wsettings::routes())
         .fallback(|| async { ApiError::not_found("没有这个接口") })
 }
 
@@ -185,9 +188,22 @@ pub(crate) struct AuthConfigBody {
     #[schema(required = false)]
     allowed_origins: Vec<String>,
     /// 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-    /// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。旧版服务器没有这个字段
+    /// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+    /// 是所有者）。旧版服务器没有这个字段
     #[schema(required = false)]
     needs_admin: bool,
+    /// OIDC 登录（`OAD_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段
+    #[schema(required = false)]
+    oidc: Option<OidcInfo>,
+}
+
+/// 登录页的 SSO 按钮。
+#[derive(Serialize, ToSchema)]
+pub(crate) struct OidcInfo {
+    /// 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）
+    label: String,
+    /// 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
+    only: bool,
 }
 
 #[utoipa::path(get, path = "/auth/config", tag = "auth", security(()), responses((status = 200, body = AuthConfigBody)))]
@@ -196,13 +212,20 @@ pub(crate) async fn auth_config(
 ) -> Result<Json<AuthConfigBody>, ApiError> {
     let allowed_origins = crate::guard::allowed_origins(&s.config);
     let mode = s.core.auth.mode();
-    let needs_admin = mode == oad_core::AuthMode::Local && s.core.storage.count_users().await? == 0;
+    let oidc = s.core.oidc().map(|o| OidcInfo {
+        label: o.config().label.clone(),
+        only: o.config().only,
+    });
+    let needs_admin = mode == oad_core::AuthMode::Local
+        && oidc.is_none()
+        && s.core.storage.count_users().await? == 0;
     Ok(Json(AuthConfigBody {
         mode,
         timezone: oad_core::tz::name(&s.core.timezone),
         signup: s.core.signup_mode(),
         allowed_origins,
         needs_admin,
+        oidc,
     }))
 }
 
@@ -253,11 +276,14 @@ pub(crate) async fn login(
     let (token, user) = match s.core.auth.login(&b.email, &b.password).await {
         Ok(v) => {
             s.login_limit.success(&key);
+            s.core.audit_login(&v.1, "password").await;
             v
         }
         Err(e) => {
             if matches!(e, oad_core::Error::Unauthorized(_)) {
                 s.login_limit.fail(&key);
+                s.core
+                    .audit_login_failed(Some(&b.email), "password", "bad_credentials");
             }
             return Err(e.into());
         }

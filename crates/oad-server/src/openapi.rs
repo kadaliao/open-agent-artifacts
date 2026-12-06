@@ -398,6 +398,9 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         crate::share::Doc::openapi(),
         crate::suggestions::Doc::openapi(),
         crate::transfer::Doc::openapi(),
+        crate::oidc::Doc::openapi(),
+        crate::audit::Doc::openapi(),
+        crate::wsettings::Doc::openapi(),
     ] {
         api.merge(part);
     }

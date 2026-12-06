@@ -363,6 +363,12 @@ impl Core {
         let csv = tokio::task::spawn_blocking(move || write_csv(&header, &out))
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
+        self.audit(
+            crate::audit::Entry::new(&page.workspace_id, "workspace.exported")
+                .by(who)
+                .page(&page)
+                .detail(serde_json::json!({ "format": "csv", "rows": ids.len() })),
+        );
         Ok((page.title, csv))
     }
 }

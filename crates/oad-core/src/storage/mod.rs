@@ -394,4 +394,29 @@ pub trait Storage: Send + Sync + 'static {
         id: &str,
         if_rev: Option<i64>,
     ) -> Result<RecordOutcome>;
+
+    // M5 审计和设置
+    /// 写一批审计（一个事务；编号由库给）。
+    async fn add_audit(&self, rows: Vec<crate::audit::AuditRow>) -> Result<()>;
+    /// 工作区的审计，编号倒序（见 [`crate::audit::AuditQuery`]）。
+    async fn audit(
+        &self,
+        workspace_id: &str,
+        q: crate::audit::AuditQuery,
+    ) -> Result<Vec<crate::audit::AuditRow>>;
+    /// 删掉早于 before 的审计，返回删了几条。
+    async fn purge_audit(&self, before: i64) -> Result<u64>;
+    /// 服务器的一项设置（没有是 None）。
+    async fn setting(&self, key: &str) -> Result<Option<String>>;
+    /// 写一项设置；None = 删掉。
+    async fn put_setting(&self, key: &str, value: Option<String>) -> Result<()>;
+    /// 给还没有外部编号的用户写上（OIDC 按邮箱对上已有用户时）。已经有了（不管是不是这个）：false，什么也不改。
+    async fn link_external_id(&self, user_id: &str, external_id: &str) -> Result<bool>;
+    /// 按 OIDC 给的组名同步这个人的组：他所在的每个工作区里 `external` 不是 NULL 的组，名字在 `names` 里就加进去，
+    /// 不在就移出来；别的组不动。返回改了的（加进 / 移出）。
+    async fn sync_external_groups(
+        &self,
+        user_id: &str,
+        names: Vec<String>,
+    ) -> Result<Vec<crate::oidc::GroupChange>>;
 }

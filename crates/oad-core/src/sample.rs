@@ -46,45 +46,62 @@ impl SampleConfig {
     }
 }
 
-struct Inner {
-    cfg: SampleConfig,
+pub(crate) struct Inner {
+    pub(crate) cfg: SampleConfig,
     http: reqwest::Client,
     /// 每个人最近一分钟的调用时刻
     hits: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
-/// 模型（没配置时什么都不做）。
+/// 模型（没配置时什么都不做）。服务器的配置（`OAD_LLM_*`）在这里；工作区覆盖的见 [`crate::wsettings`]。
 #[derive(Default)]
 pub struct Sampler {
     inner: RwLock<Option<Arc<Inner>>>,
+    /// 工作区覆盖了配置时用的：工作区 → (配置的指纹, 模型)
+    pub(crate) by_ws: Mutex<HashMap<String, (String, Arc<Inner>)>>,
+}
+
+impl Inner {
+    /// `guarded`：只连公网地址、不跟随跳转（工作区管理员填的地址用，防 SSRF）。
+    pub(crate) fn new(cfg: SampleConfig, guarded: bool) -> Inner {
+        crate::notify::install_tls();
+        let mut b = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(cfg.timeout)
+            .user_agent("open-agent-docs");
+        if guarded {
+            b = b
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .dns_resolver(Arc::new(crate::ssrf::GuardedResolver));
+        }
+        Inner {
+            cfg,
+            http: b.build().expect("建 HTTP 客户端失败"),
+            hits: Mutex::new(HashMap::new()),
+        }
+    }
 }
 
 impl Sampler {
     /// 配置模型；None = 关掉。
     pub fn configure(&self, cfg: Option<SampleConfig>) {
-        let inner = cfg.map(|cfg| {
-            crate::notify::install_tls();
-            let http = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(cfg.timeout)
-                .user_agent("open-agent-docs")
-                .build()
-                .expect("建 HTTP 客户端失败");
-            Arc::new(Inner {
-                cfg,
-                http,
-                hits: Mutex::new(HashMap::new()),
-            })
-        });
+        let inner = cfg.map(|cfg| Arc::new(Inner::new(cfg, false)));
         *self.inner.write().unwrap() = inner;
+        self.by_ws.lock().unwrap().clear();
     }
 
     pub fn configured(&self) -> bool {
         self.inner.read().unwrap().is_some()
     }
 
-    fn get(&self) -> Option<Arc<Inner>> {
+    pub(crate) fn get(&self) -> Option<Arc<Inner>> {
         self.inner.read().unwrap().clone()
+    }
+
+    /// 服务器的配置（含 key，只在服务器内部用）。
+    pub(crate) fn server_config(&self) -> Option<SampleConfig> {
+        self.get().map(|i| i.cfg.clone())
     }
 }
 
@@ -143,7 +160,7 @@ pub struct SampleRequest {
     pub stream: bool,
 }
 
-fn not_configured() -> Error {
+pub(crate) fn not_configured() -> Error {
     Error::coded(
         503,
         "not_configured",
@@ -315,10 +332,13 @@ impl Core {
         who: &Principal,
         req: &SampleRequest,
     ) -> Result<SampleReply> {
-        let (_, row, role) = self.artifact_for(artifact_id, who, false).await?;
+        let (page, row, role) = self.artifact_for(artifact_id, who, false).await?;
         Self::take_part(who, role)?;
         Self::require_declared(who, &row, "sample")?;
-        let inner = self.artifacts.sample.get().ok_or_else(not_configured)?;
+        let inner = self
+            .sampler_for(&page.workspace_id)
+            .await?
+            .ok_or_else(not_configured)?;
         let body = build_body(&inner.cfg, req)?;
         inner.hit(&who.user_id)?;
         let mut rb = inner

@@ -1,6 +1,8 @@
 //! 公开分享：页面生成只读的公开链接（可选带子页面、可选允许搜索引擎），随时能关。渲染在 oad-server。
+use crate::audit::Entry;
 use crate::model::*;
 use crate::{Core, Error, Result};
+use serde_json::json;
 
 impl Core {
     /// 分享链接：`{public_url}/s/{token}`。
@@ -32,21 +34,47 @@ impl Core {
                 "库里的一行不能单独分享，分享整个库".into(),
             ));
         }
-        self.storage
+        let before = self.storage.share_for_page(page_id).await?;
+        let share = self
+            .storage
             .put_share(
                 page_id,
                 include_children,
                 indexable,
                 &crate::dbengine::person_ref(who),
             )
-            .await
+            .await?;
+        let changed = before
+            .as_ref()
+            .is_none_or(|b| b.include_children != include_children || b.indexable != indexable);
+        if changed {
+            let action = if before.is_some() {
+                "share.updated"
+            } else {
+                "share.created"
+            };
+            self.audit(
+                Entry::new(&page.workspace_id, action)
+                    .by(who)
+                    .page(&page)
+                    .detail(json!({ "share_id": share.id, "include_children": include_children, "indexable": indexable })),
+            );
+        }
+        Ok(share)
     }
 
     pub async fn revoke_share(&self, page_id: &str, who: &Principal) -> Result<()> {
-        self.page_for(page_id, who, true).await?;
+        let (page, _) = self.page_for(page_id, who, true).await?;
+        let before = self.storage.share_for_page(page_id).await?;
         if !self.storage.revoke_share(page_id).await? {
             return Err(Error::NotFound("这个页面没有分享".into()));
         }
+        self.audit(
+            Entry::new(&page.workspace_id, "share.revoked")
+                .by(who)
+                .page(&page)
+                .detail(json!({ "share_id": before.map(|b| b.id) })),
+        );
         Ok(())
     }
 

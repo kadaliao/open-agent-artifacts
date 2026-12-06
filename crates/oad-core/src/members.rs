@@ -1,9 +1,11 @@
 //! 成员和邀请：邀请链接（角色、过期）、改角色、移出、工作区改名；个人资料（名字、头像、语言）、改密码；
 //! 本地登录模式下的注册（`OAD_SIGNUP`：invite 默认，只能凭邀请；open 谁都能注册；off 不能注册）。
+use crate::audit::{Entry, token_ref};
 use crate::auth::{AuthMode, SESSION_DAYS, hash_password, verify_password};
 use crate::model::*;
 use crate::{Core, Error, Result, ids};
 use serde::Serialize;
+use serde_json::json;
 
 /// 注册方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -125,6 +127,12 @@ impl Core {
             uses: 0,
         };
         self.storage.create_invite(inv.clone()).await?;
+        self.audit(
+            Entry::new(workspace_id, "invite.created")
+                .by(who)
+                .target("invite", &token_ref(&inv.token), None)
+                .detail(json!({ "role": role.as_str(), "expires_at": inv.expires_at })),
+        );
         Ok(inv)
     }
 
@@ -143,6 +151,12 @@ impl Core {
         match self.storage.invite(token).await? {
             Some(i) if i.workspace_id == workspace_id && i.revoked_at.is_none() => {
                 self.storage.revoke_invite(token).await?;
+                self.audit(
+                    Entry::new(workspace_id, "invite.revoked")
+                        .by(who)
+                        .target("invite", &token_ref(token), None)
+                        .detail(json!({ "role": i.role.as_str() })),
+                );
                 Ok(())
             }
             _ => Err(Error::NotFound("没有这个邀请".into())),
@@ -204,6 +218,14 @@ impl Core {
             self.storage
                 .set_member(&i.workspace_id, &who.user_id, i.role)
                 .await?;
+            let e = match cur {
+                None => Entry::new(&i.workspace_id, "member.joined")
+                    .detail(json!({ "via": "invite", "role": i.role.as_str(), "invite": token_ref(token) })),
+                Some(c) => Entry::new(&i.workspace_id, "member.role_changed").detail(json!({
+                    "via": "invite", "from": c.as_str(), "to": i.role.as_str(), "invite": token_ref(token)
+                })),
+            };
+            self.audit(e.by(who).target("user", &who.user_id, Some(&who.name)));
         }
         self.storage.use_invite(token).await?;
         Ok(i.workspace_id)
@@ -260,17 +282,30 @@ impl Core {
                 Error::Conflict(_) => Error::Conflict(format!("邮箱 {email} 已经注册过")),
                 e => e,
             })?;
-        match &inv {
+        let (ws, role) = match &inv {
             Some(i) => {
                 self.storage
                     .set_member(&i.workspace_id, &user.id, i.role)
                     .await?;
                 self.storage.use_invite(&i.token).await?;
+                (i.workspace_id.clone(), i.role)
             }
             None => {
-                crate::join_default(&*self.storage, &self.default_workspace.id, &user.id).await?;
+                let ws = self.default_workspace.id.clone();
+                let r = crate::join_default(&*self.storage, &ws, &user.id).await?;
+                (ws, r)
             }
+        };
+        let mut d = json!({ "via": "signup", "role": role.as_str() });
+        if let Some(i) = &inv {
+            d["invite"] = json!(token_ref(&i.token));
         }
+        self.audit(
+            Entry::new(&ws, "member.joined")
+                .by_user(&user)
+                .target("user", &user.id, Some(&user.name))
+                .detail(d),
+        );
         let token = ids::new_token();
         let expires = ids::now_ms() + SESSION_DAYS * 24 * 3600 * 1000;
         self.storage
@@ -302,7 +337,17 @@ impl Core {
         if cur == Role::Owner && role != Role::Owner && self.owners(workspace_id).await? <= 1 {
             return Err(Error::BadRequest("工作区至少要有一个所有者".into()));
         }
-        self.storage.set_member(workspace_id, user_id, role).await
+        self.storage.set_member(workspace_id, user_id, role).await?;
+        if cur != role {
+            let name = self.storage.user(user_id).await?.map(|u| u.name);
+            self.audit(
+                Entry::new(workspace_id, "member.role_changed")
+                    .by(who)
+                    .target("user", user_id, name.as_deref())
+                    .detail(json!({ "from": cur.as_str(), "to": role.as_str() })),
+            );
+        }
+        Ok(())
     }
 
     async fn owners(&self, workspace_id: &str) -> Result<usize> {
@@ -336,15 +381,20 @@ impl Core {
         if cur == Role::Owner && self.owners(workspace_id).await? <= 1 {
             return Err(Error::BadRequest("工作区至少要有一个所有者".into()));
         }
-        if self
-            .storage
-            .user(user_id)
-            .await?
+        let target = self.storage.user(user_id).await?;
+        if target
+            .as_ref()
             .is_some_and(|u| u.kind == PrincipalKind::Agent)
         {
             return Err(Error::BadRequest("Agent 在 Agent 设置里撤销".into()));
         }
         self.storage.remove_member(workspace_id, user_id).await?;
+        self.audit(
+            Entry::new(workspace_id, "member.removed")
+                .by(who)
+                .target("user", user_id, target.as_ref().map(|u| u.name.as_str()))
+                .detail(json!({ "role": cur.as_str(), "self": user_id == who.user_id })),
+        );
         Ok(())
     }
 
@@ -361,10 +411,25 @@ impl Core {
             i.map(|x| x.trim().chars().take(64).collect::<String>())
                 .filter(|x| !x.is_empty())
         });
+        let mut fields = Vec::new();
+        if name.is_some() {
+            fields.push("name");
+        }
+        if icon.is_some() {
+            fields.push("icon");
+        }
         let w = self
             .storage
             .update_workspace(workspace_id, name, icon)
             .await?;
+        if !fields.is_empty() {
+            self.audit(
+                Entry::new(workspace_id, "workspace.updated")
+                    .by(who)
+                    .target("workspace", workspace_id, Some(&w.name))
+                    .detail(json!({ "fields": fields })),
+            );
+        }
         self.events.emit(crate::Event {
             workspace_id: workspace_id.into(),
             name: "workspace.updated",
@@ -422,6 +487,11 @@ impl Core {
         self.storage
             .set_password(&who.user_id, &hash_password(new).await?)
             .await?;
-        self.storage.delete_user_sessions(&who.user_id, keep).await
+        self.storage
+            .delete_user_sessions(&who.user_id, keep)
+            .await?;
+        self.audit_for_user(who, "auth.password_changed", json!({}))
+            .await;
+        Ok(())
     }
 }

@@ -1,7 +1,9 @@
 //! Agent：属于一个工作区，用 `oad_` 开头的 token 认证，按 scope 读写；admin 还能管本工作区别的 Agent、收所有 Agent 的通知。
+use crate::audit::Entry;
 use crate::model::*;
 use crate::{AuthRequest, Core, Error, Result, ids};
 use serde::Serialize;
+use serde_json::json;
 
 pub const TOKEN_PREFIX: &str = "oad_";
 const SECRET_PREFIX: &str = "whsec_";
@@ -194,6 +196,14 @@ impl Core {
                 created_by: Some(who.user_id.clone()),
             })
             .await?;
+        self.audit(
+            Entry::new(workspace_id, "agent.created")
+                .by(who)
+                .target("agent", &agent.id, Some(&agent.name))
+                .detail(
+                    json!({ "scope": agent.scope.as_str(), "webhook": agent.webhook.is_some() }),
+                ),
+        );
         Ok((agent, token, secret))
     }
 
@@ -228,6 +238,18 @@ impl Core {
                 self.notes.check_webhook(w)?;
             }
         }
+        let mut fields = Vec::new();
+        for (name, set) in [
+            ("name", patch.name.is_some()),
+            ("about", patch.about.is_some()),
+            ("scope", patch.scope.is_some()),
+            ("webhook", patch.webhook.is_some()),
+            ("locale", patch.locale.is_some()),
+        ] {
+            if set {
+                fields.push(name);
+            }
+        }
         if let Some(l) = patch.locale.take() {
             let l = crate::i18n::check_locale(l)?;
             self.storage
@@ -240,12 +262,25 @@ impl Core {
                 )
                 .await?;
         }
-        self.storage.update_agent(id, patch).await
+        let updated = self.storage.update_agent(id, patch).await?;
+        self.audit(
+            Entry::new(&a.workspace_id, "agent.updated")
+                .by(who)
+                .target("agent", id, Some(&updated.name))
+                .detail(json!({ "fields": fields, "scope": updated.scope.as_str() })),
+        );
+        Ok(updated)
     }
 
     pub async fn revoke_agent(&self, id: &str, who: &Principal) -> Result<Agent> {
-        self.managed_agent(id, who).await?;
-        self.storage.revoke_agent(id).await
+        let a = self.managed_agent(id, who).await?;
+        let revoked = self.storage.revoke_agent(id).await?;
+        self.audit(Entry::new(&a.workspace_id, "agent.revoked").by(who).target(
+            "agent",
+            id,
+            Some(&a.name),
+        ));
+        Ok(revoked)
     }
 
     /// 重发 token：旧的立即失效。
@@ -258,13 +293,25 @@ impl Core {
         self.storage
             .set_agent_token(id, &ids::hash_token(&token))
             .await?;
+        self.audit(
+            Entry::new(&a.workspace_id, "agent.token_rotated")
+                .by(who)
+                .target("agent", id, Some(&a.name))
+                .detail(json!({ "kind": "token" })),
+        );
         Ok(token)
     }
 
     pub async fn rotate_webhook_secret(&self, id: &str, who: &Principal) -> Result<String> {
-        self.managed_agent(id, who).await?;
+        let a = self.managed_agent(id, who).await?;
         let s = new_webhook_secret();
         self.storage.set_webhook_secret(id, &s).await?;
+        self.audit(
+            Entry::new(&a.workspace_id, "agent.token_rotated")
+                .by(who)
+                .target("agent", id, Some(&a.name))
+                .detail(json!({ "kind": "webhook_secret" })),
+        );
         Ok(s)
     }
 }

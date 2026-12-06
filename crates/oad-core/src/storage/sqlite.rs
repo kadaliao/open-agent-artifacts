@@ -19,10 +19,12 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/008_artifact_rows.sql"),
     include_str!("migrations/009_state_creator.sql"),
     include_str!("migrations/010_artifact_types.sql"),
+    // 011 是 M5 A 路（访问控制）的，合并时放在这一行前面
+    include_str!("migrations/012_audit.sql"),
 ];
 const READERS: usize = 4;
 /// 每条连接缓存的语句数（所有 SQL 都走缓存，够放下全部）。
-const STMT_CACHE: usize = 360;
+const STMT_CACHE: usize = 400;
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 

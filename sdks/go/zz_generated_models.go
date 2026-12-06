@@ -698,6 +698,75 @@ func (m AssetView) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// AuditList 一页审计，新的在前。
+type AuditList struct {
+	Items []AuditRow `json:"items"`
+	// NextCursor 还有下一页时给，带上它（`before=` 或 `cursor=`）再取
+	NextCursor Opt[string] `json:"next_cursor"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m AuditList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["items"] = nonNilSlice(m.Items)
+	if m.NextCursor.IsSet() {
+		o["next_cursor"] = m.NextCursor
+	}
+	return json.Marshal(o)
+}
+
+// AuditRow 库里的一条。
+type AuditRow struct {
+	// Action 动作，如 `auth.login`、`member.role_changed`、`settings.changed`
+	Action string `json:"action"`
+	// ActorID 操作人的编号；系统做的（定时清理）、没登录成功的是 null
+	ActorID Opt[string] `json:"actor_id"`
+	// ActorKind user / agent / system
+	ActorKind string `json:"actor_kind"`
+	ActorName string `json:"actor_name"`
+	// At 毫秒时间戳
+	At int64 `json:"at"`
+	// Detail 附加的信息（每种动作不一样，见 docs/m5-contract.md §9）
+	Detail     map[string]any `json:"detail"`
+	ID         int64          `json:"id"`
+	IP         Opt[string]    `json:"ip"`
+	TargetID   Opt[string]    `json:"target_id"`
+	TargetName Opt[string]    `json:"target_name"`
+	// TargetType 对象的类型：user、agent、invite、share、type、workspace、page、database、artifact、group……
+	TargetType Opt[string] `json:"target_type"`
+	UserAgent  Opt[string] `json:"user_agent"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m AuditRow) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 12)
+	o["action"] = m.Action
+	if m.ActorID.IsSet() {
+		o["actor_id"] = m.ActorID
+	}
+	o["actor_kind"] = m.ActorKind
+	o["actor_name"] = m.ActorName
+	o["at"] = m.At
+	o["detail"] = nonNilMap(m.Detail)
+	o["id"] = m.ID
+	if m.IP.IsSet() {
+		o["ip"] = m.IP
+	}
+	if m.TargetID.IsSet() {
+		o["target_id"] = m.TargetID
+	}
+	if m.TargetName.IsSet() {
+		o["target_name"] = m.TargetName
+	}
+	if m.TargetType.IsSet() {
+		o["target_type"] = m.TargetType
+	}
+	if m.UserAgent.IsSet() {
+		o["user_agent"] = m.UserAgent
+	}
+	return json.Marshal(o)
+}
+
 // AuthConfigBody 登录方式和站点设置。
 type AuthConfigBody struct {
 	// AllowedOrigins 允许跨源嵌入的宿主（`OAD_ALLOWED_ORIGINS`，加上 `OAD_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
@@ -706,22 +775,27 @@ type AuthConfigBody struct {
 	// Mode 登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）
 	Mode AuthMode `json:"mode"`
 	// NeedsAdmin 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-	// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。旧版服务器没有这个字段
-	NeedsAdmin Opt[bool]  `json:"needs_admin"`
-	Signup     SignupMode `json:"signup"`
+	// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+	// 是所有者）。旧版服务器没有这个字段
+	NeedsAdmin Opt[bool]     `json:"needs_admin"`
+	Oidc       Opt[OidcInfo] `json:"oidc"`
+	Signup     SignupMode    `json:"signup"`
 	// Timezone 服务器的时区（IANA 名字）
 	Timezone string `json:"timezone"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m AuthConfigBody) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 5)
+	o := make(map[string]any, 6)
 	if m.AllowedOrigins.IsSet() {
 		o["allowed_origins"] = m.AllowedOrigins
 	}
 	o["mode"] = m.Mode
 	if m.NeedsAdmin.IsSet() {
 		o["needs_admin"] = m.NeedsAdmin
+	}
+	if m.Oidc.IsSet() {
+		o["oidc"] = m.Oidc
 	}
 	o["signup"] = m.Signup
 	o["timezone"] = m.Timezone
@@ -2276,6 +2350,22 @@ func (m NotePage) MarshalJSON() ([]byte, error) {
 // 几种形状之一（按 JSON 解出来是其中一种）：bool、[]string。
 type Notify = any
 
+// OidcInfo 登录页的 SSO 按钮。
+type OidcInfo struct {
+	// Label 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）
+	Label string `json:"label"`
+	// Only 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
+	Only bool `json:"only"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m OidcInfo) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 2)
+	o["label"] = m.Label
+	o["only"] = m.Only
+	return json.Marshal(o)
+}
+
 // Page 是接口里的一个模型（docs/openapi.json）。
 type Page struct {
 	CreatedAt int64       `json:"created_at"`
@@ -3125,6 +3215,40 @@ func (m SampleMessage) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// SamplePatch 改 sample：只改给了的项；给 null 或空字符串是清掉这一项（回到服务器的）。
+type SamplePatch struct {
+	// APIKey 只能写；读的时候只给 `api_key_set`
+	APIKey Opt[string] `json:"api_key"`
+	// BaseURL OpenAI 兼容接口的地址，如 `https://api.openai.com/v1`
+	BaseURL Opt[string] `json:"base_url"`
+	// Enabled false = 这个工作区不用 sample
+	Enabled Opt[bool]   `json:"enabled"`
+	Model   Opt[string] `json:"model"`
+	// Rate 每人每分钟几次：数字或 `"30/min"`
+	Rate Opt[map[string]any] `json:"rate"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m SamplePatch) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 5)
+	if m.APIKey.IsSet() {
+		o["api_key"] = m.APIKey
+	}
+	if m.BaseURL.IsSet() {
+		o["base_url"] = m.BaseURL
+	}
+	if m.Enabled.IsSet() {
+		o["enabled"] = m.Enabled
+	}
+	if m.Model.IsSet() {
+		o["model"] = m.Model
+	}
+	if m.Rate.IsSet() {
+		o["rate"] = m.Rate
+	}
+	return json.Marshal(o)
+}
+
 // SampleRequest 页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。
 type SampleRequest struct {
 	// Images 图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里
@@ -3159,6 +3283,36 @@ func (m SampleRequest) MarshalJSON() ([]byte, error) {
 	if m.System.IsSet() {
 		o["system"] = m.System
 	}
+	return json.Marshal(o)
+}
+
+// SampleView 接口里的 sample：实际生效的配置，key 只说有没有。
+type SampleView struct {
+	// APIKeySet 有没有 key（key 本身读不出来）
+	APIKeySet bool        `json:"api_key_set"`
+	BaseURL   Opt[string] `json:"base_url"`
+	// Enabled 页面现在能不能用 sample
+	Enabled bool        `json:"enabled"`
+	Model   Opt[string] `json:"model"`
+	// Overridden 工作区自己设了哪几项（`enabled`、`base_url`、`model`、`api_key`、`rate`）；空 = 全用服务器的
+	Overridden []string `json:"overridden"`
+	// Rate 每人每分钟几次，如 `30/min`
+	Rate string `json:"rate"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m SampleView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	o["api_key_set"] = m.APIKeySet
+	if m.BaseURL.IsSet() {
+		o["base_url"] = m.BaseURL
+	}
+	o["enabled"] = m.Enabled
+	if m.Model.IsSet() {
+		o["model"] = m.Model
+	}
+	o["overridden"] = nonNilSlice(m.Overridden)
+	o["rate"] = m.Rate
 	return json.Marshal(o)
 }
 
@@ -3332,6 +3486,29 @@ type Seq struct {
 func (m Seq) MarshalJSON() ([]byte, error) {
 	o := make(map[string]any, 1)
 	o["seq"] = m.Seq
+	return json.Marshal(o)
+}
+
+// SettingsPatch 改设置：只改给了的项。
+type SettingsPatch struct {
+	// ContentCspSources 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认，`[]` = 都不许
+	ContentCspSources Opt[[]string]     `json:"content_csp_sources"`
+	Sample            Opt[SamplePatch]  `json:"sample"`
+	TypesInstall      Opt[TypesInstall] `json:"types_install"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m SettingsPatch) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.ContentCspSources.IsSet() {
+		o["content_csp_sources"] = m.ContentCspSources
+	}
+	if m.Sample.IsSet() {
+		o["sample"] = m.Sample
+	}
+	if m.TypesInstall.IsSet() {
+		o["types_install"] = m.TypesInstall
+	}
 	return json.Marshal(o)
 }
 
@@ -3803,6 +3980,15 @@ func (m TypeSummary) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// TypesInstall 谁能装、卸类型。
+type TypesInstall string
+
+// TypesInstall 的取值。
+const (
+	TypesInstallAdmins  TypesInstall = "admins"
+	TypesInstallEditors TypesInstall = "editors"
+)
+
 // Undo 是接口里的一个模型（docs/openapi.json）。
 type Undo struct {
 	// Seq 要撤销的那次表结构改动
@@ -4085,6 +4271,30 @@ func (m WSPatch) MarshalJSON() ([]byte, error) {
 	if m.Name.IsSet() {
 		o["name"] = m.Name
 	}
+	return json.Marshal(o)
+}
+
+// WSSettingsBody 工作区的设置。
+type WSSettingsBody struct {
+	// ContentCspDefault 服务器的默认（`OAD_CONTENT_CSP_SOURCES`）
+	ContentCspDefault []string `json:"content_csp_default"`
+	// ContentCspSources 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`）
+	ContentCspSources Opt[[]string] `json:"content_csp_sources"`
+	// Sample `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set`
+	Sample SampleView `json:"sample"`
+	// TypesInstall 谁能装、卸类型
+	TypesInstall TypesInstall `json:"types_install"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m WSSettingsBody) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 4)
+	o["content_csp_default"] = nonNilSlice(m.ContentCspDefault)
+	if m.ContentCspSources.IsSet() {
+		o["content_csp_sources"] = m.ContentCspSources
+	}
+	o["sample"] = m.Sample
+	o["types_install"] = m.TypesInstall
 	return json.Marshal(o)
 }
 

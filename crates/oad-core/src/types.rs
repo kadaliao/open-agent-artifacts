@@ -1006,13 +1006,6 @@ pub fn check_own_path(pkg: &TypePackage, path: &str) -> Result<()> {
 }
 
 impl Core {
-    fn require_types_admin(who: &Principal, role: Role) -> Result<()> {
-        if who.kind == PrincipalKind::Agent || !role.can_manage() {
-            return Err(Error::Forbidden("只有工作区管理员能装、卸类型".into()));
-        }
-        Ok(())
-    }
-
     /// 工作区里的一个类型：给了 major 是这个大版本里最新的，否则是最新的。先找工作区装的，再找内置的。
     pub async fn find_type(
         &self,
@@ -1249,7 +1242,7 @@ impl Core {
         zip: Vec<u8>,
     ) -> Result<TypeSummary> {
         let role = self.require(workspace_id, who, false).await?;
-        Self::require_types_admin(who, role)?;
+        self.require_types_admin(workspace_id, who, role).await?;
         let lim = self.artifacts.limits();
         let max = self.media.max_upload;
         let parsed = tokio::task::spawn_blocking(move || {
@@ -1292,7 +1285,7 @@ impl Core {
                 TypeRow {
                     workspace_id: workspace_id.into(),
                     id: id.clone(),
-                    version,
+                    version: version.clone(),
                     major,
                     meta,
                     files,
@@ -1306,6 +1299,12 @@ impl Core {
             .find_type(workspace_id, &id, None)
             .await?
             .ok_or_else(|| Error::Internal("刚装的类型不见了".into()))?;
+        self.audit(
+            crate::audit::Entry::new(workspace_id, "type.installed")
+                .by(who)
+                .target("type", &id, None)
+                .detail(json!({ "version": version })),
+        );
         let versions = self.versions_of(workspace_id, &id).await?;
         Ok(self.summary_of(&pkg, versions).await)
     }
@@ -1318,7 +1317,7 @@ impl Core {
         url: &str,
     ) -> Result<TypeSummary> {
         let role = self.require(workspace_id, who, false).await?;
-        Self::require_types_admin(who, role)?;
+        self.require_types_admin(workspace_id, who, role).await?;
         let max = self.artifacts.limits().max_total as usize + (1 << 20);
         let data = self.fetch_zip(url, max).await?;
         self.install_type(workspace_id, who, data).await
@@ -1387,13 +1386,19 @@ impl Core {
         version: Option<&str>,
     ) -> Result<Vec<String>> {
         let role = self.require(workspace_id, who, false).await?;
-        Self::require_types_admin(who, role)?;
+        self.require_types_admin(workspace_id, who, role).await?;
         let version = version.map(str::trim).filter(|v| !v.is_empty());
         match self.storage.delete_types(workspace_id, id, version).await? {
             TypeDelete::Done { versions, blobs } => {
                 for h in blobs {
                     let _ = self.media.blobs.delete(&h).await;
                 }
+                self.audit(
+                    crate::audit::Entry::new(workspace_id, "type.uninstalled")
+                        .by(who)
+                        .target("type", id, None)
+                        .detail(json!({ "versions": versions })),
+                );
                 Ok(versions)
             }
             TypeDelete::InUse(n) => Err(Error::coded(

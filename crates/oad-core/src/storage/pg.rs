@@ -24,6 +24,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations_pg/008_artifact_rows.sql"),
     include_str!("migrations_pg/009_state_creator.sql"),
     include_str!("migrations_pg/010_artifact_types.sql"),
+    // 011 是 M5 A 路（访问控制）的，合并时放在这一行前面
+    include_str!("migrations_pg/012_audit.sql"),
 ];
 /// 默认最多几条连接。
 pub const MAX_CONNS: usize = 10;

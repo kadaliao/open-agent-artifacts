@@ -1090,7 +1090,7 @@ impl Core {
                     name: a.name,
                 }),
             features: Features {
-                sample: self.artifacts.sample.configured(),
+                sample: self.sample_enabled(&page.workspace_id).await,
             },
         }
     }
@@ -1942,6 +1942,12 @@ impl Core {
         let zip = tokio::task::spawn_blocking(move || zip_files(files))
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
+        self.audit(
+            crate::audit::Entry::new(&page.workspace_id, "workspace.exported")
+                .by(who)
+                .page(&page)
+                .detail(json!({ "format": "zip", "version": v.seq })),
+        );
         Ok((v.seq, page.title, zip))
     }
 

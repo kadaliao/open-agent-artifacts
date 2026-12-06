@@ -504,6 +504,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OIDC 的回调（提供方跳回来）。成功：Set-Cookie 带会话，跳到 next。失败：跳到 `/login?error=<错误码>`，错误码是 invalid_state（流程 cookie 没有、不对）、state_mismatch（state 对不上）、expired（超过 10 分钟）、access_denied（在提供方那边取消了）、provider_error（提供方报别的错、换 token 失败）、invalid_token（id_token 的签名、iss、aud、exp、alg 不对）、nonce_mismatch、domain_not_allowed、email_not_verified、signup_closed（不开放注册）、account_conflict（邮箱对上的账号已经连着别的外部身份）、oidc_not_configured、server_error。
+         * @description OIDC 的回调（提供方跳回来）。成功：Set-Cookie 带会话，跳到 next。失败：跳到 `/login?error=<错误码>`，错误码是 invalid_state（流程 cookie 没有、不对）、state_mismatch（state 对不上）、expired（超过 10 分钟）、access_denied（在提供方那边取消了）、provider_error（提供方报别的错、换 token 失败）、invalid_token（id_token 的签名、iss、aud、exp、alg 不对）、nonce_mismatch、domain_not_allowed、email_not_verified、signup_closed（不开放注册）、account_conflict（邮箱对上的账号已经连着别的外部身份）、oidc_not_configured、server_error。
+         */
+        get: operations["oidc_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/oidc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OIDC 登录（浏览器直接打开）：跳到提供方（授权码 + PKCE S256），Set-Cookie 带签名的流程 cookie（10 分钟内回来）。没配 OIDC 时跳到 `/login?error=oidc_not_configured`；提供方的发现文档取不到时跳到 `/login?error=provider_error`。
+         * @description OIDC 登录（浏览器直接打开）：跳到提供方（授权码 + PKCE S256），Set-Cookie 带签名的流程 cookie（10 分钟内回来）。没配 OIDC 时跳到 `/login?error=oidc_not_configured`；提供方的发现文档取不到时跳到 `/login?error=provider_error`。
+         */
+        get: operations["oidc_start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/signup": {
         parameters: {
             query?: never;
@@ -1429,6 +1469,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{ws}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+         * @description 审计日志（工作区的所有者、管理员）：谁在什么时候做了什么，新的在前。动作见 docs/m5-contract.md §4。
+         */
+        get: operations["list_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/audit.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+         * @description 审计日志导出成 CSV（UTF-8 带 BOM），参数和列表一样，按编号倒序一批批流式输出。列：id、at（UTC 时间）、actor_id、actor_name、actor_kind、action、target_type、target_id、target_name、detail（JSON）、ip、user_agent。`=`、`+`、`-`、`@` 开头的格子前面加 `'`。
+         */
+        get: operations["audit_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{ws}/databases": {
         parameters: {
             query?: never;
@@ -1627,6 +1707,36 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+         * @description 工作区的设置（所有者、管理员）：内容 CSP 白名单、sample 用的模型、谁能装类型。
+         */
+        get: operations["get_ws_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 改工作区的设置（所有者、管理员），只改给了的项。
+         * @description 改工作区的设置（所有者、管理员），只改给了的项。
+         *
+         *     - `content_csp_sources`：每一项只能是 `https://主机[:端口]`、`https://*.主机`，或者 `http://localhost[:端口]`、`http://127.0.0.1[:端口]`，最多 50 项；null 回到服务器的默认，`[]` 是都不许。改了马上生效。
+         *     - `sample`：只改给了的项，给 null 或空字符串是清掉这一项（回到服务器的配置）；`sample: null` 全部清掉。`api_key` 只能写不能读，明文存在库里（数据库的备份里也有）。换了 `base_url` 时不会用服务器的 key；工作区填的地址只能是公网地址。`rate` 是数字或 `"30/min"`。
+         *     - `types_install`：`admins`（默认）或 `editors`。
+         *
+         *     每次改都记一条审计 `settings.changed`（只记改了哪些项）。
+         */
+        patch: operations["patch_ws_settings"];
         trace?: never;
     };
     "/workspaces/{ws}/trash": {
@@ -2245,6 +2355,37 @@ export interface components {
             /** @description 页面里可用的相对地址 `__oaa/files/{id}/{name}`（运行时补全成绝对地址） */
             url: string;
         };
+        /** @description 一页审计，新的在前。 */
+        AuditList: {
+            items: components["schemas"]["AuditRow"][];
+            /** @description 还有下一页时给，带上它（`before=` 或 `cursor=`）再取 */
+            next_cursor?: string | null;
+        };
+        /** @description 库里的一条。 */
+        AuditRow: {
+            /** @description 动作，如 `auth.login`、`member.role_changed`、`settings.changed` */
+            action: string;
+            /** @description 操作人的编号；系统做的（定时清理）、没登录成功的是 null */
+            actor_id?: string | null;
+            /** @description user / agent / system */
+            actor_kind: string;
+            actor_name: string;
+            /**
+             * Format: int64
+             * @description 毫秒时间戳
+             */
+            at: number;
+            /** @description 附加的信息（每种动作不一样，见 docs/m5-contract.md §9） */
+            detail: Record<string, unknown>;
+            /** Format: int64 */
+            id: number;
+            ip?: string | null;
+            target_id?: string | null;
+            target_name?: string | null;
+            /** @description 对象的类型：user、agent、invite、share、type、workspace、page、database、artifact、group…… */
+            target_type?: string | null;
+            user_agent?: string | null;
+        };
         /** @description 登录方式和站点设置。 */
         AuthConfigBody: {
             /**
@@ -2256,9 +2397,11 @@ export interface components {
             mode: components["schemas"]["AuthMode"];
             /**
              * @description 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-             *     （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。旧版服务器没有这个字段
+             *     （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+             *     是所有者）。旧版服务器没有这个字段
              */
             needs_admin?: boolean;
+            oidc?: components["schemas"]["OidcInfo"] | null;
             signup: components["schemas"]["SignupMode"];
             /** @description 服务器的时区（IANA 名字） */
             timezone: string;
@@ -2840,6 +2983,13 @@ export interface components {
         };
         /** @description 评论时叫谁：false = 谁也不叫，`["agent:<id>", ...]` = 只叫这些（不给 / null = 按规则）。 */
         Notify: boolean | string[];
+        /** @description 登录页的 SSO 按钮。 */
+        OidcInfo: {
+            /** @description 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`） */
+            label: string;
+            /** @description 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进 */
+            only: boolean;
+        };
         Page: {
             /** Format: int64 */
             created_at: number;
@@ -3137,6 +3287,18 @@ export interface components {
             /** @description `user` 或 `assistant` */
             role: string;
         };
+        /** @description 改 sample：只改给了的项；给 null 或空字符串是清掉这一项（回到服务器的）。 */
+        SamplePatch: {
+            /** @description 只能写；读的时候只给 `api_key_set` */
+            api_key?: string | null;
+            /** @description OpenAI 兼容接口的地址，如 `https://api.openai.com/v1` */
+            base_url?: string | null;
+            /** @description false = 这个工作区不用 sample */
+            enabled?: boolean | null;
+            model?: string | null;
+            /** @description 每人每分钟几次：数字或 `"30/min"` */
+            rate?: Record<string, unknown> | null;
+        };
         /** @description 页面的请求：`prompt` 和 `messages` 至少给一个（都给时 prompt 接在最后当一条 user 消息）。 */
         SampleRequest: {
             /** @description 图片（data URL，合计 ≤ 4 MB），跟在最后一条 user 消息里 */
@@ -3151,6 +3313,19 @@ export interface components {
             /** @description true：用 SSE 逐段返回 */
             stream?: boolean;
             system?: string | null;
+        };
+        /** @description 接口里的 sample：实际生效的配置，key 只说有没有。 */
+        SampleView: {
+            /** @description 有没有 key（key 本身读不出来） */
+            api_key_set: boolean;
+            base_url?: string | null;
+            /** @description 页面现在能不能用 sample */
+            enabled: boolean;
+            model?: string | null;
+            /** @description 工作区自己设了哪几项（`enabled`、`base_url`、`model`、`api_key`、`rate`）；空 = 全用服务器的 */
+            overridden: string[];
+            /** @description 每人每分钟几次，如 `30/min` */
+            rate: string;
         };
         /** @description 模型写的全文。 */
         Sampled: {
@@ -3219,6 +3394,13 @@ export interface components {
         Seq: {
             /** Format: int64 */
             seq: number;
+        };
+        /** @description 改设置：只改给了的项。 */
+        SettingsPatch: {
+            /** @description 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认，`[]` = 都不许 */
+            content_csp_sources?: string[] | null;
+            sample?: components["schemas"]["SamplePatch"] | null;
+            types_install?: components["schemas"]["TypesInstall"] | null;
         };
         /** @description 页面的公开分享链接。 */
         ShareView: {
@@ -3422,6 +3604,11 @@ export interface components {
             /** @description 装着的所有版本（新的在前；内置类型只有一个，原生类型是空的） */
             versions: string[];
         };
+        /**
+         * @description 谁能装、卸类型。
+         * @enum {string}
+         */
+        TypesInstall: "admins" | "editors";
         Undo: {
             /**
              * Format: int64
@@ -3562,6 +3749,17 @@ export interface components {
             icon?: string | null;
             /** @description 新名字 */
             name?: string | null;
+        };
+        /** @description 工作区的设置。 */
+        WsSettingsBody: {
+            /** @description 服务器的默认（`OAD_CONTENT_CSP_SOURCES`） */
+            content_csp_default: string[];
+            /** @description 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`） */
+            content_csp_sources?: string[] | null;
+            /** @description `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set` */
+            sample: components["schemas"]["SampleView"];
+            /** @description 谁能装、卸类型 */
+            types_install: components["schemas"]["TypesInstall"];
         };
     };
     responses: never;
@@ -5583,6 +5781,50 @@ export interface operations {
         responses: {
             /** @description 成功，没有内容 */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    oidc_callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description 提供方报错时有 */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 跳到 next 或登录页 */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    oidc_start: {
+        parameters: {
+            query?: {
+                /** @description 登录完跳到哪：本站的相对路径（`/` 开头，不能是 `//`），不合格的当 `/` */
+                next?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 跳到提供方，或者（失败时）登录页 */
+            303: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9634,6 +9876,132 @@ export interface operations {
             };
         };
     };
+    list_audit: {
+        parameters: {
+            query?: {
+                /** @description 只要编号比它小的：上一页给的 `next_cursor` */
+                before?: string;
+                /** @description 同 `before`（和别的列表接口的翻页参数一样） */
+                cursor?: string;
+                /** @description 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部） */
+                limit?: number;
+                /** @description 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*` */
+                action?: string;
+                /** @description 操作人的编号 */
+                actor?: string;
+                /** @description 对象的编号 */
+                target?: string;
+            };
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditList"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    audit_csv: {
+        parameters: {
+            query?: {
+                /** @description 只要编号比它小的：上一页给的 `next_cursor` */
+                before?: string;
+                /** @description 同 `before`（和别的列表接口的翻页参数一样） */
+                cursor?: string;
+                /** @description 一页几条，默认 50，最多 500（导出 CSV 时是最多导出几条，不给就全部） */
+                limit?: number;
+                /** @description 动作，如 `member.role_changed`；以 `*` 结尾按前缀，如 `auth.*` */
+                action?: string;
+                /** @description 操作人的编号 */
+                actor?: string;
+                /** @description 对象的编号 */
+                target?: string;
+            };
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     create: {
         parameters: {
             query?: never;
@@ -10508,6 +10876,101 @@ export interface operations {
             };
             /** @description 找不到 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ws_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WsSettingsBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_ws_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WsSettingsBody"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

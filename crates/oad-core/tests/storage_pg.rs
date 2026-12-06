@@ -109,7 +109,8 @@ async fn migrate_users_pages() {
             sc.name
         ))
         .await;
-    assert_eq!(v[0].get::<_, i64>(0), 10);
+    // M5：B 路的 012 在这个分支上是第 11 个；A 路的 011 合进来以后是 12
+    assert_eq!(v[0].get::<_, i64>(0), 11);
 
     // 邮箱不分大小写
     let u = s

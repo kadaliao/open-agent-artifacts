@@ -96,6 +96,12 @@
     "stream_notes": { "name": "agent.notifications.stream", "sse": "agent", "js": "agentEvents" }
   },
   "skip": {
+    "oidc_start": "M5 合并时登记",
+    "oidc_callback": "M5 合并时登记",
+    "list_audit": "M5 合并时登记",
+    "audit_csv": "M5 合并时登记",
+    "get_ws_settings": "M5 合并时登记",
+    "patch_ws_settings": "M5 合并时登记",
     "handler": "协同编辑的 WebSocket（y-websocket 协议），只在 JS 的 @open-agent-docs/client（openPage）里有；别的语言读写正文用 pages.content",
     "list_artifacts": "M5 加进 SDK",
     "create_artifact": "M5 加进 SDK",
