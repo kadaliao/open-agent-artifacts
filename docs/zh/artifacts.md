@@ -25,6 +25,9 @@ MCP 工具（详见 [Agent](agents.md)）：
 
 HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…`（见 [openapi.json](../openapi.json) 的 `artifacts` 标签）。
 也可以导入：`POST /api/v1/workspaces/{ws}/artifacts/import`，请求体是 zip 或单个 HTML。
+列工作区里的作品：`GET /api/v1/workspaces/{ws}/artifacts?type=&q=&cursor=&limit=`，返回 `{ artifacts, cursor }`，最近更新的在前
+（`sort` 只有 `updated`），不含回收站里的；`type` 按类型筛（`html` 是自由作品），`q` 按标题筛（不分大小写），`limit` 1–200（默认 50），
+`cursor` 不是 `null` 时原样传回来取下一页。每项和 `GET /artifacts/{id}` 一样，`creator` 是创建者 `{ kind, id, name }`。
 
 ## 页面规则
 
@@ -131,6 +134,78 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 
 作品分享成公开链接后，页面能用 `user`（访客）、`state`（只读，条目里不给是谁建的、谁写的）和 `db`：只有 `read: all` 的集合能读，
 `GET /s/{token}/_/db/{集合}?page={作品}` 和 `GET /s/{token}/_/db/{集合}/{行}?page={作品}`，行里不给是谁建的、谁改的；不能写。
+
+## 类型
+
+**类型**提供做好的页面，从类型建的作品只存内容（一般是一个 JSON 文件）。团队常用的东西（清单、投票、看板……）做成类型，
+agent 只写内容，不用每次写 HTML；类型升级了，作品跟着用新页面。
+
+### 格式
+
+一个类型是一个目录（安装时打成 zip）：
+
+```
+type.json        元数据（必需）
+SKILL.md         给 agent 看的写作说明（必需）：内容文件的结构、例子、注意事项
+index.html       页面入口（type.json 的 entry），以及它用到的 js / css / 字体
+template/…       新建作品时复制进作品的初始内容（可选）
+schema.json      主内容文件的 JSON Schema（可选；有的话发布时服务器校验）
+```
+
+```json
+{
+  "id": "kanban",
+  "version": "1.2.0",
+  "name": { "zh": "看板", "en": "Kanban" },
+  "description": { "zh": "按列管理卡片", "en": "Cards in columns" },
+  "icon": "kanban",
+  "entry": "index.html",
+  "content": { "root": "content/", "index": "content/board.json", "template": "template/", "schema": "schema.json" },
+  "capabilities": { "content": {}, "state": {} },
+  "runtime": "1"
+}
+```
+
+- `id`：`[a-z0-9-]{2,40}`，不能是 `doc`、`database`；工作区装的不能和内置的重名。`version` 是 semver。
+- `content.root`（默认 `content/`）：作品自己的文件只能放在这下面，类型的文件不能放在这下面。`content.index` 是主内容文件，
+  建作品时必须有（来自 `template/` 或调用方给的文件）。`template/` 里的路径就是作品里的路径（如 `template/content/board.json`）。
+- `schema.json`：draft 2020-12，不能引用外部的 schema；装类型时先编译一遍，模板里的主内容文件也要符合。
+- `capabilities`：类型的页面要用的能力，从类型建的作品自动带上。作品自己的声明不能多出类型没写的（400 `invalid_capabilities`，
+  `error.capability`）；同名的能力用作品自己的设置。
+- 和作品一样受文件数、总大小、路径规则的限制。不合规的 400 `invalid_type`（`error.message` 说明是哪一项），
+  `runtime` 不认识 400 `unsupported_runtime`。完整的字段表见仓库的 `types/README.md`。
+
+### 安装和管理
+
+| 方法 路径 | 说明 |
+| --- | --- |
+| `GET /workspaces/{ws}/types` | `{ types: [...] }`：内置 + 已安装 + 原生（`doc`、`database`，`native: true`），按英文名排。每项 `{ id, version, versions, name, description, icon, native, builtin, installed_by, installed_at }` |
+| `GET /workspaces/{ws}/types/{id}?version=` | 详情：上面的字段，加 `type`（补全过的 type.json；原生类型是 `null`）、`skill`（SKILL.md 原文）、`schema`、`files` |
+| `GET /workspaces/{ws}/types/{id}/files/{path}?version=` | 类型的文件：附件、`nosniff`，HTML、脚本按纯文本给 |
+| `POST /workspaces/{ws}/types` | 安装：请求体是 zip（`application/zip`），或 JSON `{ "url": "https://…/x.zip" }`。工作区管理员才行。同一 id、同一版本已装（或和内置类型重名）409 `type_exists` |
+| `DELETE /workspaces/{ws}/types/{id}?version=` | 卸载（不给 version 卸全部），返回 `{ removed: [...] }`。卸掉以后某个大版本一个都不剩、还有作品（不算回收站里的）在用时 409 `type_in_use`（`error.count`）；不再被引用的文件会被回收 |
+
+从网址安装和 webhook 一样不连内网地址（除非 `OAD_WEBHOOK_ALLOW_PRIVATE`），大小上限同作品。
+
+### 从类型建作品
+
+- `POST /workspaces/{ws}/artifacts` 带 `"type": "kanban"`：文件是类型的模板，盖上请求里的 `files`（同名的换掉）；不给标题用类型的名字。
+  导入（`POST /workspaces/{ws}/artifacts/import?type=kanban`）同理：zip 里没有一个文件在 `content.root` 下时整体放进去，单个文件存成主内容文件。
+- 作品记下类型的 id 和建它时的大版本号（`ArtifactView.type_id`、`type_major`）；显示、出页面时用这个大版本里装着的最新版。
+  `ArtifactView.type` 是 `{ id, version, major, name, icon, native: false, content, entry }`，自由作品是 `null`；
+  `type_id` 有值而 `type` 是 `null` 表示类型不可用。版本里的 `type_version` 是发布时用的类型版本。
+- 版本清单里只有作品自己的文件。内容服务 `/c/{票据}/{路径}`：路径在 `content.root` 下从作品取，别的从类型取，入口是类型的 `entry`，照样注入运行时。
+- 发布、`edit_artifact`、导入时，`content.root` 以外的路径 400 `path_reserved_by_type`（`error.path`、`error.root`）；
+  写了主内容文件、类型有 schema 时不符合 400 `invalid_content`（`error.errors` 是前 20 条 `{ path, message }`，path 是 JSON Pointer）。
+- 类型被卸载、或者缺了作品的大版本时，作品显示“类型不可用”的提示页；作品的文件还在，能读、能下载。发布时 409 `type_unavailable`，
+  可以带 `type_major` 换到一个装着的大版本。
+- agent：`list_types`、`describe_type`、`create_from_type`（`type: "doc"` 建文档，`files` 给 `content.md`）。
+  `read_artifact` 的摘要写明类型和版本，默认读主内容文件。
+
+### 内置类型和 `OAD_TYPES_DIR`
+
+仓库的 `types/<id>/` 在构建时打进二进制，服务器启动时校验，坏的记警告、跳过。开发类型时把它放进 `OAD_TYPES_DIR`
+指向的目录（每个子目录一个类型），重启服务器就能用，同一个 id 用磁盘上的。内置类型不能在工作区卸载，工作区也不能装同名的。
 
 ## 安全模型
 

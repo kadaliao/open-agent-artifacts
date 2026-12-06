@@ -46,6 +46,7 @@
 | `OAD_CONTENT_CSP_SOURCES` | 见说明 | 作品页面能从哪里加载脚本、样式、字体，逗号分隔，追加在默认的 `https://cdnjs.cloudflare.com`、`https://cdn.jsdelivr.net`、`https://unpkg.com`、`https://cdn.tailwindcss.com` 后面（字体另外允许 Google Fonts）。写 `none` 清掉默认的，比如 `none,https://cdn.example.com` 只留自己的 |
 | `OAD_CONTENT_TICKET_TTL` | `43200` | 内容票据（`/c/{票据}/` 里那段）的有效期，秒。网页会在过期前换新的 |
 | `OAD_ARTIFACT_MAX_MB` | `64` | 作品一个版本所有文件合计的上限（MB）。单个文件的上限是 `OAD_MAX_UPLOAD_MB` |
+| `OAD_TYPES_DIR` | 无 | 内置作品类型的目录：下面每个子目录是一个类型（格式见[作品](artifacts.md#类型)），和打进二进制的内置类型一起用，同一个 id 用这里的。启动时读，不合规的记警告、跳过。开发类型时用 |
 | `OAD_STATE_MAX_MB` | `32` | 一个作品的共享状态合计的上限（MB）。单个值最多 256 KB、一个作品最多 10000 个键 |
 | `OAD_DB_MAX_MB` | `64` | 一个作品的 db 合计的上限（MB）。一行最多 64 KB，一个作品最多 50 个集合、10 万行 |
 | `OAD_LLM_BASE_URL` | 无 | 作品的 `sample` 能力用的模型：OpenAI 兼容接口的地址，如 `https://api.openai.com/v1`（服务器往 `<地址>/chat/completions` 发）。要和 `OAD_LLM_MODEL` 一起设；不设时 `sample` 回 503 `not_configured` |

@@ -215,3 +215,50 @@ interface ContentCap {
 
 （开工后补。）
 
+### 类型 · 服务器
+
+- **`ArtifactView.type`** 是 `{ id, version, major, name, icon, native: false, content, entry }`，比约定多 `content`
+  （`{ root, index, template, schema }`）和 `entry`（页面入口）。**类型不可用**（卸载了、没有作品的大版本）时 `type` 是 `null`、
+  `type_id` 照旧有值（和网页那一路商定的判断方式；不另设 `available`）。`ArtifactView` 另加 `type_major`（建作品时的大版本号，自由作品 `null`）
+  和 `creator`（创建者 `{ kind, id, name }`，账号不在了时 name 是空字符串；`created_by` 照旧是 id）。
+  `VersionView` 多 `type_version`（发布这一版时用的类型版本，自由作品 `null`）。
+- **作品的能力**：`capabilities` 返回的是合并后的（类型的 + 作品自己的，同名的整个用作品的设置）；库里只存作品自己的，
+  `PUT /artifacts/{id}/capabilities` 换的也是作品自己的。服务器所有按声明做的检查（state 的写入规则、db、room、页面请求、公开链接）都用合并后的。
+- **列表、详情、卸载的响应**：列表是 `{ types: [...] }`，按 `name.en`（不分大小写）排。详情是列表项的字段加 `type`（校验、补全过的 type.json：
+  `content` 的四项、`capabilities` 都有值）、`skill`、`schema`、`files`；原生类型的详情 `type: null`、`files: []`，`skill` 是一段说明（文档怎么建、数据库用哪些工具）。
+  类型的文件接口也认 `?version=`。卸载返回 `{ removed: ["1.0.0", …] }`。
+- **卸载的规则**：只有卸掉以后某个大版本一个版本都不剩、还有作品在用它时才 409 `type_in_use`；`count` 不算回收站里的作品
+  （它们恢复后显示“类型不可用”）。内置、原生类型不能卸（400）。工作区装的类型和内置类型同 id 时 409 `type_exists`（带 `builtin: true`）。
+  agent（哪怕是 write）不能装、卸（403）。
+- **建作品时缺主内容文件**：400 `invalid_content`，`errors: [{ path: "", message }]`。原生类型的 id 传给 `POST …/artifacts` 是 400。
+- **schema 只在写了主内容文件（或者换了大版本）时校验**，不是每次发布都校验：类型升级后旧内容不合新 schema 时，改别的文件照样能发。
+  `errors[].path` 是 JSON Pointer（根是空字符串），`message` 是校验库给的英文。
+- **发布多一个 `type_major`**（HTTP 和 MCP 的 `publish_artifact` 都有）：换到这个大版本（要装着）。作品的类型不可用时，发布、`edit_artifact`、
+  声明能力都是 409 `type_unavailable`（`error.id`、`error.major`），带 `type_major` 换到装着的大版本就能发；恢复旧版本不受影响。
+- **导入**：`POST …/artifacts/import?type=`。zip 里没有一个文件在 `content.root` 下时整体放进 `content.root`（导出的类型作品 zip 去掉顶层目录后就是这样）；
+  单个文件存成主内容文件。
+- **type.json 的细节**：`name`、`description` 可以是字符串（两种语言都用它）；`capabilities` 可以写数组；`entry` 要是 `.html` / `.htm`、不能在 `content.root` 下；
+  `content.root` 和 `content.template` 不能互相包含；类型的文件不能在 `content.root` 下；模板里的文件要在 `template/` + `content.root` 下，
+  模板不空时要有主内容文件。`id` 和内置类型重名的包可以作为内置类型用（`OAD_TYPES_DIR` 覆盖打包的）。
+- **JSON Schema 库**：boon 0.6.1（纯 Rust，MIT OR Apache-2.0；新带进来的 appendlist、fluent-uri 是 MIT，borrow-or-share 是 MIT-0）。
+  默认 draft 2020-12；不能 `$ref` 外部的 schema（加载器一律拒绝，文件、网址都不读）。
+- **内容服务**（给运行时和网页那一路）：`Core::resolve_content(作品, 版本, 路径)` 决定从哪取：路径为空是类型的 `entry`（自由作品 `index.html`）；
+  在 `content.root` 下从作品的版本取；别的从类型取（作品记的大版本里装着的最新版；内置类型的文件在内存里，照样有 ETag、Range）；
+  HTML 照样注入运行时。票据的 `url` 指向 `entry`。类型不可用时，空路径和 `.html` 路径给一张中英双语的提示页（200，`text/html`，
+  `<body data-oaa-type-unavailable>`，不注入运行时），作品自己的文件照样给，别的 404。
+- **内置类型从哪来**：`crates/oad-server/build.rs` 把 `types/*/`（只认子目录，跳过 `.` 开头的）打进二进制（能压 10% 以上的只放 brotli），
+  `crates/oad-server/src/types.rs` 第一次用到时解开、校验一次（坏的记警告、跳过）；`AppState::new` 设到 `core.types` 上，
+  再加上 `ServerConfig::types_dir`（命令行程序里是 `OAD_TYPES_DIR`）里的，同一个 id 用后面的。
+- **MCP**：工具从 28 个变成 31 个（`list_types`、`describe_type`、`create_from_type`，放在 `oad-mcp/src/types.rs` 自己的路由里）。
+  `create_from_type` 建文档时 `files` 里只认 `content.md`；`database` 返回提示（不算出错）。`read_artifact` 对类型作品默认读主内容文件。
+  主内容文件不合 schema 时，MCP 的错误把 `errors` 一条条列出来。`artifact_guide` 的 pages 一节开头加了“先看有没有合适的类型”。
+- **`content` 能力**：声明校验接受 `content`，设置一律规整成 `{}`。`capabilities.{zh,en}.md` 里 `content` 那一节由运行时那一路写；
+  在那之前 MCP 的 `describe_capabilities(content)` 报不认识，oad-mcp 的 `sections` 测试对缺了的 `content` 一节先跳过。
+- **列作品（约定里漏了，补上）**：`GET /workspaces/{ws}/artifacts?sort=updated&type=&q=&cursor=&limit=` 返回 `{ artifacts: [ArtifactView…], cursor }`。
+  能看工作区就能列（权限是工作区级的），不含回收站里的、不含文档；按 `updated_at` 倒序、同一时刻按 id 倒序；`sort` 只认 `updated`（别的 400）；
+  `type` 按类型 id 筛，`html` 是自由作品；`q` 按标题筛（不分大小写，`%`、`_` 按字面算）；`limit` 1–200，默认 50；`cursor` 是不透明字符串，
+  不是 null 时原样传回来取下一页，格式不对 400。每项和 `GET /artifacts/{id}` 一样（带最新版的文件清单、`creator`）。operation_id `list_artifacts`，
+  SDK 先跳过（M5）。
+- **搜索**：类型作品的搜索文字是它自己的文本文件连起来（自由作品照旧是 `index.html` 里的字）。
+- **体积**：`cargo build --release -p oad-bin`（macOS arm64）28,274,656 → 29,135,184 字节，多 860,528 字节（约 0.82 MiB，在这一路 1 MiB 的预算内）；
+  带进来的是 boon 和它的依赖、类型的代码和翻译。`types/` 现在是空的，内置类型另算。
