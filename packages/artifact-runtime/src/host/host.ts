@@ -36,6 +36,7 @@ import type {
   StateEntry,
   StateRule,
   Theme,
+  Lang,
   Thread,
   UploadedAsset,
 } from '../types.ts'
@@ -147,6 +148,8 @@ export interface StateRules {
 export interface HostInfo {
   artifact: ArtifactInfo
   theme: Theme
+  /** 网页的界面语言（M4）；不给时页面按 navigator.language 猜 */
+  lang?: Lang
   /** 作品声明的能力（`Object.keys(artifact.capabilities)`；`capabilityInfo()` 能一起算出 state、db、databases） */
   capabilities: string[]
   /** 看的人；`role` 是工作区角色，`viewer` 表示没有编辑权限（和 `state` 一起算 `StateCap.readonly`） */
@@ -206,6 +209,8 @@ export interface PushedDbChange {
 
 export interface ArtifactHost {
   setTheme(theme: Theme): void
+  /** 网页切换了界面语言 */
+  setLang(lang: Lang): void
   /** 收到 SSE `artifact.state` 时调用 */
   pushState(change: PushedStateChange): void
   /** 收到评论相关的 SSE 时调用：订阅了评论的页面会拿到新的列表，订阅了 agent 请求的页面会收到通知 */
@@ -487,6 +492,7 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     const connectInfo: ConnectInfo = {
       artifact: info.artifact,
       theme: info.theme,
+      ...(info.lang ? { lang: info.lang } : {}),
       capabilities: caps,
       viewer: info.viewer,
       readonly: ro,
@@ -996,6 +1002,11 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       if (theme !== 'light' && theme !== 'dark') return
       info.theme = theme
       if (conn) post(conn, { event: 'theme', data: theme })
+    },
+    setLang(lang) {
+      if ((lang !== 'zh' && lang !== 'en') || lang === info.lang) return
+      info.lang = lang
+      if (conn) post(conn, { event: 'lang', data: lang })
     },
     pushState(change) {
       const c = conn

@@ -85,7 +85,7 @@ describe('握手', () => {
     const s = setup()
     const oaa = s.runtime({ dark: { matches: true } })
     expect(s.theme['data-theme']).toBe('dark') // 连上之前跟系统
-    await expect(oaa.ready).resolves.toEqual({ artifact, theme: 'light' })
+    await expect(oaa.ready).resolves.toEqual({ artifact, theme: 'light', lang: 'en' }) // 宿主没给 lang、测试里没有 navigator.language：en
     expect(s.theme['data-theme']).toBe('light')
     expect(oaa.version).toBe('1')
     expect(s.connects).toHaveLength(1)
@@ -432,6 +432,42 @@ describe('主题、报错', () => {
     await tick()
     expect(seen).toEqual(['dark'])
     expect(s.theme['data-theme']).toBe('light')
+  })
+
+  it('界面语言：没连上时按 navigator.language 猜；ready 带宿主给的 lang；setLang 推给页面：<html lang> 和 on("lang")', async () => {
+    const s = setup()
+    s.host.dispose()
+    const h = createArtifactHost({
+      iframe: s.iframe,
+      channel: 'chan-1',
+      info: { artifact, theme: 'light', lang: 'zh', capabilities: ALL, viewer: alice },
+      adapter: s.adapter,
+    })
+    hosts.push(h)
+    const oaa = s.runtime({ language: 'en-US' })
+    expect(s.theme.lang).toBe('en')
+    expect((await oaa.ready).lang).toBe('zh')
+    expect(s.theme.lang).toBe('zh')
+    const seen: string[] = []
+    const off = oaa.on('lang', (l) => seen.push(l))
+    h.setLang('en')
+    h.setLang('en') // 没变：不再推
+    await tick()
+    expect(seen).toEqual(['en'])
+    expect(s.theme.lang).toBe('en')
+    off()
+    h.setLang('zh')
+    await tick()
+    expect(seen).toEqual(['en'])
+    expect(s.theme.lang).toBe('zh')
+  })
+
+  it('宿主不给 lang（旧宿主）：ready 的 lang 是按 navigator.language 猜的', async () => {
+    const s = setup()
+    const oaa = s.runtime({ language: 'zh-CN' })
+    expect((await oaa.ready).lang).toBe('zh')
+    const s2 = setup()
+    expect((await s2.runtime({ language: 'fr' }).ready).lang).toBe('en')
   })
 
   it('页面没处理的错误、rejection、被 CSP 挡下的加载转给宿主（连上之前的先攒着）', async () => {

@@ -244,7 +244,7 @@ MIME 按扩展名（`mime_guess`），文本类型带 `; charset=utf-8`。
 interface Oaa {
   readonly version: '1'
   /** 连上宿主后 resolve。不在宿主里（比如直接打开内容地址）时 reject OaaError('unavailable')。 */
-  ready: Promise<{ artifact: { id: string; title: string; version: number; live: boolean }; theme: 'light' | 'dark' }>
+  ready: Promise<{ artifact: { id: string; title: string; version: number; live: boolean }; theme: 'light' | 'dark'; lang: 'zh' | 'en' /* M4 */ }>
   use(name: 'user'): Promise<UserCap | null>
   use(name: 'state'): Promise<StateCap | null>
   use(name: 'comments'): Promise<CommentsCap | null>

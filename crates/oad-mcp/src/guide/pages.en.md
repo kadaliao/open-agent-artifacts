@@ -75,6 +75,9 @@ artifact as described below.
   (`state.readonly === true`, writes fail); a state write the rules don't allow throws `not_granted`: catch it and say so.
 - Theme: `<html>` carries `data-theme="light"` or `"dark"` and follows the app; style dark mode with
   `[data-theme="dark"] …` and listen in JS with `oaa.on('theme', t => …)`.
+- Language: `(await oaa.ready).lang` is the app's interface language (`'zh'` or `'en'`, also on `<html lang>`), and
+  `oaa.on('lang', l => …)` fires when it changes. Write the page's own buttons and messages in it; the content itself
+  stays in whatever language it was written in.
 - Uncaught errors in the page are shown to the person viewing it, who can forward them to you; handle edge cases
   (empty data, failed requests).
 

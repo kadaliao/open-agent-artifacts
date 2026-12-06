@@ -8,7 +8,7 @@
  * (e.g. `{ "state": { "rules": { "votes/": "own" } }, "user": {} }`).
  *
  * ```js
- * const { artifact, theme } = await oaa.ready           // rejects with OaaError('unavailable') outside the app
+ * const { artifact, theme, lang } = await oaa.ready     // rejects with OaaError('unavailable') outside the app
  * const state = await oaa.use('state')                   // null when not declared or not available here
  * if (state) {
  *   const me = await (await oaa.use('user'))?.me()
@@ -20,6 +20,9 @@
 
 /** Light or dark, following the app. The runtime also sets it as `<html data-theme="…">`. */
 export type Theme = 'light' | 'dark'
+
+/** The app's interface language. The runtime also sets it as `<html lang="…">`. Show your own interface text in it. */
+export type Lang = 'zh' | 'en'
 
 /** Someone who can see the artifact: a workspace member, an agent, or an anonymous visitor of a public link. */
 export interface Person {
@@ -46,6 +49,8 @@ export interface ArtifactInfo {
 export interface ReadyInfo {
   artifact: ArtifactInfo
   theme: Theme
+  /** The app's interface language (a guess from `navigator.language` when the app does not say). */
+  lang: Lang
 }
 
 /** Identity of the viewer and the workspace. Capability name: `user`. */
@@ -572,6 +577,8 @@ export interface Oaa {
   use(name: string): Promise<unknown | null>
   /** Called when the app switches between light and dark. Returns a function that removes the listener. */
   on(event: 'theme', cb: (theme: Theme) => void): () => void
+  /** Called when the app switches its interface language. Returns a function that removes the listener. */
+  on(event: 'lang', cb: (lang: Lang) => void): () => void
   readonly OaaError: OaaErrorConstructor
 }
 

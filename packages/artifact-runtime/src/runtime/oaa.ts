@@ -5,6 +5,7 @@ import type {
   Capabilities,
   Collection,
   Database,
+  Lang,
   Oaa,
   OaaErrorCode,
   Peer,
@@ -22,10 +23,12 @@ export interface RuntimeEnv {
   parent: { postMessage(message: unknown, targetOrigin: string): void } | null
   /** <script data-oaa-channel> */
   channel: string | null
-  /** <html>：设 data-theme */
+  /** <html>：设 data-theme、lang */
   root?: { setAttribute(name: string, value: string): void } | null
   /** matchMedia('(prefers-color-scheme: dark)')：连上宿主之前先跟系统 */
   dark?: { matches: boolean; addEventListener?(type: 'change', fn: () => void): void } | null
+  /** navigator.language：宿主没给界面语言时按它猜 */
+  language?: string
   /** 作品根目录的地址（/c/{ticket}/），把资源的相对地址补成绝对地址 */
   base?: string
   nonce?: string
@@ -74,6 +77,7 @@ export function createOaa(env: RuntimeEnv): Oaa {
   let cv = 0
   const tokens = new Map<number, Fn<string>>()
   const themeCbs = new Set<Fn<Theme>>()
+  const langCbs = new Set<Fn<Lang>>()
   const queued: { message: string; stack?: string }[] = []
 
   let resolveReady!: Fn<ReadyInfo>
@@ -103,6 +107,16 @@ export function createOaa(env: RuntimeEnv): Oaa {
   }
   applyTheme(theme, false)
   env.dark?.addEventListener?.('change', () => info || applyTheme(env.dark!.matches ? 'dark' : 'light', false))
+
+  let lang: Lang = /^zh/i.test(env.language || '') ? 'zh' : 'en'
+  const applyLang = (l: Lang | undefined, fire: boolean) => {
+    if (l !== 'zh' && l !== 'en') return
+    const changed = l !== lang
+    lang = l
+    env.root?.setAttribute('lang', l)
+    if (fire && changed) for (const cb of langCbs) safe(cb, l)
+  }
+  env.root?.setAttribute('lang', lang)
 
   function send(method: string, params?: unknown, transfer?: Transferable[]): Promise<any> {
     return new Promise((res, rej) => {
@@ -185,6 +199,9 @@ export function createOaa(env: RuntimeEnv): Oaa {
       case 'theme':
         applyTheme(x as Theme, true)
         break
+      case 'lang':
+        applyLang(x as Lang, true)
+        break
       case 'disconnect':
         drop()
         start() // 宿主换了（比如网页重建了宿主）：重新握手
@@ -199,6 +216,7 @@ export function createOaa(env: RuntimeEnv): Oaa {
     cv = i.content?.version ?? i.artifact.version
     p.onmessage = onPort
     applyTheme(i.theme, readyDone)
+    applyLang(i.lang, readyDone)
     // 重连时把订阅重新登记到新宿主
     for (const [sub, [m, , , params]] of subs) fire(m + '.subscribe', { ...params, sub })
     if (commentSubs.size) fire('comments.subscribe')
@@ -208,7 +226,7 @@ export function createOaa(env: RuntimeEnv): Oaa {
     if (joining) join(true).then(() => presence && send('room.presence', { data: presence[0] })).catch(warn)
     for (const q of queued.splice(0)) p.postMessage({ method: 'page.error', params: q })
     readyDone = true
-    resolveReady({ artifact: i.artifact, theme: i.theme })
+    resolveReady({ artifact: i.artifact, theme: i.theme, lang })
   }
 
   function drop() {
@@ -416,10 +434,11 @@ export function createOaa(env: RuntimeEnv): Oaa {
         () => (CAPS.includes(name) && info!.capabilities.includes(name) ? get(name) : null),
         () => null,
       )) as Oaa['use'],
-    on(event: string, cb: Fn<Theme>) {
-      if (event !== 'theme' || typeof cb !== 'function') return () => {}
-      themeCbs.add(cb)
-      return () => void themeCbs.delete(cb)
+    on(event: string, cb: Fn) {
+      const set = event === 'theme' ? themeCbs : event === 'lang' ? langCbs : null
+      if (!set || typeof cb !== 'function') return () => {}
+      set.add(cb)
+      return () => void set.delete(cb)
     },
     OaaError: OaaError as unknown as Oaa['OaaError'],
   }

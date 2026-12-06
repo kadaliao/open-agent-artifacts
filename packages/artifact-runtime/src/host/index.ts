@@ -58,6 +58,7 @@ export type {
   StateEntry,
   StateRule,
   Theme,
+  Lang,
   Thread,
   UploadedAsset,
 } from '../types.ts'

@@ -4,6 +4,8 @@
 // 不带上 oaa.d.ts 里的全局 `oaa`。
 
 export type Theme = 'light' | 'dark'
+/** 宿主网页的界面语言 */
+export type Lang = 'zh' | 'en'
 
 export interface Person {
   id: string

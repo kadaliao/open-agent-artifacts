@@ -17,6 +17,7 @@ import {
 } from '@open-agent-docs/artifact-runtime/host'
 import { useEffect, useRef, useState } from 'react'
 import { authHeaders, type Me } from '../api'
+import { useLocale } from '../i18n'
 import { useResolvedTheme } from '../lib'
 import type { PageStore } from '../store'
 import { t } from '../strings'
@@ -75,9 +76,10 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
   const [error, setError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const theme = useResolvedTheme()
+  const lang = useLocale()
   // 建宿主时用最新的值，但它们变了不用重建宿主
-  const latest = useRef({ theme, artifact, onPageError, onTicket, onPeers })
-  latest.current = { theme, artifact, onPageError, onTicket, onPeers }
+  const latest = useRef({ theme, lang, artifact, onPageError, onTicket, onPeers })
+  latest.current = { theme, lang, artifact, onPageError, onTicket, onPeers }
   const [retry, setRetry] = useState(0)
 
   // 1. 票据。看最新版时按“已知的最新版本号”找记着的票据；作品信息更新了（来了新版本）不自动换，
@@ -114,6 +116,7 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
       info: {
         artifact: { id: a.id, title: a.title, version: ticket.version, live: version === null || ticket.version === a.live_version },
         theme: latest.current.theme,
+        lang: latest.current.lang,
         viewer: { id: me.user.id, name: me.user.name, kind: 'user', avatar: me.user.avatar ?? null, role },
         // 声明的能力和 db 集合的规则、databases 的库；agent 的目标、服务器有没有模型（M1 的服务器没有这两个字段：拿不到 agent、sample）
         ...caps,
@@ -136,10 +139,13 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     }
   }, [ticket]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 3. 主题
+  // 3. 主题、界面语言
   useEffect(() => {
     host.current?.setTheme(theme)
   }, [theme])
+  useEffect(() => {
+    host.current?.setLang(lang)
+  }, [lang])
 
   // 4. 工作区 SSE：状态、记录（db 的行）、评论的变化；工作区数据库的变化（宿主只推给订阅了那个库的页面）
   useEffect(() => {

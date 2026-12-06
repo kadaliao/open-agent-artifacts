@@ -666,7 +666,7 @@ var mq=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
 if(H&&H.createArtifactHost&&H.createShareAdapter){
 var o={shareToken:c.shareToken};if(c.page)o.page=c.page;
 var host=H.createArtifactHost({iframe:f,channel:c.channel,
-info:{artifact:c.artifact,theme:mq&&mq.matches?"dark":"light",capabilities:c.capabilities,viewer:anon,readonly:true},
+info:{artifact:c.artifact,theme:mq&&mq.matches?"dark":"light",lang:/^zh/i.test(document.documentElement.lang)?"zh":"en",capabilities:c.capabilities,viewer:anon,readonly:true},
 adapter:H.createShareAdapter(o)});
 if(mq&&mq.addEventListener)mq.addEventListener("change",function(e){host.setTheme(e.matches?"dark":"light");});
 }else console.warn("[oaa] host.js unavailable");

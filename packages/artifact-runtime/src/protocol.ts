@@ -5,14 +5,14 @@
 //   宿主 → 页面  { oaa: 'connect', v: 1, channel, nonce, info } + port2
 //   请求 { id, method, params } → 回答 { id, result } | { id, error: { code, message, current? } }
 //   不要回答的通知：请求里不带 id（page.error）
-//   宿主推送 { event, data }：state、comments、theme；disconnect（宿主关掉了，页面重新握手）；
+//   宿主推送 { event, data }：state、comments、theme、lang；disconnect（宿主关掉了，页面重新握手）；
 //   M2：db（{ collection, id, row, by }）、database（{ id, seq }）、agent（请求有变化）、
 //   room（{ t: 'self' | 'peers' | 'broadcast' | 'error', … }）、sample（{ sid, text }：流式的一段）；
 //   M3：content（{ version, by }：作品有了新版本，docs/m3-contract.md §3）
 //
 // nonce：页面每次加载随机生成一个。宿主收到同一个 nonce 的重发 hello（connect 还在路上）时不再建新连接；
 // 换了 nonce 就是页面重新加载了，旧连接作废。
-import type { ArtifactInfo, OaaErrorCode, Person, Theme } from './types.ts'
+import type { ArtifactInfo, Lang, OaaErrorCode, Person, Theme } from './types.ts'
 
 export const PROTOCOL_VERSION = 1
 
@@ -26,6 +26,8 @@ export interface HelloMessage {
 export interface ConnectInfo {
   artifact: ArtifactInfo
   theme: Theme
+  /** 宿主的界面语言（M4 加的；旧宿主不给，运行时按 navigator.language 猜） */
+  lang?: Lang
   /** 实际提供的能力：声明了的、宿主（和适配器）支持的 */
   capabilities: string[]
   viewer: Person
@@ -72,7 +74,7 @@ export interface ResponseMessage {
 }
 
 export interface PushMessage {
-  event: 'state' | 'comments' | 'theme' | 'disconnect' | 'db' | 'database' | 'agent' | 'room' | 'sample' | 'content'
+  event: 'state' | 'comments' | 'theme' | 'lang' | 'disconnect' | 'db' | 'database' | 'agent' | 'room' | 'sample' | 'content'
   data?: unknown
 }
 

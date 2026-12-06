@@ -14,6 +14,7 @@ if (!w.oaa) {
     channel: s?.getAttribute('data-oaa-channel') || null,
     root: document.documentElement,
     dark: window.matchMedia?.('(prefers-color-scheme: dark)'),
+    language: navigator.language,
     base: root ? root[1] : document.baseURI,
   })
 }
