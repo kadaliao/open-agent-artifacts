@@ -957,6 +957,34 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "images must be image data URLs (data:image/...;base64,...)",
     ),
     ("带图片时要有一条 user 消息", "Images need a user message"),
+    // M3：修订建议、导入导出
+    (
+        "块 {block} 上有没处理的整块建议 {sid}，先接受或拒绝它",
+        "Block {block} has an unresolved whole-block suggestion {sid}; accept or reject it first",
+    ),
+    (
+        "建议模式下第 {a} 步和第 {b} 步改到了同一块，分两次改",
+        "In suggest mode, steps {a} and {b} touch the same block; split them into two edits",
+    ),
+    ("找不到建议 {sid}", "Suggestion {sid} not found"),
+    (
+        "{who} 接受了你在页面《{title}》（page_id: {page}）里提的建议 {ids}，改动已经写进正文。要接着改先用 read_page 看最新的内容。",
+        "{who} accepted your suggestions {ids} on the page \"{title}\" (page_id: {page}); the changes are now part of the text. Use read_page to see the latest content before editing further.",
+    ),
+    (
+        "{who} 拒绝了你在页面《{title}》（page_id: {page}）里提的建议 {ids}，正文恢复原样。要接着改先用 read_page 看最新的内容。",
+        "{who} rejected your suggestions {ids} on the page \"{title}\" (page_id: {page}); the text is back to how it was. Use read_page to see the latest content before editing further.",
+    ),
+    (
+        "不是 UTF-8 编码的 Markdown 文件",
+        "Not a UTF-8 Markdown file",
+    ),
+    ("不是 Word 文档（docx）", "Not a Word document (docx)"),
+    ("docx 坏了：{e}", "The docx is damaged: {e}"),
+    ("docx 解开后太大", "The docx is too large when unpacked"),
+    ("docx 读不了", "Can't read the docx"),
+    ("docx 读不了：{e}", "Can't read the docx: {e}"),
+    ("生成 docx 失败：{e}", "Failed to build the docx: {e}"),
 ];
 
 /// oad-db 的话的英文（DbError、公式错误）：oad-db 只出中文，用到它的地方带上这张表翻。

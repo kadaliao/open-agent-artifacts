@@ -169,7 +169,8 @@ impl Known {
     }
 }
 
-fn needs_resolving(nodes: &[Node]) -> bool {
+/// 输入里有没有要对照页面的东西（建议、占位块）；没有就不用读整页。
+pub fn needs_resolving(nodes: &[Node]) -> bool {
     nodes
         .iter()
         .any(|n| ms::has_suggestions(n) || ms::has_pending(n))

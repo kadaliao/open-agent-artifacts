@@ -12,6 +12,7 @@ pub mod dbcsv;
 pub mod dbdoc;
 pub mod dbengine;
 pub mod dbschema;
+pub mod docx;
 mod error;
 pub mod events;
 pub mod history;
@@ -32,6 +33,8 @@ pub mod share;
 pub mod signed;
 pub mod ssrf;
 pub mod storage;
+pub mod suggestions;
+pub mod transfer;
 pub mod trash;
 pub mod tree;
 pub mod tz;
@@ -47,6 +50,7 @@ pub use model::*;
 pub use notify::{Notifier, NotifyConfig};
 pub use oad_doc::{Node, PageDoc};
 pub use storage::Storage;
+pub use suggestions::{EditMode, Pick, SuggestAction, SuggestionView};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -530,6 +534,7 @@ impl Core {
             principal: who.clone(),
             block: None,
         };
+        let who = who.clone();
         self.hub
             .edit(
                 id,
@@ -540,6 +545,8 @@ impl Core {
                     ..Default::default()
                 },
                 move |d| {
+                    let mut doc = doc;
+                    doc.content = suggestions::resolve_in(d, &who, doc.content);
                     d.set_content(&doc);
                     Ok(())
                 },
@@ -582,6 +589,7 @@ impl Core {
             principal: who.clone(),
             block: Some(b.clone()),
         };
+        let who = who.clone();
         self.hub
             .edit(
                 id,
@@ -591,7 +599,7 @@ impl Core {
                     content: vec![b.clone()],
                     ..Default::default()
                 },
-                move |d| Ok(d.replace_block(&b, &nodes)?),
+                move |d| Ok(d.replace_block(&b, &suggestions::resolve_in(d, &who, nodes))?),
             )
             .await
     }
@@ -609,17 +617,15 @@ impl Core {
             principal: who.clone(),
             block: after.clone(),
         };
+        let who = who.clone();
         self.hub
-            .edit(
-                id,
-                Some(w),
-                None,
-                Targets::default(),
-                move |d| match after {
+            .edit(id, Some(w), None, Targets::default(), move |d| {
+                let nodes = suggestions::resolve_in(d, &who, nodes);
+                match after {
                     Some(a) => Ok(d.insert_after(Some(&a), &nodes)?),
                     None => Ok(d.append(&nodes)),
-                },
-            )
+                }
+            })
             .await
     }
 
@@ -645,6 +651,22 @@ impl Core {
         base: Option<Vec<u8>>,
         ops: Vec<BlockOp>,
     ) -> Result<Vec<Vec<String>>> {
+        Ok(self
+            .edit_blocks_mode(id, who, base, ops, EditMode::Edit)
+            .await?
+            .0)
+    }
+
+    /// 同 [`Core::edit_blocks`]，`mode` 是 `Suggest` 时改动写成修订建议（见 `oad_doc::suggest`），
+    /// 另外返回这次的建议编号（其实什么都没改时是 None）。
+    pub async fn edit_blocks_mode(
+        &self,
+        id: &str,
+        who: &Principal,
+        base: Option<Vec<u8>>,
+        ops: Vec<BlockOp>,
+        mode: EditMode,
+    ) -> Result<(Vec<Vec<String>>, Option<String>)> {
         self.doc_for(id, who, true).await?;
         if ops.is_empty() {
             return Err(Error::BadRequest("ops 是空的".into()));
@@ -665,6 +687,7 @@ impl Core {
                 BlockOp::Append { .. } => {}
             }
         }
+        let who = who.clone();
         self.hub
             .edit(id, Some(w), base, targets, move |d| {
                 // 直接写在文档上、没法撤回：先检查一遍，有一步不行就都不改
@@ -679,7 +702,20 @@ impl Core {
                         gone.insert(block.clone());
                     }
                 }
-                let md = |m: &str| oad_markdown::parse(m).content;
+                if mode == EditMode::Suggest {
+                    return suggestions::suggest_ops(d, &who, &ops);
+                }
+                // 输入里的建议、占位块对照页面：要对照时整页只读一次（改之前的样子）
+                let mut known: Option<oad_doc::suggest::Known> = None;
+                let stamp = suggestions::stamp(&who);
+                let mut md = |m: &str| {
+                    let nodes = oad_markdown::parse(m).content;
+                    if !oad_doc::suggest::needs_resolving(&nodes) {
+                        return nodes;
+                    }
+                    let k = known.get_or_insert_with(|| oad_doc::suggest::Known::of(&d.to_node()));
+                    oad_doc::suggest::resolve(nodes, k, &stamp)
+                };
                 let mut out = Vec::new();
                 for (i, op) in ops.iter().enumerate() {
                     let r = match op {
@@ -702,7 +738,7 @@ impl Core {
                         e => e,
                     })?);
                 }
-                Ok(out)
+                Ok((out, None))
             })
             .await
     }

@@ -10,6 +10,7 @@ async-trait = "0.1.92"
 base64 = "0.23.1"
 blurhash = "0.2.3"
 csv = "1.4.0"
+docx-rs = { version = "0.4.22", default-features = false }
 bytes = "1.12.2"
 futures-util = "0.3.34"
 hmac = "0.13.0"

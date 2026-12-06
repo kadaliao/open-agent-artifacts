@@ -283,7 +283,8 @@ impl Ctx {
             },
             text,
         }));
-        // 正文：按块，只换变了的
+        // 正文：按块，只换变了的。修订建议按全部拒绝（只看原文），占位块跳过
+        let node = oad_markdown::suggest::original(&node);
         let mut now: HashMap<String, u64> = HashMap::new();
         let mut blocks = Vec::new();
         for b in &node.content {
