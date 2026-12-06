@@ -505,7 +505,7 @@ describe('databases', () => {
     expect(schema.props.map((p) => p.key)).toEqual(['k_title', 'k_status'])
     expect(schema.views).toEqual([{ id: 'v1', name: 'Board', type: 'board' }])
     const q = { view: 'v1', filter: { op: 'and', items: [{ prop: 'Status', cond: 'eq', value: 'To do' }] }, sort: [{ prop: 'Name', dir: 'desc' }], limit: 50, cursor: '50' }
-    expect(await tasks.query(q)).toEqual({ rows: [dbRow('r1', 'Write report', 'todo')], cursor: null })
+    expect(await tasks.query(q)).toEqual({ rows: [dbRow('r1', 'Write report', 'todo')], cursor: null, total: 1 })
     expect(s.mem.calls).toContain(`dbQuery db1 ${JSON.stringify(q)}`)
     await tasks.query()
     expect(s.mem.calls.at(-1)).toBe('dbQuery db1 {}')

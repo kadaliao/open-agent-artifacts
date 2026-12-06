@@ -146,6 +146,12 @@ export interface DatabaseProp {
   name: string
   type: string
   options?: unknown
+  /** 数字的显示：number、comma、percent、cny、usd */
+  format?: string
+  precision?: number
+  /** 日期的显示：iso、zh、slash、relative */
+  date_format?: string
+  prefix?: string
 }
 
 export interface DatabaseView {
@@ -178,6 +184,8 @@ export interface DbRow {
 export interface DbRowPage {
   rows: DbRow[]
   cursor: string | null
+  /** 符合条件的总行数 */
+  total: number
 }
 
 export interface DatabaseChange {

@@ -294,7 +294,8 @@ export function memoryAdapter(opts: { readonly?: boolean; comments?: boolean; up
       },
       async dbQuery(id, q) {
         calls.push(`dbQuery ${id} ${JSON.stringify(q)}`)
-        return { rows: structuredClone(dbs.get(id)!.rows), cursor: null }
+        const rows = structuredClone(dbs.get(id)!.rows)
+        return { rows, cursor: null, total: rows.length }
       },
       async dbAdd(id, props) {
         calls.push(`dbAdd ${id}`)

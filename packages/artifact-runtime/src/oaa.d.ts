@@ -317,6 +317,14 @@ export interface DatabaseProp {
   /** `title`, `text`, `number`, `select`, `multi_select`, `status`, `date`, `person`, `checkbox`, `url`, … */
   type: string
   options?: unknown
+  /** How numbers are shown in the app: `number`, `comma` (thousands separators), `percent`, `cny` or `usd`. */
+  format?: string
+  /** Decimal places for numbers (absent: as the value is). */
+  precision?: number
+  /** How dates are shown: `iso` (2026-11-15), `zh` (2026年11月15日), `slash` (2026/11/15) or `relative`. */
+  date_format?: string
+  /** Prefix of an auto-number property (`T-` in T-12). */
+  prefix?: string
 }
 
 export interface DatabaseView {
@@ -367,6 +375,8 @@ export interface DbRow {
 export interface DbRowPage {
   rows: DbRow[]
   cursor: string | null
+  /** How many rows match the query in all (every page). */
+  total: number
 }
 
 /** Something changed in a watched database: query it again. */

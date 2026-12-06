@@ -285,6 +285,8 @@ interface RoomCap {
   注意页面可以把读到的东西写进 `state` 给别人看，所以只列需要的库。
 - `DbRow.props` 按属性的 key 给，值是存的样子：select / status 是选项 id（用 `schema()` 里属性的 `options` 换成名字），
   日期是 `{ start, end? }`。公式、汇总这些算出来的值也在里面。`title` 是标题属性的值，`url` 是这一行在应用里的地址。
+  属性的 `format`（`number`、`comma`、`percent`、`cny`、`usd`）、`precision`、`date_format` 是应用里怎么显示它；
+  `query()` 还返回 `total`：符合条件的总行数。
 - `query` 的筛选、排序和应用里的视图一样：`filter: { op: 'and', items: [{ prop, cond, value }] }`（`prop` 写 key 或名字，
   `cond` 是 `eq`、`neq`、`contains`、`gt`、`lt`、`empty`……，选项可以写名字），`sort: [{ prop, dir: 'desc' }]`；
   也可以直接用某个视图（`view: 视图 id`）。一次最多 500 行（默认 100），`cursor` 取下一页。
@@ -294,7 +296,7 @@ interface RoomCap {
 const databases = await oaa.use('databases')
 const tasks = databases && await databases.open('<库的页面 id>')
 if (tasks) {
-  const { props } = await tasks.schema()            // props: [{ key, name, type, options? }]，views: [{ id, name, type }]
+  const { props } = await tasks.schema()            // props: [{ key, name, type, options?, format? }]，views: [{ id, name, type }]
   const status = props.find(p => p.type === 'status')
   const load = async () => {
     const { rows } = await tasks.query({ filter: { op: 'and', items: [{ prop: status.key, cond: 'neq', value: '完成' }] }, limit: 500 })
@@ -313,8 +315,8 @@ if (tasks) {
 interface Database {
   readonly id: string
   readonly title: string
-  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown }[]; views: { id: string; name: string; type: string }[] }>
-  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null }>
+  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown; format?: string; precision?: number; date_format?: string; prefix?: string }[]; views: { id: string; name: string; type: string }[] }>
+  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null; total: number }>
   add(props: Record<string, unknown>): Promise<DbRow>
   update(rowId: string, props: Record<string, unknown>): Promise<DbRow>
   subscribe(cb: (change: { seq: number }) => void): () => void
@@ -512,8 +514,8 @@ interface DbRow { id: string; title: string; props: Record<string, unknown>; url
 interface Database {
   readonly id: string
   readonly title: string
-  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown }[]; views: { id: string; name: string; type: string }[] }>
-  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null }>
+  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown; format?: string; precision?: number; date_format?: string; prefix?: string }[]; views: { id: string; name: string; type: string }[] }>
+  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null; total: number }>
   add(props: Record<string, unknown>): Promise<DbRow>
   update(rowId: string, props: Record<string, unknown>): Promise<DbRow>
   subscribe(cb: (change: { seq: number }) => void): () => void

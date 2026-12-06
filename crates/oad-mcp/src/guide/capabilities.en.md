@@ -312,7 +312,8 @@ page**, for boards, reports, entry forms. The declaration lists the databases th
   they are in the artifact's workspace, otherwise `invalid_capabilities`. Pages can copy what they read into `state` for
   others to see, so list only the databases you need.
 - `DbRow.props` is keyed by property key, values as stored: select and status hold option ids (map them to names with
-  the property's `options` from `schema()`), dates are `{ start, end? }`. Computed values (formula, rollup…) are included.
+  the property's `options` from `schema()`), dates are `{ start, end? }`. Computed values (formula, rollup…) are included. A property's `format` (`number`, `comma`, `percent`, `cny`, `usd`),
+  `precision` and `date_format` say how the app shows it; `query()` also returns `total`, the number of matching rows.
   `title` is the title property's value, `url` the row's address in the app.
 - `query` filters and sorts like the app's views: `filter: { op: 'and', items: [{ prop, cond, value }] }` (`prop` is a key
   or name, `cond` is `eq`, `neq`, `contains`, `gt`, `lt`, `empty`…, options may be given by name),
@@ -324,7 +325,7 @@ page**, for boards, reports, entry forms. The declaration lists the databases th
 const databases = await oaa.use('databases')
 const tasks = databases && await databases.open('<database page id>')
 if (tasks) {
-  const { props } = await tasks.schema()            // props: [{ key, name, type, options? }], views: [{ id, name, type }]
+  const { props } = await tasks.schema()            // props: [{ key, name, type, options?, format? }], views: [{ id, name, type }]
   const status = props.find(p => p.type === 'status')
   const load = async () => {
     const { rows } = await tasks.query({ filter: { op: 'and', items: [{ prop: status.key, cond: 'neq', value: 'Done' }] }, limit: 500 })
@@ -343,8 +344,8 @@ if (tasks) {
 interface Database {
   readonly id: string
   readonly title: string
-  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown }[]; views: { id: string; name: string; type: string }[] }>
-  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null }>
+  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown; format?: string; precision?: number; date_format?: string; prefix?: string }[]; views: { id: string; name: string; type: string }[] }>
+  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null; total: number }>
   add(props: Record<string, unknown>): Promise<DbRow>
   update(rowId: string, props: Record<string, unknown>): Promise<DbRow>
   subscribe(cb: (change: { seq: number }) => void): () => void
@@ -553,8 +554,8 @@ interface DbRow { id: string; title: string; props: Record<string, unknown>; url
 interface Database {
   readonly id: string
   readonly title: string
-  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown }[]; views: { id: string; name: string; type: string }[] }>
-  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null }>
+  schema(): Promise<{ props: { key: string; name: string; type: string; options?: unknown; format?: string; precision?: number; date_format?: string; prefix?: string }[]; views: { id: string; name: string; type: string }[] }>
+  query(q?: { view?: string; filter?: unknown; sort?: unknown; limit?: number; cursor?: string }): Promise<{ rows: DbRow[]; cursor: string | null; total: number }>
   add(props: Record<string, unknown>): Promise<DbRow>
   update(rowId: string, props: Record<string, unknown>): Promise<DbRow>
   subscribe(cb: (change: { seq: number }) => void): () => void
