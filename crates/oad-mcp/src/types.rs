@@ -31,6 +31,8 @@ pub struct CreateFromTypeArgs {
     pub files: Vec<crate::FileArg>,
     /// 放在哪个页面下面；不给就在最外层。
     pub parent_id: Option<String>,
+    /// 作品自己的能力声明（写法同 declare_capabilities），和类型的能力合在一起；不能多出类型声明了的能力。比如看板列出要读的库：{"databases": {"ids": ["<库的 page_id>"]}}。
+    pub capabilities: Option<serde_json::Value>,
 }
 
 fn name_of(lang: Lang, s: &TypeSummary) -> String {
@@ -198,6 +200,12 @@ impl OadMcp {
                 ));
             }
             "doc" => {
+                if a.capabilities.is_some() {
+                    return fail(
+                        lang,
+                        CoreError::BadRequest("文档没有能力声明，不要给 capabilities".into()),
+                    );
+                }
                 let md = a
                     .files
                     .iter()
@@ -258,6 +266,7 @@ impl OadMcp {
                         parent_id: opt_id(a.parent_id),
                         files,
                         type_id: Some(t.to_string()),
+                        capabilities: a.capabilities,
                         ..Default::default()
                     },
                 )

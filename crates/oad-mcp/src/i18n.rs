@@ -616,6 +616,14 @@ pub static MCP: Table = &[
         "Which page to put it under; top level if omitted.",
     ),
     (
+        "作品自己的能力声明（写法同 declare_capabilities），和类型的能力合在一起；不能多出类型声明了的能力。比如看板列出要读的库：{\"databases\": {\"ids\": [\"<库的 page_id>\"]}}。",
+        "The artifact's own capability declaration (written as for declare_capabilities), merged with the type's; it may only set capabilities the type declares. For example a dashboard listing the databases it reads: {\"databases\": {\"ids\": [\"<database page_id>\"]}}.",
+    ),
+    (
+        "文档没有能力声明，不要给 capabilities",
+        "Docs have no capability declaration: leave out capabilities",
+    ),
+    (
         "类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）。",
         "For an artifact made from a type: switch to this major version of the type (it must be installed; when the type is unavailable, use it to move to an installed major version).",
     ),

@@ -344,7 +344,17 @@ async fn third_party_poll() {
     assert_eq!(st, 200, "{l}");
     let list = l["types"].as_array().unwrap();
     let ids_in: Vec<&str> = list.iter().map(|t| t["id"].as_str().unwrap()).collect();
-    assert_eq!(ids_in, ["checklist", "database", "doc", "poll"], "{l}");
+    // 内置类型会越来越多（M4 起）：只要求这几个都在、按名字排好
+    for id in ["checklist", "database", "doc", "poll"] {
+        assert!(ids_in.contains(&id), "{id}: {l}");
+    }
+    let names: Vec<String> = list
+        .iter()
+        .map(|t| t["name"]["en"].as_str().unwrap_or_default().to_lowercase())
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted, "{l}");
     let cl = list.iter().find(|t| t["id"] == "checklist").unwrap();
     assert_eq!(cl["builtin"], true);
     let doc = list.iter().find(|t| t["id"] == "doc").unwrap();
@@ -402,6 +412,47 @@ async fn third_party_poll() {
     let id = field(&t, "artifact_id");
     assert_eq!(field(&t, "version"), "1");
     assert!(t.contains("poll 1.0.0"), "{t}");
+
+    // M4 §2.1：建的时候一起声明作品自己的能力（改类型声明了的能力的设置可以，多出类型没有的不行）
+    let (t, err) = call(
+        &m,
+        "create_from_type",
+        json!({ "type": "poll", "title": "带能力", "capabilities": { "state": { "rules": { "votes/": "all" } } } }),
+    )
+    .await;
+    assert!(!err, "{t}");
+    let with_caps = field(&t, "artifact_id");
+    let (st, a) = json(as_user(
+        c.get(s.api(&format!("/artifacts/{with_caps}"))),
+        "carol",
+    ))
+    .await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!(
+        a["capabilities"],
+        json!({ "content": {}, "state": { "rules": { "votes/": "all" } } })
+    );
+    // 只为看能力建的，放进回收站（后面数“在用的作品”时不算它）
+    let r = as_user(c.delete(s.api(&format!("/pages/{with_caps}"))), "alice")
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+    let (t, err) = call(
+        &m,
+        "create_from_type",
+        json!({ "type": "poll", "title": "多出能力", "capabilities": { "room": {} } }),
+    )
+    .await;
+    // MCP 给的是说明（不带错误码）：说清楚是哪个能力
+    assert!(err && t.contains("room"), "{t}");
+    let (t, err) = call(
+        &m,
+        "create_from_type",
+        json!({ "type": "doc", "title": "文档", "capabilities": { "state": {} } }),
+    )
+    .await;
+    assert!(err && t.contains("capabilities"), "{t}");
 
     // ArtifactView.type、能力 = 类型的 + 自己的、清单里只有作品自己的文件
     let (st, a) = json(as_user(c.get(s.api(&format!("/artifacts/{id}"))), "carol")).await;
