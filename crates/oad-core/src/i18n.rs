@@ -585,6 +585,15 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
     ("选项要有名字", "Option needs a name"),
     ("formula 要是字符串", "formula must be a string"),
     ("「{name}」不是关联", "\"{name}\" is not a relation"),
+    ("关联的库 {t} 不存在", "Related database {t} not found"),
+    (
+        "看不到「{name}」关联的库，不能改这一列",
+        "You can't see the database \"{name}\" links to, so you can't change this column",
+    ),
+    (
+        "看不到「{name}」关联的库，不能改这一列的类型和设置",
+        "You can't see the database \"{name}\" links to, so you can't change this column's type or settings",
+    ),
     (
         "关联的库里没有属性「{t}」",
         "The related database has no property \"{t}\"",
