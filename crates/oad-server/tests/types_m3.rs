@@ -339,12 +339,14 @@ async fn third_party_poll() {
     .await;
     assert_eq!(st, 400, "{e}");
 
-    // 列表：内置（没有）+ 装的 + 原生，按英文名排
+    // 列表：内置（打进二进制的 checklist）+ 装的 + 原生，按英文名排
     let (st, l) = json(as_user(c.get(&types), "carol")).await;
     assert_eq!(st, 200, "{l}");
     let list = l["types"].as_array().unwrap();
     let ids_in: Vec<&str> = list.iter().map(|t| t["id"].as_str().unwrap()).collect();
-    assert_eq!(ids_in, ["database", "doc", "poll"], "{l}");
+    assert_eq!(ids_in, ["checklist", "database", "doc", "poll"], "{l}");
+    let cl = list.iter().find(|t| t["id"] == "checklist").unwrap();
+    assert_eq!(cl["builtin"], true);
     let doc = list.iter().find(|t| t["id"] == "doc").unwrap();
     assert_eq!(doc["native"], true);
     assert_eq!(doc["version"], Value::Null);
