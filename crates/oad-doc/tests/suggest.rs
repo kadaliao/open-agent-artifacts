@@ -164,3 +164,48 @@ fn accept_reject_in_y() {
     assert_eq!(out.content[1].attr_str("id"), b1.attr_str("id"));
     assert_eq!(out.content[2].attr_str("id"), b2.attr_str("id"));
 }
+
+/// Y 的 insert 会沿用前一段字的格式：建议后面接着写的普通字不能带上建议标记，去掉标记时也一样。
+#[test]
+fn plain_text_after_suggestion_stays_plain() {
+    let p = page();
+    let d = p.to_node();
+    let b1 = d.content[1].clone();
+    let id = b1.attr_str("id").unwrap().to_string();
+    let r = suggest::replace(
+        &b1,
+        parse("第一段原来的文字。补").content,
+        &Known::of(&d),
+        &bot("s1"),
+    )
+    .unwrap();
+    p.replace_block(&id, &r).unwrap();
+    // 紧挨着插入的字后面再写普通字（普通模式，原样带回建议）
+    let now = p.to_node();
+    let md = serialize(&Node::new("doc").children(vec![now.content[1].clone()]));
+    assert_eq!(md, "第一段原来的文字。{++补++}[^s:s1]\n");
+    let me = Stamp {
+        author: json!({ "id": "u1", "name": "人", "kind": "user" }),
+        at: 1,
+    };
+    let more = suggest::resolve(
+        parse("第一段原来的文字。{++补++}[^s:s1]上").content,
+        &Known::of(&now),
+        &me,
+    );
+    p.replace_block(&id, &more).unwrap();
+    let b = p.block(&id).unwrap();
+    let last = b.content.last().unwrap();
+    assert_eq!(last.text.as_deref(), Some("上"));
+    assert!(last.marks.is_empty(), "{:?}", last.marks);
+    // 接受以后整段没有标记
+    let all = ms::apply(&p.to_node(), &|_| true, true);
+    p.set_content(&all);
+    let b = p.block(&id).unwrap();
+    assert_eq!(b.content.len(), 1);
+    assert!(b.content[0].marks.is_empty());
+    assert_eq!(b.plain_text(), "第一段原来的文字。补上");
+    // 增量编码给另一个副本，一样
+    let q = PageDoc::from_update(9, &p.encode_state()).unwrap();
+    assert_eq!(q.block(&id).unwrap(), b);
+}
