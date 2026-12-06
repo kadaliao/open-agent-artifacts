@@ -63,7 +63,8 @@ export async function snapshotPng(root, opts = {}) {
   const lang = document.documentElement.lang || 'zh'
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" data-theme="${theme}" lang="${lang}">` +
-    `<style>${opts.css ?? ''}</style>` +
+    // 样式里有 < 和 & 时 SVG（XML）就解析不了：包进 CDATA
+    `<style><![CDATA[${String(opts.css ?? '').replaceAll(']]>', ']]]]><![CDATA[>')}]]></style>` +
     `<foreignObject x="0" y="0" width="100%" height="100%">` +
     `<div xmlns="http://www.w3.org/1999/xhtml" class="export-root" style="width:${width}px;min-height:${height}px;background:${opts.bg ?? '#fff'}">${html}</div>` +
     `</foreignObject></svg>`
