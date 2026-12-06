@@ -12,7 +12,8 @@ export function group3(v, decimals = 0, trim = false) {
   let [int, frac] = s.split('.')
   int = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
   const out = frac ? `${int}.${frac}` : int
-  return neg && out !== '0' ? '-' + out : out
+  // 舍入以后是 0 的（-0.001 → 0.00）不带负号
+  return neg && /[1-9]/.test(out) ? '-' + out : out
 }
 
 /** 按十进制四舍五入（避开 1.005 → 1.00 这类二进制误差） */
@@ -136,6 +137,11 @@ export function ymd(v) {
   if (v === null || v === undefined || v === '') return null
   if (typeof v === 'object' && !(v instanceof Date) && v.start !== undefined) return ymd(v.start)
   if (typeof v === 'string') {
+    // 带时区的时刻（2026-12-06T18:26:00Z，创建时间之类）：换成本地的日期
+    if (/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(v.trim())) {
+      const t = Date.parse(v)
+      if (!Number.isNaN(t)) return ymd(new Date(t))
+    }
     const m = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/.exec(v.trim())
     if (m) {
       const r = { y: +m[1], m: +m[2], d: m[3] ? +m[3] : 1 }
@@ -275,8 +281,9 @@ export function formatTicks(ticks, fmt = {}, lang = 'zh') {
   const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1
   const f = { ...fmt, compact: c }
   if (!c) {
-    const s = fmt.style === 'percent' ? step * 100 : step
-    f.decimals = s >= 1 || Number.isInteger(s) ? 0 : Math.min(4, Math.ceil(-Math.log10(s) - 1e-9))
+    // 小数位跟着步长走（0.25 → 2 位，2.5 → 1 位），一根轴上位数一样
+    const s = round(fmt.style === 'percent' ? step * 100 : step, 6)
+    f.decimals = Math.min(4, (String(s).split('.')[1] ?? '').length)
   }
   return ticks.map((v) => formatValue(v, f, lang))
 }

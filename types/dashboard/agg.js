@@ -349,18 +349,20 @@ export function buildGroups(rows, spec, getterOf, match) {
     }
   }
 
-  // 系列：选项按库里的顺序，其余按行数多少；最多 8 个，多的并成“其他”
+  // 系列：选项按库里的顺序，日期按先后，其余按名字（颜色跟着系列走，不跟着大小排名变）；
+  // 最多 8 个，多的并成“其他”（选项、日期留前 7 个，其余留行数最多的 7 个）
   let series = [...seriesKeys.keys()]
+  let foldSeries = null
   if (sg) {
     const order = sg.options
-    if (order && seriesType === 'option') series.sort((a, b) => rank(order, a) - rank(order, b))
-    else if (seriesType === 'date') series.sort()
-    else series.sort((a, b) => seriesKeys.get(b) - seriesKeys.get(a) || byLabel(a, b))
-  }
-  let foldSeries = null
-  if (series.length > 8) {
-    foldSeries = new Set(series.slice(7))
-    series = [...series.slice(0, 7), OTHER]
+    const natural = (a, b) => (a === EMPTY ? 1 : b === EMPTY ? -1 : 0) || (order && seriesType === 'option' ? rank(order, a) - rank(order, b) : 0) || (seriesType === 'date' ? (a < b ? -1 : a > b ? 1 : 0) : byLabel(a, b))
+    let keep = series
+    if (series.length > 8) {
+      keep = (order && seriesType === 'option') || seriesType === 'date' ? [...series].sort(natural).slice(0, 7) : [...series].sort((a, b) => seriesKeys.get(b) - seriesKeys.get(a) || natural(a, b)).slice(0, 7)
+      foldSeries = new Set(series.filter((x) => !keep.includes(x)))
+    }
+    series = [...keep].sort(natural)
+    if (foldSeries) series.push(OTHER)
   }
   if (!series.length) series = ['']
 
@@ -375,6 +377,15 @@ export function buildGroups(rows, spec, getterOf, match) {
   let groups = [...map.entries()].map(([k, m]) => groupOf(k, m))
   for (const g of groups) if (g.total === null) g.total = g.values[0]
 
+  // 日期轴上不放“没有日期”那一组（单独数出来，页面上说一句）
+  let undated = 0
+  if (keyType === 'date') {
+    const e = groups.find((g) => g.key === EMPTY)
+    if (e) {
+      undated = (e.all ?? e.rows.flat()).length
+      groups = groups.filter((g) => g !== e)
+    }
+  }
   // 日期：补上中间没有数据的桶（count / sum 是 0，其余是空）
   if (keyType === 'date' && spec.fill !== false && groups.length) {
     const keys = groups.map((g) => g.key).filter((k) => k !== EMPTY).sort()
@@ -384,7 +395,7 @@ export function buildGroups(rows, spec, getterOf, match) {
         const have = new Map(groups.map((g) => [g.key, g]))
         const zero = ['count', 'sum', 'distinct', undefined].includes(spec.value?.op) ? 0 : null
         const fill = (k) => have.get(k) ?? { key: k, values: series.map(() => zero), rows: series.map(() => []), total: zero, all: [] }
-        groups = [...range.map(fill), ...(have.has(EMPTY) ? [have.get(EMPTY)] : [])]
+        groups = range.map(fill)
       }
     }
   }
@@ -431,6 +442,7 @@ export function buildGroups(rows, spec, getterOf, match) {
     series: series.map((k) => ({ key: k })),
     rowCount: rows.length,
     hidden,
+    undated,
   }
 }
 

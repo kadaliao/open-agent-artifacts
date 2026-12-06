@@ -512,6 +512,7 @@ function footText(w, r) {
   const out = []
   if (r.model?.hidden) out.push(t({ zh: `只显示前 ${r.model.groups.length} 组，还有 ${r.model.hidden} 组`, en: `Top ${r.model.groups.length} shown; ${r.model.hidden} more groups` }))
   if (r.table && r.table.total > r.table.rows.length) out.push(t({ zh: `共 ${r.table.total} 行，显示前 ${r.table.rows.length} 行`, en: `${r.table.rows.length} of ${r.table.total} rows` }))
+  if (r.model?.undated) out.push(t({ zh: `${r.model.undated} 行没有日期，没算进来`, en: `${r.model.undated} rows without a date are left out` }))
   if (r.info?.truncated) out.push(t({ zh: '数据太多，只算了前 2 万行', en: 'Only the first 20,000 rows were used' }))
   return out.join(' · ')
 }
