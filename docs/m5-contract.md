@@ -275,3 +275,78 @@ HTTP（新加的都进 OpenAPI）：
 ## 9. 实现时的调整
 
 （开发中填）
+
+### B-auth-audit-settings
+
+服务器的 OIDC 登录、审计日志、按工作区的管理员设置。代码：oad-core 的 `oidc.rs`、`audit.rs`、`wsettings.rs`，oad-server 的同名三个文件，迁移 012；测试 `crates/oad-server/tests/{oidc,audit,wsettings}.rs`，e2e `apps/web/e2e-artifacts/{oidc-mock.mjs,m5-oidc.spec.ts}`。
+
+**OIDC**
+
+- 回调地址是 `{OAD_PUBLIC_URL，没配就用请求的源}/api/v1/auth/oidc/callback`，要在提供方登记；`OAD_COOKIE_SECURE` 时是 https。只能和 `OAD_AUTH=local` 一起用，别的模式下配了启动就报错。`OAD_OIDC_ISSUER` 和 `OAD_OIDC_CLIENT_ID` 要一起设；`OAD_OIDC_DEFAULT_ROLE` 不接受 owner。
+- 失败跳 `/login?error=<码>&next=<next>`（next 是 `/` 时不带）。码和网页那一路对齐过：`invalid_state`（流程 cookie 没有或签名不对）、`state_mismatch`、`expired`（过期时也带 next）、`access_denied`（提供方回 `error=access_denied`）、`provider_error`（别的提供方错误、换 token 失败、发现文档取不到）、`invalid_token`、`nonce_mismatch`、`domain_not_allowed`、`email_not_verified`、`signup_closed`、`oidc_not_configured`（`/auth/oidc/start` 没配时也跳登录页，不回 404）。C 的列表里没有、新加的两个：`account_conflict`（已验证邮箱对上的账号已经连着另一个外部身份）、`server_error`（服务器自己出错），网页要补这两条的文案。没用到 `state_expired`、`not_invited`、`account_disabled`。
+- 流程 cookie `oad_oidc`：`Path=/api/v1/auth/oidc; HttpOnly; SameSite=Lax`，Secure 跟 `OAD_COOKIE_SECURE`；值是 `base64url(JSON).HMAC`，HMAC 用已有的 `url_signing_key`（`core.signer`）。里面的 exp 是 10 分钟，cookie 的 Max-Age 是 1 小时，为了分清“过期”和“没有”；回调以后不论成败都删掉。
+- 账号对应：外部编号 `oidc:{issuer}#{sub}` → 已验证的邮箱（`email_verified` 是 true 或 `"true"`）对上本地的人就连上（那个账号已经有外部编号 → `account_conflict`）→ 新建。
+  - 没验证的邮箱不拿来对账号，也不存进新账号（防止先占住别人的邮箱）。
+  - 新建按 `OAD_SIGNUP`：off → `signup_closed`；invite 和 open 都让建（SSO 的人算公司的人，不要邀请）。
+  - 名字：name → preferred_username → 已验证邮箱 @ 前面 → sub。
+  - 只有新建时自动加入默认工作区：里面还没有别的人类成员就当 owner，否则按 `OAD_OIDC_DEFAULT_ROLE`（默认 editor，none 不加）。
+  - 配了 OIDC 时 `auth_config.needs_admin` 是 false（第一个用 SSO 登录的人当 owner）。
+- 允许的域名：配了 `OAD_OIDC_ALLOWED_DOMAINS` 就要有邮箱、已验证、域名完全一样（不含子域名）；没邮箱 → `domain_not_allowed`，没验证 → `email_not_verified`。已知问题：Azure AD 不给 `email_verified`，配了域名限制就登不进。
+- id_token：只认非对称算法（RS256/384/512、ES256/384、EdDSA），HS* 和 none 拒绝；iss 要等于发现文档里的 issuer（它又要等于 `OAD_OIDC_ISSUER`，末尾的 `/` 不算）；aud 要有 client_id，aud 有好几个时 azp 要是 client_id；必须有 exp，误差 60 秒；nonce 按常数时间比较。
+- 发现文档缓存 1 小时，到期了取不到就接着用旧的。JWKS 和 jwt.rs 共用抽出来的 `Jwks`（同样的缓存时间、kid 找不到时强制再取一次的节流，JwtAuth 的行为没变）。请求提供方：连接 5 秒、总共 10 秒超时。
+- 客户端认证：有密钥时默认 client_secret_basic（两段先按表单编码，RFC 6749 §2.3.1），提供方只支持 client_secret_post 时用 post；没密钥是公开客户端（client_id + PKCE）。
+- 组同步（配了 `OAD_OIDC_GROUPS_CLAIM`）：每次登录都同步。claim 是字符串数组或一个字符串；没有这个 claim 当空的（从所有外部组移出）。只动这个人所在工作区里 `external` 非空的组，`external` 和 claim 里的值完全一样才算（分大小写）。每个变化记 `group.member_added` / `group.member_removed`，detail `{ user_id, user_name, via: "oidc" }`。
+- **合并时要做**：
+  - 迁移 012 末尾的 `CREATE TABLE IF NOT EXISTS groups / group_members`（和 §1.3 同一份）在 A 的 011 合进来后删掉。
+  - `Core::oidc_sync_groups`（oad-core/src/oidc.rs，有注释）：组成员变了要让 A 的 AccessIndex 代次加一。
+  - 存储 trait 的 `sync_external_groups` 是 B 加的，A 的组存储合进来后可以改用 A 的方法。
+
+**审计**
+
+- 写：`core.audit(Entry)` 不是 async，进一个无界通道，后台任务一批最多 200 条、一个事务写入；写不进去只 `tracing::error!`，原来的操作照常。`core.audit_flush().await` 等队列写完（列表、导出、关机前都会调）。
+- 构造：`Entry::new(ws, action).by(&principal)`（或 `.by_user(&user)`）`.target(type, id, Some(name))` 或 `.page(&page)`（type 取 page.kind）`.detail(json!(…))`。没有 by 的 actor_kind 是 system。
+- IP、UA：每个请求过 `audit::request_meta` 中间件，放进 task-local。IP 是 TCP 对端（`ConnectInfo`），仓库里本来没有处理 X-Forwarded-For 的逻辑，在反向代理后面记到的是代理的地址（已知问题）。MCP 工具由 rmcp 另起任务执行，可能记不到 IP、UA。
+- **给合并的人（A 的部分）**：
+  - access.changed：`core.audit(Entry::new(&page.workspace_id, "access.changed").by(who).page(&page).detail(json!({ "before": { "general": …, "grants": … }, "after": { … } })))`（网页读 `detail.before` / `detail.after`）。
+  - 组接口：`group.created` / `group.updated` / `group.deleted` / `group.member_added` / `group.member_removed`，`target("group", id, Some(name))`，成员变化的 detail 放 `user_id`、`user_name`。
+  - admin.private_access：在“只靠管理员兜底才能进”的地方调 `core.audit_private_access(who, &page)`，里面自己去重：同一个人、同一个节点每天（UTC）一条（内存里记，重启清零）。
+- 动作和 detail（§4 之外的取舍）：
+  - `auth.login {method: password|oidc}`、`auth.password_changed {}`：记到这个人所在的每个工作区（还不在任何工作区的记到默认工作区）。
+  - `auth.login_failed {method, reason, email_hash?}`：记到默认工作区；reason 是 `bad_credentials` 或 OIDC 的错误码；email_hash 是小写邮箱 SHA-256 的前 8 位十六进制。
+  - `member.joined {via: signup|invite|admin|oidc, role, invite?}`；header / JWT 模式下自动加入的不记。`member.role_changed {from, to, via?}`（已是成员的人接受更高角色的邀请也记，via = invite；角色没变不记）。`member.removed {role, self}`。
+  - `invite.created {role, expires_at}`、`invite.revoked {role}`：target_id 是令牌哈希的前 12 位，不记令牌本身。
+  - `agent.created {scope, webhook}`、`agent.updated {fields, scope}`、`agent.token_rotated {kind: token|webhook_secret}`（换 webhook 密钥也记成这个）、`agent.revoked`。
+  - `share.created`、**`share.updated`**（新加的：改了 include_children、indexable 时记，没变不记）、`share.revoked`；detail 放 share_id 和两个开关，不记分享令牌。
+  - `page.trashed`、`page.restored {count}`、`page.purged`（到期自动清的 actor 是 system，detail `{auto: true, days}`）；数据库的行不记。
+  - `type.installed {version}`、`type.uninstalled {versions}`。
+  - `settings.changed {fields}`：字段名是 `content_csp_sources`、`types_install`、`sample.enabled` / `sample.base_url` / `sample.model` / `sample.api_key` / `sample.rate`，没变不记。`workspace.updated {fields}`。
+  - `workspace.exported`：页面导出 `{format}`、数据库 CSV `{format: "csv", rows}`、作品打包 `{format: "zip", version}`，target 是那一页（现在没有整个工作区导出的接口）。
+- 接口（和网页对齐过）：
+  - `GET /workspaces/{ws}/audit?before=&cursor=&limit=&action=&actor=&target=` → `{ "items": [...], "next_cursor": "…" | null }`。before 和 cursor 一样（cursor 是别的列表接口的叫法）；limit 默认 50、最多 500；action 完全匹配，以 `*` 结尾时按前缀（如 `auth.*`，多出来的）；actor 是 actor_id，target 是 target_id。按 id 倒序（id 和写入顺序一致）。游标不对 400。
+  - 每条：`{ id, at（毫秒）, actor_id, actor_name, actor_kind, action, target_type, target_id, target_name, detail（对象）, ip, user_agent }`。
+  - `GET /workspaces/{ws}/audit.csv`：参数一样，limit 是导出的总条数上限（不给 = 全部）。UTF-8 带 BOM，列同上（at 是 RFC 3339 的 UTC 时间），每批 1000 条流式输出；`=`、`+`、`-`、`@` 开头的格子前面加 `'`。`Content-Disposition: attachment; filename="audit.csv"`，`Cache-Control: no-store`。
+  - 人类的 owner、admin 能看；编辑、只读、agent 403。
+  - 多加了两个索引：`audit_ws_id(workspace_id, id)`（翻页）、`audit_at(at)`（清理）。
+- 保留：`OAD_AUDIT_DAYS`（默认 365，0 = 一直留着），启动 1 分钟后清一次，之后每天一次。
+
+**管理员设置**
+
+- 存在 settings 表的 `ws:{id}:content_csp_sources`、`ws:{id}:sample`、`ws:{id}:types_install`（JSON），默认值不存。
+- GET、PATCH 都只给人类的 owner、admin（编辑、只读、agent 403）。PATCH 只改给了的项，回完整设置（和 GET 一样）；认不出的字段 400。
+- 返回 `{ content_csp_sources: string[] | null, content_csp_default: string[], sample: { enabled, base_url, model, api_key_set, rate: "N/min", overridden: string[] }, types_install: "admins" | "editors" }`。sample 里是**合上环境变量以后实际生效的**配置；`overridden` 是多出来的字段，列出工作区自己设了哪几项。
+- content_csp_sources 的细节：主机名转小写、去掉末尾的 `/`、去重；`https://*.host` 的 host 至少两段（`*.com` 不行）；IPv6、非 ASCII、路径、用户名、端口 0 或大于 65535 都拒绝；最多 50 项；`[]` 是都不许，null 回到服务器默认。错误信息是给人看的话（有英文翻译）。
+- CSP 生效：内容服务按作品找到工作区（作品 → 工作区记在内存里，作品不会换工作区）、取它的设置（缓存 15 秒，本进程改了马上清；几个进程连同一个库时，别的进程最多晚 15 秒）。HTML 的 ETag 带上白名单的指纹，Cache-Control 从 `private, max-age=300` 改成 `private, no-cache`（浏览器每次都问一下，304 很便宜），不然浏览器缓存里的旧 CSP 还能用 5 分钟。别的文件还是 5 分钟。**改了原来的一个测试**：tests/artifacts.rs 的 `publish_edit_and_serve` 里 cache-control 的断言。
+- sample：
+  - PATCH 的 `sample` 也是只改给了的项：null 或 `""` 清掉这一项（回到环境变量），`"sample": null` 全部清掉。
+  - `enabled: false` 关掉：作品的 `features.sample` 是 false，调用回 503 `not_configured`。`enabled: true` 但凑不齐 base_url 和 model → 400。
+  - rate：数字或 `"N/min"`，1 到 10000（网页只读，服务器也能写）。
+  - api_key 只能写，明文存库（数据库备份里有它），读的时候只给 api_key_set。
+  - **换了 base_url**（和服务器的不一样）时不发服务器的 `OAD_LLM_API_KEY`，只用工作区自己填的 key。这个地址按 webhook 的规矩只能是公网（`OAD_WEBHOOK_ALLOW_PRIVATE` 时可以内网）：保存时查一次，连的时候用 GuardedResolver 再查，不跟重定向。
+  - 每个工作区一个 sampler，次数按它算；配置变了换新的（重新计数）。
+- types_install：`editors` 时编辑者也能装、卸类型；agent 总是不行；改了马上生效。
+
+**其他**
+
+- 存储 trait 末尾（`// M5 审计和设置`）：`add_audit`、`audit`、`purge_audit`、`setting`、`put_setting`、`link_external_id`、`sync_external_groups`。
+- 迁移 012 全部写成 IF NOT EXISTS：tests/artifacts.rs 的 `migration_backfills_state_creator` 把 user_version 退回 8 再升级，011、012 会重跑一遍，A 的 011 也要能重跑。sqlite.rs、pg.rs 里 012 前面留了一行注释，011 插在那里。SQLite 的语句缓存从 360 调到 400。**改了原来的一个测试**：oad-core/tests/storage_pg.rs 的 `migrate_users_pages` 断言迁移个数，10 改成 11，A 的 011 合进来以后要改成 12。
+- 新接口（`oidc_start`、`oidc_callback`、`list_audit`、`audit_csv`、`get_ws_settings`、`patch_ws_settings`）先放在 `sdks/operations.json` 的 skip 里（“M5 合并时登记”）。
