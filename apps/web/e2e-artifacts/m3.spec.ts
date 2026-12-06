@@ -2,6 +2,10 @@
 // 1. 第三方类型：测试里现场打一个投票类型的 zip，管理员在网页上安装；agent list_types / describe_type / create_from_type；
 //    人在网页上投票、用 content.save 改问题出新版本，agent 读到；路径越界、不合 schema 被拒；在用的卸不掉。
 // 2. 内置类型 checklist：从新建菜单建出来能用，不碰任何外部地址。
+// 3. 建议模式：人写的文档，agent 用 edit_page mode: "suggest" 改两处；网页上两组建议，接受一组、拒绝一组，正文对；
+//    agent 收到通知；read_page 里不再有 CriticMarkup。
+// 4. 占位块：agent 先建骨架（三个占位），再逐个填；另一个浏览器里实时看到占位变成正文。
+// 5. 导入导出：md 往返不丢内容；网页上导出 Word 再从网页导入，标题、列表、表格、图片都在。
 import { expect, request as pwRequest, test, type APIRequestContext, type BrowserContext } from '@playwright/test'
 import { ADMIN } from '../playwright.artifacts.config'
 import { contextFor, frame, idOf, invite, login, makeAgent, openArtifact, zipStore, type Mcp } from './helpers'
@@ -76,10 +80,28 @@ const pollType = {
   'template/content/poll.json': JSON.stringify({ question: '问题', options: ['是', '否'] }),
 }
 
+/** 工具输出里的 `key: 值` */
+const field = (text: string, key: string) => {
+  const m = new RegExp(key + ': ([^\\s，,）)]+)').exec(text)
+  expect(m, text).toBeTruthy()
+  return m![1]
+}
+const sidOf = (text: string) => {
+  const m = /\[\^s:([^\]]+)\]/.exec(text)
+  expect(m, text).toBeTruthy()
+  return m![1]
+}
+const blocksOf = (text: string) => [...text.matchAll(/⟦([^⟧]+)⟧/g)].map((m) => m[1])
+// 正文都用 .oad-prose[contenteditable]：文档刚打开时先画一份静态快照（.doc-snapshot 里也有 .oad-prose），
+// 实时编辑器挂好后才撤掉，两份会同时在 DOM 里一小会儿
+// 1×1 的 PNG
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+
 let admin: APIRequestContext
 let member: APIRequestContext
 let ws = ''
 let mcp: Mcp
+let agent: Awaited<ReturnType<typeof makeAgent>>
 let adminCtx: BrowserContext
 let memberCtx: BrowserContext
 
@@ -89,7 +111,8 @@ test.describe.serial('M3 类型验收', () => {
     await login(admin, ADMIN.email, ADMIN.password)
     ws = (await (await admin.get('/api/v1/me')).json()).workspaces[0].id
     member = await invite(admin, baseURL, ws, 'zhao@example.com', '小赵')
-    mcp = (await makeAgent(admin, baseURL, ws, 'Writer')).mcp
+    agent = await makeAgent(admin, baseURL, ws, 'Writer')
+    mcp = agent.mcp
     adminCtx = await contextFor(browser, admin)
     memberCtx = await contextFor(browser, member)
   })
@@ -199,5 +222,177 @@ test.describe.serial('M3 类型验收', () => {
     await expect(frame(page).locator('li.item')).toHaveCount(5)
     await expect(frame(page).locator('li.item[data-id="tests"] input')).toBeChecked()
     expect(outside).toEqual([])
+  })
+
+  const notes = async (after: number, wait = 10) => {
+    const r = await agent.api.get(`/api/v1/agent/notifications?after=${after}&wait=${wait}`, { headers: { authorization: `Bearer ${agent.token}` } })
+    expect(r.ok(), await r.text()).toBeTruthy()
+    return (await r.json()).notifications as any[]
+  }
+
+  /** 人写的文档（网页里打字也是这样存：正文按 Markdown 写进去） */
+  const humanDoc = async (title: string, markdown: string) => {
+    const p = await (await admin.post(`/api/v1/workspaces/${ws}/pages`, { data: { title } })).json()
+    const put = await admin.put(`/api/v1/pages/${p.id}/content`, { data: { markdown } })
+    expect(put.ok(), await put.text()).toBeTruthy()
+    return p.id as string
+  }
+
+  test('3. 建议模式：agent 提两组建议；网页上接受一组、拒绝一组，正文对；agent 收到通知；read_page 不再有 CriticMarkup', async () => {
+    const id = await humanDoc('发布计划', '发布时间定在周五。\n\n负责人是小王。\n\n第三段不动。\n')
+    const before = await notes(0, 0)
+    const cursor = before.length ? before[before.length - 1].id : 0
+
+    // agent：读页面，分两次提建议（两组）
+    let t = (await mcp.call('read_page', { page_id: id })).text
+    const [b1, b2] = blocksOf(t)
+    const r1 = await mcp.call('edit_page', { page_id: id, base: field(t, 'base'), mode: 'suggest', ops: [{ op: 'replace', block: b1, markdown: '发布时间定在下周一。' }] })
+    expect(r1.isError, r1.text).toBeFalsy()
+    const s1 = sidOf(r1.text)
+    const r2 = await mcp.call('edit_page', { page_id: id, base: field(r1.text, 'base'), mode: 'suggest', ops: [{ op: 'replace', block: b2, markdown: '负责人是小李。' }] })
+    expect(r2.isError, r2.text).toBeFalsy()
+    const s2 = sidOf(r2.text)
+    expect(s2).not.toBe(s1)
+
+    // 网页：两组建议，插入绿下划线、删除红删除线
+    const page = await adminCtx.newPage()
+    await page.goto(`/p/${id}`)
+    const prose = page.locator('.oad-prose[contenteditable]')
+    const bar = page.getByTestId('suggestion-bar')
+    await expect(bar).toContainText('2 处建议')
+    await expect(bar).toContainText('Writer')
+    await expect(prose.locator('ins.oad-suggest-ins')).toHaveText(['下周一', '李'])
+    await expect(prose.locator('del.oad-suggest-del')).toHaveText(['周五', '王'])
+
+    // 接受第一组，拒绝第二组（点到建议上弹浮层）
+    const pop = page.locator('.sugg-pop')
+    await prose.locator('ins.oad-suggest-ins').first().click()
+    await expect(pop).toHaveAttribute('data-suggestion-id', s1)
+    await pop.locator('[data-action="accept"]').click()
+    await expect(bar).toContainText('1 处建议')
+    await prose.locator('del.oad-suggest-del').first().click()
+    await expect(pop).toHaveAttribute('data-suggestion-id', s2)
+    await pop.locator('[data-action="reject"]').click()
+    await expect(bar).toHaveCount(0)
+    await expect(prose.locator('ins.oad-suggest-ins, del.oad-suggest-del')).toHaveCount(0)
+    await expect(prose.locator('p')).toHaveText(['发布时间定在下周一。', '负责人是小王。', '第三段不动。'])
+
+    // agent 收到两条通知：一组被接受、一组被拒绝
+    await expect
+      .poll(async () => (await notes(cursor, 0)).filter((n) => n.type === 'suggestion' && n.page_id === id).map((n) => `${n.action}:${n.ids.join(',')}`).sort())
+      .toEqual([`accept:${s1}`, `reject:${s2}`].sort())
+
+    // read_page：没有 CriticMarkup 了，正文是处理后的
+    t = (await mcp.call('read_page', { page_id: id })).text
+    expect(t).not.toMatch(/\{\+\+|\{--|\[\^s:|<\?suggest/)
+    expect(t).toContain('发布时间定在下周一。')
+    expect(t).toContain('负责人是小王。')
+  })
+
+  test('4. 占位块：agent 先建三个占位的骨架，再逐个填；另一个浏览器里实时看到占位变成正文', async () => {
+    const made = await mcp.call('create_page', {
+      title: '季度复盘',
+      markdown: '<?pending 概述：这个季度做了什么?>\n\n<?pending 做得好的地方?>\n\n<?pending 下季度计划?>\n',
+    })
+    expect(made.isError, made.text).toBeFalsy()
+    const id = field(made.text, 'page_id')
+    // 只读成员在另一个浏览器里开着
+    const page = await memberCtx.newPage()
+    await page.goto(`/p/${id}`)
+    const pending = page.locator('.oad-prose[contenteditable] .oad-pending')
+    await expect(pending).toHaveCount(3)
+    await expect(pending.locator('.oad-pending-intent')).toHaveText(['概述：这个季度做了什么', '做得好的地方', '下季度计划'])
+    await expect(pending.first().locator('.oad-pending-who')).toContainText('Writer')
+
+    const bodies = ['## 概述\n\n上线了作品平台。', '## 做得好的地方\n\n验收全自动。', '## 下季度计划\n\n做第一批内置类型。']
+    for (let i = 0; i < 3; i++) {
+      const t = (await mcp.call('read_page', { page_id: id })).text
+      const m = /⟦([^⟧]+)⟧\n<\?pending /.exec(t)
+      expect(m, t).toBeTruthy()
+      const r = await mcp.call('edit_page', { page_id: id, base: field(t, 'base'), ops: [{ op: 'replace', block: m![1], markdown: bodies[i] }] })
+      expect(r.isError, r.text).toBeFalsy()
+      await expect(pending).toHaveCount(2 - i)
+      await expect(page.locator('.oad-prose[contenteditable] h2').nth(i)).toHaveText(bodies[i].split('\n')[0].slice(3))
+    }
+    await expect(page.locator('.oad-prose[contenteditable]')).toContainText('做第一批内置类型。')
+    const t = (await mcp.call('read_page', { page_id: id })).text
+    expect(t).not.toContain('<?pending')
+  })
+
+  test('5. 导入导出：md 往返不丢内容；网页上导出 Word 再从网页导入，标题、列表、表格、图片都在', async () => {
+    // 带图片的文档：图片先传成附件
+    const up = await admin.post(`/api/v1/workspaces/${ws}/files`, { multipart: { file: { name: '图.png', mimeType: 'image/png', buffer: PNG } } })
+    expect(up.status(), await up.text()).toBe(201)
+    const img = (await up.json()).url as string
+    const md = [
+      '## 背景',
+      '',
+      '这是**加粗**和[链接](https://example.com/)。',
+      '',
+      '- 第一条',
+      '- 第二条',
+      '',
+      '1. 先做',
+      '2. 再做',
+      '',
+      '| 名字 | 数量 |',
+      '| --- | --- |',
+      '| 苹果 | 3 |',
+      '| 梨 | 5 |',
+      '',
+      '> 引用的一句话',
+      '',
+      '```js',
+      'console.log(1)',
+      '```',
+      '',
+      `![图](${img})`,
+      '',
+    ].join('\n')
+    const id = await humanDoc('导出测试', md)
+
+    // md 往返：导出 → 导入 → 再导出，内容一样
+    const md1 = await (await admin.get(`/api/v1/pages/${id}/export?format=md`)).text()
+    expect(md1).toContain('## 背景')
+    expect(md1).toContain('| 苹果 | 3 |')
+    const imp = await admin.post(`/api/v1/workspaces/${ws}/import?filename=${encodeURIComponent('导出测试.md')}`, {
+      headers: { 'content-type': 'text/markdown; charset=utf-8' },
+      data: Buffer.from(md1, 'utf8'),
+    })
+    expect(imp.status(), await imp.text()).toBe(201)
+    const back = await imp.json()
+    expect(back.title).toBe('导出测试')
+    const md2 = await (await admin.get(`/api/v1/pages/${back.id}/export?format=md`)).text()
+    expect(md2).toBe(md1)
+
+    // 网页上导出 Word
+    const page = await adminCtx.newPage()
+    await page.goto(`/p/${id}`)
+    await expect(page.locator('.oad-prose[contenteditable] h2')).toHaveText('背景')
+    await page.locator('.topbar [data-tool="more"]').click()
+    const download = page.waitForEvent('download')
+    await page.locator('.doc-menu [data-export="docx"]').click()
+    const dl = await download
+    expect(dl.suggestedFilename()).toBe('导出测试.docx')
+    const docx = await (await import('node:fs/promises')).readFile((await dl.path())!)
+    expect(docx.subarray(0, 2).toString()).toBe('PK')
+
+    // 再从网页导入这个 Word：跳到新文档，标题、列表、表格、图片都在
+    const chooser = page.waitForEvent('filechooser')
+    await page.locator('[data-action="import-doc"]').click()
+    await (await chooser).setFiles({ name: '导出测试.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: docx })
+    await expect(page).not.toHaveURL(new RegExp(`/p/${id}$`))
+    const prose = page.locator('.oad-prose[contenteditable]')
+    await expect(prose.locator('h2')).toHaveText('背景')
+    await expect(prose.locator('ul li')).toHaveText(['第一条', '第二条'])
+    await expect(prose.locator('ol li')).toHaveText(['先做', '再做'])
+    await expect(prose.locator('table td')).toHaveText(['苹果', '3', '梨', '5'])
+    await expect(prose.locator('img')).toHaveCount(1)
+    await expect(prose.locator('strong')).toHaveText('加粗')
+    // 图片存成了新页面的附件：能取到
+    const src = await prose.locator('img').getAttribute('src')
+    expect(src).toBeTruthy()
+    const got = await page.request.get(src!)
+    expect(got.ok()).toBeTruthy()
   })
 })
