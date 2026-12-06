@@ -72,7 +72,7 @@ importers:
         version: 8.3.8(@types/node@26.6.6)
       vitest:
         specifier: ^5.1.1
-        version: 5.1.1(vite@8.3.8)
+        version: 5.1.1(jsdom@31.0.1)(vite@8.3.8)
 
   examples/embed-elements:
     dependencies:
@@ -390,6 +390,15 @@ importers:
       '@open-agent-docs/client':
         specifier: workspace:*
         version: link:../client
+
+  packages/type-kit:
+    devDependencies:
+      jsdom:
+        specifier: ^31.0.1
+        version: 31.0.1
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(jsdom@31.0.1)(vite@8.3.8)
 
   scripts/migrate-legacy:
     dependencies:
@@ -3641,7 +3650,7 @@ packages:
       - msw
     dev: true
 
-  /vitest@5.1.1(vite@8.3.8):
+  /vitest@5.1.1(jsdom@31.0.1)(vite@8.3.8):
     resolution: {integrity: sha512-trVmzUFOSraCZcI3uZIMD5FqBh4atFkC/XuJP/IU7qtyQay0FCs3Ia+0QiQ2JJwGyWG/xrcBoJNel2+O7kEZ0g==}
     engines: {node: ^22.12.0 || ^24.0.0 || >=26.0.0}
     hasBin: true
@@ -3687,6 +3696,7 @@ packages:
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
+      jsdom: 31.0.1
       magic-string: 1.4.5
       obug: 3.0.0
       picomatch: 4.0.7
