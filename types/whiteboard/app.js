@@ -261,6 +261,9 @@ async function start() {
     const first = !S.fitted
     if (rebuild() && first) fitAll(false)
     if (cause === 'remote') pruneRemote()
+    // 别人的新版本合进来时状态（已保存）不变，版本号变了
+    updateStatus()
+    updateUndo()
   })
   doc.onStatus(() => {
     updateStatus()
@@ -276,6 +279,8 @@ function finishBoot() {
   app.removeAttribute('aria-busy')
   updateStatus()
   frame()
+  // 打开用了多久（从页面开始加载到第一次画完），性能验收读它
+  performance.mark('wb-ready')
 }
 
 function updateStatus() {
@@ -482,8 +487,24 @@ async function openSource() {
   } catch (e) {
     raw = String(e?.message ?? e)
   }
+  // 能解析就排好版（agent 写的常常是一整行）
+  try {
+    raw = JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {}
+  const list = S.board.problems.slice(0, 20).map((p) => h('li', { text: p.id ? `${p.id}: ${p.field}` : p.field }))
   const close = h('button', { type: 'button', class: 'k-btn', text: t(L.close) })
-  const box = h('div', { class: 'wb-modal', role: 'dialog' }, h('div', { class: 'wb-modal-card' }, h('pre', { class: 'wb-source', text: raw }), close))
+  const box = h(
+    'div',
+    { class: 'wb-modal', role: 'dialog', 'aria-label': INDEX },
+    h(
+      'div',
+      { class: 'wb-modal-card' },
+      h('div', { class: 'wb-modal-head', text: INDEX }),
+      list.length ? h('ul', { class: 'wb-modal-problems' }, list) : null,
+      h('pre', { class: 'wb-source', text: raw }),
+      close,
+    ),
+  )
   close.addEventListener('click', () => box.remove())
   box.addEventListener('keydown', (e) => e.key === 'Escape' && box.remove())
   app.append(box)
@@ -752,7 +773,7 @@ function renderUI() {
     for (const id of p.pr.sel) {
       const it = itemById.get(id)
       if (!it?.rect || n++ > 300) continue
-      const o = outlineOf(it, p.color, 2)
+      const o = outlineOf(it, p.color, 2, { 'data-peer-sel': id })
       if (o) kids.push(o)
     }
   }
@@ -997,6 +1018,11 @@ const findIn = (d, id) => d.elements.find((e) => e && e.id === id)
 function edit(fn, opts) {
   if (!editable) return
   doc.update(fn, opts)
+}
+
+/** 松手（拖完、改完大小）马上存，不等防抖：别人那边的预览能早点换成真的 */
+function saveNow() {
+  if (editable && doc.status === 'dirty') void doc.flush()
 }
 
 function selectOnly(ids) {
@@ -1477,11 +1503,12 @@ function menuKeys(e) {
 
 function contextItems() {
   const has = S.sel.size > 0
-  const out = []
-  if (editable) {
+  // 只读的人也能复制（贴到自己的白板里）
+  const out = [{ id: 'copy', text: L.copy, kbd: MOD + 'C', action: copyToSystem, disabled: !has }]
+  if (!editable) out.push('-')
+  else {
     out.push(
-      { id: 'copy', text: L.copy, kbd: MOD + 'C', action: () => copySelection(false), disabled: !has },
-      { id: 'cut', text: L.cut, kbd: MOD + 'X', action: () => copySelection(true), disabled: !has },
+      { id: 'cut', text: L.cut, kbd: MOD + 'X', action: () => copyToSystem() && deleteSelection(), disabled: !has },
       { id: 'paste', text: L.paste, kbd: MOD + 'V', action: () => S.clip && pasteElements(S.clip, S.pointer), disabled: !S.clip },
       { id: 'duplicate', text: L.duplicate, kbd: MOD + 'D', action: () => duplicateSelection(), disabled: !has },
       '-',
@@ -1610,6 +1637,15 @@ function openHelp(anchor) {
 // ---------- 复制粘贴 ----------
 
 const CLIP_ATTR = 'data-oad-whiteboard'
+
+/** 菜单里的复制：走系统剪贴板（触发 copy 事件），不行就只放进页面里的剪贴板 */
+function copyToSystem() {
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {}
+  return ok || copySelection(false)
+}
 
 function copySelection(cut, e) {
   if (!S.sel.size) return false
@@ -2147,6 +2183,7 @@ function onUp(e) {
         })
       } else if (dx || dy) edit((dd) => applyMove(dd.elements, set, dx, dy))
       broadcastEnd()
+      saveNow()
       break
     }
     case 'resize': {
@@ -2161,6 +2198,7 @@ function onUp(e) {
           }
         })
       broadcastEnd()
+      saveNow()
       break
     }
     case 'marquee':
