@@ -38,11 +38,14 @@ const contextFor = async (browser: Browser, api: APIRequestContext, who: string,
 async function openSheets(ctx: BrowserContext, artifact: string, errors?: string[]) {
   const page = await ctx.newPage()
   page.on('pageerror', (e) => errors?.push(String(e)))
-  await page.goto(`/p/${artifact}`)
   const f = frame(page)
-  await expect(f.locator('#app[data-state="ready"]')).toBeVisible({ timeout: 20_000 })
-  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新：等它真能收到鼠标事件（helpers.waitForFrameInput）
-  await waitForFrameInput(page)
+  // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新：等它真能收到鼠标事件（helpers.waitForFrameInput）。
+  // 工作表标签在最下面：下半截收不到鼠标事件时重新打开（见 waitForFrameInput 的说明），最多三次
+  for (let i = 0; ; i++) {
+    await (i ? page.reload() : page.goto(`/p/${artifact}`))
+    await expect(f.locator('#app[data-state="ready"]')).toBeVisible({ timeout: 20_000 })
+    if ((await waitForFrameInput(page, undefined, { bottom: 3_000 })) || i >= 2) break
+  }
   return { page, f }
 }
 
