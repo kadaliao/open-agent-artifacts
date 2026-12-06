@@ -530,3 +530,133 @@ HTTP（新加的都进 OpenAPI）：
 - 按钮链到 `/api/v1/auth/oidc/start?next=<本站相对路径>`；以 `/login` 开头的 `next` 换成 `/`。
 - 回调失败时跳到 `/login?error=<code>`。网页认这些码：`state_mismatch`、`invalid_state`、`expired`、`state_expired`、`domain_not_allowed`、`email_not_verified`、`provider_error`、`access_denied`、`invalid_token`、`nonce_mismatch`、`not_invited`、`signup_closed`、`account_disabled`、`oidc_not_configured`。别的码显示通用的一句话，不显示提供方的原始报错。显示后从地址栏去掉。
 - `only` 为真时登录页只有 SSO 按钮和一个“用密码登录”的小链接，链到 `/login?password=1`。
+
+### 整合
+
+**合并和迁移**
+
+- 按 A、B、C 的顺序合进来，每合一路编译、跑测试。`docs/m5-contract.md` §9 各路的小节都留着；`sdks/operations.json`、`docs/openapi.json` 和生成的 SDK 代码不手工合，合完跑 `sdks/regen.sh` 重新生成。
+- 迁移：011（A 的节点访问设置和组表）是准的，改成能重跑；012（B 的审计、设置）去掉了重复建的组表，也能重跑。Postgres 迁移个数 12；退回迁移的测试把 011、012 建的表一起删。
+
+**接线**
+
+- 审计：
+  - `access.changed` 在 `Core::set_access` 里记，HTTP 和 MCP 都走这里。detail 是 `{ before, after }`，每边是 `{ "inherit": true }` 或 `{ general, grants: [{ type, id, name, role }] }`。授权给 agent 的那条 `type` 写 `agent`（存储里只分 user / group）。设置没变、被 `would_lock_out` 拒掉的都不记。
+  - `group.created` / `updated` / `deleted` / `member_added` / `member_removed`。加减成员的 detail 带 `user_id`、`user_name`。
+  - `admin.private_access`：管理员打开一个“不是管理员就看不到”的节点时记（`node_for` 里判断）。同一个人、同一个节点一天只记一条。
+- `Core::access_changed(ws)` 的调用点：
+  - OIDC 组同步真的改了组员时调（没变不调，长连接不用重新判断）；
+  - OIDC 登录改了工作区角色时调；
+  - JWT 登录按 claims 改了角色时也调。为此 `JwtAuth` 拿到了 `Arc<AccessHub>`，`Core::access` 改成 `Arc`。
+  - 测试：`tests/m5_wiring.rs`、`tests/oidc.rs` 的 group_sync（看代次变没变）。
+- SDK：
+  - `operations.json` 补了 13 个接口：A 的 `pages.access.get` / `set`、`groups.list` / `create` / `get` / `update` / `delete`、`groups.members.add` / `remove`，B 的 `workspaces.audit.list`（翻页）/ `export_csv`（下载）、`workspaces.settings.get` / `update`。
+  - `oidc_start`、`oidc_callback` 留在 skip，它们是浏览器跳转，不是 API。
+  - js 的方法名（`pageAccess`、`setPageAccess`、`groups`、`createGroup`、`group`、`patchGroup`、`deleteGroup`、`addGroupMember`、`removeGroupMember`、`auditLog`、`eachAudit`、`auditCsv`、`wsSettings`、`patchWsSettings`）在 `packages/client/src/core.ts` 里都有实现，`operations.test.ts` 会查。
+  - 服务器的 `IntoParams` 结构体都加了 `#[into_params(parameter_in = Query)]`（D 在 §9 提的问题），`docs/openapi.json` 里的查询参数不再标成 `in: path`。
+  - `sdks/regen.sh --check` 通过。
+- 网页：
+  - `frame.tsx` 去掉自己包的 WebSocket，改用 `createHttpAdapter({ …, onRoomClosed })`。
+  - 登录页认 `account_conflict`、`server_error` 两个码（中英文各一句）。
+  - “设置 → 类型”的安装、卸载按钮跟着 `types_install` 走。**和 C 的 §9 不一样**：`GET /workspaces/{ws}/types` 多了 `can_install: bool`，由服务器按调用者和 `types_install` 算（`Core::can_install_types`）。网页按它显示按钮；老服务器没有这个字段时照旧只给管理员看。
+
+**安全**
+
+1. **关联到看不到的库**（A 的已知不足）：
+   - 查询、导出、行属性、Word 导出都按调用者算一份 `RelMask`（`access::RelMask::new`）：关联列指向的库看不到时，这一列，以及从它出发的汇总、引用它的公式（传递闭包）都算“看不到的列”。
+   - 引擎用 `DbCache::engine_masked(page, meta, skip)`，不加载 `skip` 里的库。这样筛选、排序、分组、合计、公式、汇总里那个库就和不存在一样：关联筛选都不命中，汇总是空的，公式里取不到值。拿“标题 = X”去试探某行存不存在、排序看先后、按关联分组数个数、用合计反推数值，这些办法都不灵。缓存键是 `库 id + \u{1f} + 跳过的库`；`forget(db)` 连带清掉所有带这个前缀的键。
+   - 写：`add_db_rows`、`patch_db_rows` 在规范化之前就查 `check_hidden_writes`，写看不到的列回 403。行存不存在都是这个回应，不会因为按标题找行而泄露。
+   - 改结构（`check_hidden_schema_ops`）：
+     - 看不到的关联列不能改类型、改选项、改公式、改配置（403），改名照旧可以；
+     - 新建关联、或者把关联改指到看不到的库，回 400“关联的库 X 不存在”，和指到真不存在的库一模一样；
+     - 结构文本（`schema_text`）里列可选的库时只列看得到的。
+   - **行为变化**：以前新建关联指向不存在的库是接受的，现在回 400。
+   - 测试：`tests/m5_security.rs` 的 `hidden_relation_cannot_be_probed`，HTTP 和 MCP 都测了。
+2. **公开分享**（A 的已知不足）：分享出去的库表格、行属性、“加载更多”里，关联到分享范围以外的库（`Core::share_hidden_dbs`）的格子显示“无权查看”（英文 “No access”），汇总和公式同样当那个库不存在。比 M4 严：以前公开页上能看到关联行的标题。测试：`share_masks_relations_outside_scope`。
+3. **搜索**（A 的已知不足：先取 2000 条再按权限过滤，看不到的多了，看得到的就排不进来）：
+   - `oad-search` 的 `SearchQuery` 加了 `exclude: &[String]`，在 tantivy 查询里用 `MustNot` + `TermSetQuery` 排除，对页面 id 和行所在的库 id 都排。
+   - 要排除的节点由 `AccessIndex::hidden_nodes(subject)` 给：没有任何设置，或者调用者是管理员时是空的；否则是索引里所有对他解析成看不到的节点。
+   - 原来的事后过滤留着兜底：刚建、还没进索引的节点，在下次重建索引之前仍然按“取 2000 条再过滤”处理。
+   - 测试：
+     - `search_finds_visible_behind_many_hidden`：2100 个看不到的页面都命中同一个词，看得到的那一页仍然搜得到；
+     - `oad-search` 的单元测试 `exclude_pages_and_rows_of_dbs`。
+
+**客户端 IP（`OAD_TRUSTED_PROXIES`）**
+
+- 新的环境变量，逗号分隔的 CIDR 或单个地址，默认空，谁都不信。连接的对端在名单里时，才按 `X-Forwarded-For` 从右往左找第一个不在名单里的地址；对端不在名单里，就忽略这个头。
+- 多个 `X-Forwarded-For` 头按出现顺序连起来。认 `ip`、`ip:port`、`[v6]:port`，也认带引号的。遇到不认识的项、或者头里有非 ASCII 字符，就停在当前这一跳。IPv4 映射的 IPv6 地址先规范成 IPv4 再比较。
+- 实现：`oad-server/src/client_ip.rs` 是最外层中间件，把算出来的地址放进 extensions 的 `ClientIp`。审计的 `request_meta`、登录限流、请求限流都用它。B 在 §9 写的“IP 是 TCP 对端”从此作废，配了信得过的代理就是真实客户端。
+- 文档：`docs/{zh,en}/configuration.md` 的环境变量表，`docs/{zh,en}/deployment.md` 的反向代理一节。systemd 示例里加了 `OAD_TRUSTED_PROXIES=127.0.0.1`。
+- 测试：
+  - 单元测试：默认谁都不信、伪造的头、一层代理、多层代理、IPv6 和映射地址、名单的解析和报错；
+  - `forwarded_for_only_from_trusted_proxies`：不配时伪造头绕不过登录限流；配了以后按客户端分别限流，审计记到真实地址。
+
+**性能**
+
+- `list_pages`：
+  - 工作区角色只取一次，`subject` 里取了，不再先 `require` 一次；
+  - 快路径：工作区里没有任何节点设置、调用者按工作区角色看得到时，每页直接填 `access: workspace` 和自己的角色，不逐个判断，也不做“管理员看了私有节点”的记录。
+  - 有设置时走原来的逐个判断。
+- 基准：`crates/oad-server/tests/list_bench.rs`（`--ignored`，同一份文件也放到 M4 的代码上跑）。1 万个节点，每层 3 个，8 层；一个编辑者经 HTTP：
+  - 读完整个 `GET /workspaces/{ws}/pages`；
+  - 打开 1000 块的文档 `GET /pages/{id}/content?format=json`，看首字节时间。
+  - 各 60 次。
+
+- 结果：发布版，Mac mini，SQLite，HTTP 走本机回环。M4 是 `3e11d3f`（D 路合并后、A/B/C 合并前，还没有访问控制），用 `git archive` 取出来，用同一份网页产物、单独的 target 目录编译。两边各跑两遍，和 M5 前后交替。
+
+| | M4 | M5 | 差 |
+|---|---|---|---|
+| `GET /workspaces/{ws}/pages`，1 万个节点，没有访问设置（走快路径） | 中位数 18.36 / 18.51 ms | 中位数 19.47 / 19.77 ms | +6.4%（要求 ≤ 10%） |
+| 同上，10 棵子树设成只有 alice（bob 看到 6200 个） | —— | 中位数 20.20 ms | |
+| 打开 1000 块的文档，首字节 | 中位数 1.43 / 1.37 ms | 中位数 1.37 / 1.38 ms | 没有差别 |
+
+- 列表多出来的时间主要花在两处：每页多了 `access`、`my_role` 两个字段（1 万页约多 40 万字节的 JSON），还有取访问索引。快路径加上之前，核心这一层多 60%–80%（A 在 §9 的数字）。打开文档只多一次索引里的检查（亚微秒），量不出来。
+- **共用 target 目录的坑**：两个工作区里相对路径一样的 crate，编出来的产物名字也一样。M4 那边会直接拿 M5 编好的 `oad-search`，结果编不过。所以 M4 要用单独的 `CARGO_TARGET_DIR`。
+
+**二进制体积**（§8 第 8 条）：发布版 `target/release/open-agent-docs`，同一工具链、同一份网页产物、同一份 `types/`，M4（`3e11d3f`）34,837,792 字节，M5 36,178,224 字节，多 1,340,432 字节（1.28 MiB，预算 1.5 MiB）。
+
+**分享对话框的竞态**（真服务器 e2e 查出来的，C 的代码）
+
+- 现象：连着点“单独设置”和“仅指定的人”，第二次保存不等第一次回来就发了，带的是空单子。服务器先处理完第一次（把操作人加进单子）以后，把第二次当成“把自己锁在外面”，回 400，界面退回“工作区成员”。并发的两个 PUT 还可能被倒着处理。
+- 改法：
+  - 不是管理员时，点“单独设置”就先把自己（full）放进单子，和服务器的做法一样；
+  - 保存按顺序发，前一次回来才发下一次，仍然只认最后一次的回应。
+
+**验收**
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| Rust 全量（SQLite） | `cargo test --workspace --no-fail-fast -- --test-threads=4` | 378 过，18 个默认不跑（基准之类） |
+| Rust 全量（Postgres） | 同上，加 `OAD_TEST_POSTGRES_URL` | 378 过；其中服务器的集成测试 157 个走 Postgres |
+| clippy、格式 | `cargo clippy --workspace --tests`、`cargo fmt --all --check` | 没有警告 |
+| JS 单元测试 | `pnpm -r test` | 运行时 148、类型工具包 887、client 76（另 17 个要服务器的跳过）、编辑器 61、网页 91、元素 29、db-wasm 5、server-node 2、迁移脚本 4，全过 |
+| JS 类型检查 | `pnpm -r typecheck` | 全过 |
+| 网页 mock e2e | `playwright test -c playwright.mock.config.ts` | 41 过 |
+| 真服务器 e2e | `playwright test -c playwright.artifacts.config.ts`（`OAD_BIN`、`OAD_WEB_DIR`、`OAD_PORT=19701`） | M1–M5 共 51 个，连跑三遍都全过。最后一次修改以后又连跑了三遍，也全过。M5 新加的是 `m5.spec.ts` 7 个，加上 B 的 `m5-oidc.spec.ts` 2 个 |
+| SDK | `sdks/regen.sh --check`；`sdks/conformance/run.sh` | 最新；Python 29、Go、Rust 18、JS 19 个场景全过 |
+
+- `m5.spec.ts` 对应 §8 第 2–5 条：
+  - 管理员在设置里建组、加组员、填 SSO 组名；
+  - A（编辑者）在分享对话框里设成“仅指定的人”、授给设计组。组外的人：侧栏没有，接口搜索、⌘K 搜索都搜不到，链接卡片里没有标题，直接打开是“这一页不存在，或你已没有权限”，接口和不存在的页面同样是 404。组员能在网页里改；
+  - agent 进组以后 MCP `read_page` / `search_pages` 能读能搜，出组以后读不到；
+  - 打开着这一页的组员被移出组，14–34 ms 看到“你已没有权限”（两组连跑三遍：33、34、14 ms 和 29、31、31 ms；要求 2 秒内），侧栏里也没了；
+  - SSO 按钮登录，第一次自动加入，`groups` 里的 `design` 让他进了设计组，看得到设计稿；另起一个 `OAD_OIDC_ONLY=1` 的服务器，登录页只有 SSO 按钮；
+  - 审计页：按 `group.created`、`group.updated`、`group.member_added`、`group.member_removed`、`auth.login`、`access.changed` 筛选，每样都有；导出的 CSV 只有筛选的那种动作；agent 读审计是 403；
+  - CSP：作品从本机另一个端口加载脚本，先是被拦，在“安全与集成”里加上这个来源以后能加载；
+  - 模型：换成第二个假模型（`fake-llm.mjs` 可以带标记，`GET /__last` 看最近一次请求用的模型和 key）以后 `sample` 回的是新模型的话，服务器发出去的是新的模型名和 key。key 在设置接口、页面里都读不出来。
+- 截图（亮色、暗色）在 `apps/web/test-results/m5/`，录屏在 `apps/web/test-results/m5/videos/`。
+- 验收时查出来、顺手修了的：
+  - 分享对话框的竞态，见上；
+  - 用户组详情：加减成员以后会再拉一次组，晚到的回应把正在填的说明、SSO 组名清掉，回车保存时就什么也没发。改成那次再拉只更新成员表（mock e2e 在机器忙时偶发失败查出来的）；
+  - `helpers.makeAgent` 返回的 `id` 原来是 `undefined`：创建接口回的是 `{ agent, token, … }`；
+  - 新加的三条报错补了英文（`i18n_tables` 测试查出来的）；
+  - 表格验收第 2 条偶发失败：有时 iframe 左上角收得到鼠标事件，下半截却一直派给外层页面的 iframe 元素。外层那一点上没有遮挡；换回 M4 的网页也出现过（8 次里 1 次），是浏览器跨进程派发鼠标事件的问题。`waitForFrameInput` 改成在捕获阶段听，可以选择再查左下角；表格的 `openSheets` 查不到就重新打开页面，最多三次。改完以后单跑表格 8 遍、全部 51 个连跑三遍都过。
+
+**已知不足、待办**
+
+- 关联的遮挡：每种“看不到的库”的组合各缓存一份引擎（同一个 LRU，16 个），看得到的库各不相同的人多了，缓存命中率会下降。
+- 搜索：新建的节点在进索引之前仍然走事后过滤（2000 条上限）。
+- 公开分享里，指向分享范围外页面的链接文字没改（A 的已知不足，这次没做）。
+- `db_history`、按钮（`press_button`）的返回里有没有带出看不到的库的关联标题，这次没逐个查。
+- 新建关联指向不存在的库从“接受”改成 400，用到这个行为的脚本要改。
+- 分享对话框：管理员连着改两下时，第二次可能把服务器自动加进去的那条（管理员自己）去掉。管理员本来就不受单子限制，所以没处理。
