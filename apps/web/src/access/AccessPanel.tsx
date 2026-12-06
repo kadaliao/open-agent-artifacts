@@ -11,7 +11,7 @@ import { loadAgents } from '../people'
 import type { PageStore } from '../store'
 import { t } from '../strings'
 import { generalHint, generalLabel, roleLabel } from './labels'
-import { getAccess, listGroups, putAccess, type Group } from './api'
+import { getAccess, isAdminRole, listGroups, putAccess, type Group } from './api'
 import { GENERALS, GRANT_ROLES, grantKind, grantsInput, sameGrant, type AccessInfo, type GeneralAccess, type Grant, type GrantRole } from './model'
 import { Picker, PrincipalAvatar, type PickOption } from './Picker'
 import './access.css'
@@ -30,6 +30,8 @@ export function AccessPanel({ pageId, store, me, onInfo }: { pageId: string; sto
   const [addRole, setAddRole] = useState<GrantRole>('editor')
   // 第几次保存：只认最后一次的回应（连着改两下时，先发的那次回来晚了不能盖掉后面的）
   const seq = useRef(0)
+  // 保存按顺序发：前一次回来了才发下一次。并发的两个 PUT 服务器可能倒着处理，最后存下的就不是用户最后选的
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
   const generalRef = useRef<HTMLSelectElement>(null)
   const customizeRef = useRef<HTMLButtonElement>(null)
 
@@ -72,7 +74,11 @@ export function AccessPanel({ pageId, store, me, onInfo }: { pageId: string; sto
     setBusy(true)
     setError(null)
     try {
-      const r = await putAccess(pageId, next.inherit ? { inherit: true } : { inherit: false, general: next.general, grants: grantsInput(next.grants) })
+      const body: Parameters<typeof putAccess>[1] = next.inherit ? { inherit: true } : { inherit: false, general: next.general, grants: grantsInput(next.grants) }
+      const send = () => putAccess(pageId, body)
+      const req = queue.current.then(send, send)
+      queue.current = req.catch(() => {})
+      const r = await req
       if (n !== seq.current) return true
       setInfo(r)
       onInfo?.(r)
@@ -149,8 +155,13 @@ export function AccessPanel({ pageId, store, me, onInfo }: { pageId: string; sto
               className="btn btn-sm"
               disabled={busy}
               onClick={async () => {
+                // 不是管理员时，和服务器一样先把自己加进单子（full）：紧接着的下一次保存（比如马上改成“仅指定的人”）
+                // 带着自己，不会因为单子是空的被当成把自己锁在外面（管理员不受这条限制）。
                 // 改成单独设置以后，焦点放到“一般访问”上（按钮自己没了）
-                if (await save(own(info.grants))) requestAnimationFrame(() => generalRef.current?.focus())
+                const admin = isAdminRole(me.workspaces.find((w) => w.id === store.ws)?.role)
+                const mine = admin || info.grants.some((g) => grantKind(g) !== 'group' && g.id === me.user.id)
+                const grants: Grant[] = mine ? info.grants : [...info.grants, { type: 'user', kind: me.user.kind === 'agent' ? 'agent' : 'user', id: me.user.id, name: me.user.name, role: 'full' }]
+                if (await save(own(grants))) requestAnimationFrame(() => generalRef.current?.focus())
               }}
             >
               {t('accessCustomize')}

@@ -139,7 +139,7 @@ export async function makeAgent(admin: APIRequestContext, baseURL: string | unde
   const api = await pwRequest.newContext({ baseURL })
   const mcp = new Mcp(api, ag.token)
   await mcp.init()
-  return { api, mcp, token: ag.token as string, id: ag.id as string }
+  return { api, mcp, token: ag.token as string, id: (ag.agent?.id ?? ag.id) as string }
 }
 
 // ---------- 只存储、不压缩的 zip（测试里现场打类型包用） ----------
