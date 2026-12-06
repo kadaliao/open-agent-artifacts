@@ -60,6 +60,13 @@ for (const [id, e] of Object.entries(table.operations)) {
 for (const n of names.keys()) {
   for (const m of names.keys()) if (m.startsWith(n + '.')) errors.push(`${n} 是方法，又是 ${m} 的前缀`)
 }
+// any_json：文档写成 object、其实是任意 JSON 的字段（模型.字段）
+for (const f of table.any_json?.fields ?? []) {
+  const [m, k] = f.split('.')
+  const p = spec.components.schemas[m]?.properties?.[k]
+  if (!p) errors.push(`any_json 的 ${f} 在 openapi.json 里没有`)
+  else if (p.$ref || p.properties) errors.push(`any_json 的 ${f} 有具体的结构，不是任意 JSON`)
+}
 for (const id of Object.keys(table.skip)) if (!ids.has(id)) errors.push(`skip 里的 ${id} 在 openapi.json 里没有`)
 for (const id of ids.keys()) if (!(id in table.operations) && !(id in table.skip)) errors.push(`openapi.json 的 ${id} 没在 sdks/operations.json 里起名字`)
 

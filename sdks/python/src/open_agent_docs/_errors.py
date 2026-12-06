@@ -48,7 +48,11 @@ class WebhookVerificationError(OADError):
 
 
 class APIError(OADError):
-    """服务器回了错误。code 是 `{ "error": { "code" } }` 里的（not_found……），不是 JSON 时是 http_<状态码>。"""
+    """服务器回了错误。code 是 `{ "error": { "code" } }` 里的（not_found……），不是 JSON 时是 http_<状态码>。
+
+    details 是响应里整个 `error` 对象（code、message 之外的字段也在）：作品发版本冲突（409 version_conflict）时
+    `details["live_version"]` 是最新版本号，共享状态的修订号对不上（409 rev_conflict）时 `details["current"]` 是现在的那条。
+    """
 
     status: int
     code: str
@@ -56,6 +60,7 @@ class APIError(OADError):
     request_id: Optional[str]
     retry_after: Optional[float]
     response: Optional[httpx.Response]
+    details: Dict[str, Any]
 
     def __init__(
         self,
@@ -66,6 +71,7 @@ class APIError(OADError):
         retry_after: Optional[float] = None,
         *,
         response: Optional[httpx.Response] = None,
+        details: Optional[Dict[str, Any]] = None,
     ) -> None:
         super().__init__(f"{status} {code}: {message}")
         self.status = status
@@ -74,6 +80,7 @@ class APIError(OADError):
         self.request_id = request_id
         self.retry_after = retry_after
         self.response = response
+        self.details = details if details is not None else {}
 
     @property
     def status_code(self) -> int:
@@ -172,6 +179,7 @@ def error_from_response(resp: httpx.Response) -> APIError:
     status = resp.status_code
     code = f"http_{status}"
     message = ""
+    details: Dict[str, Any] = {}
     try:
         body: Any = json.loads(resp.content)
     except ValueError:
@@ -180,6 +188,7 @@ def error_from_response(resp: httpx.Response) -> APIError:
         err: Any = cast(Dict[str, Any], body).get("error")
         if isinstance(err, dict):
             e = cast(Dict[str, Any], err)
+            details = dict(e)
             c: Any = e.get("code")
             m: Any = e.get("message")
             if isinstance(c, str) and c:
@@ -203,4 +212,5 @@ def error_from_response(resp: httpx.Response) -> APIError:
         request_id=resp.headers.get("x-request-id"),
         retry_after=parse_retry_after(resp.headers.get("retry-after")),
         response=resp,
+        details=details,
     )

@@ -1,6 +1,10 @@
 {
   "$comment": "各语言 SDK 的统一命名表：docs/openapi.json 里每个 operationId 在 SDK 里叫什么、返回值怎么整理。名字是 snake_case 的点路径（资源.子资源.方法），各语言按自己的习惯转（Python pages.versions.list，Go Pages.Versions.List，Rust pages().versions().list()）。服务器加了接口、这里没登记，node sdks/check-operations.mjs 会失败。字段见 docs/sdk-contract.md 的“命名表”。",
   "version": 1,
+  "any_json": {
+    "$comment": "文档里写成 object、其实可以是任意 JSON（数字、字符串、数组……）的字段：生成器把它们当任意 JSON（Python Any，Go any，Rust serde_json::Value）。服务器的 schema 改对以后删掉",
+    "fields": ["StateEntry.value", "PutStateBody.value"]
+  },
   "operations": {
     "auth_config": { "name": "auth.config", "js": "authConfig" },
     "login": { "name": "auth.login", "js": "login" },

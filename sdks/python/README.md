@@ -80,6 +80,46 @@ async with oad.AsyncClient() as client:
         ...
 ```
 
+## Artifacts
+
+An artifact is a set of files (HTML, JS, images…) with versions; pages inside it use `window.oaa` for shared state,
+data rows, the viewer and so on (see docs/en/artifacts.md).
+
+```python
+a = client.artifacts.create(ws, title="Lunch vote", files=[{"path": "index.html", "content": "<h1>Vote</h1>"}],
+                            capabilities={"state": {}})
+client.artifacts.edit(a.id, base_version=a.live_version, edits=[{"old_text": "Vote", "new_text": "Lunch vote"}])
+html = client.artifacts.files.get(a.id, "index.html")          # bytes
+for v in client.artifacts.versions.list(a.id):
+    print(v.seq, v.label)
+
+# shared state: if_rev=0 means "must not exist yet"; a stale rev raises ConflictError with the current entry
+client.artifacts.state.set(a.id, "votes/alice", value={"choice": "noodles"}, if_rev=0)
+try:
+    client.artifacts.state.set(a.id, "votes/alice", value={"choice": "rice"}, if_rev=0)
+except oad.ConflictError as e:
+    print(e.details["current"]["rev"])                           # 1
+client.artifacts.state.get(a.id, "nope")                         # None when the key doesn't exist
+
+# from a type: the type's template plus your content
+c = client.artifacts.create(ws, type="checklist", title="Release")
+client.artifacts.import_(ws, pathlib.Path("site.zip"))           # a zip, or a single HTML file
+```
+
+### Publish a directory (CI)
+
+```python
+art = oad.publish_dir(client, "dist", title="Weekly report")    # new artifact (also type=, parent_id=, workspace=)
+art = oad.publish_dir(client, "dist", artifact_id=art.id, base_version=art.live_version, label=os.environ["GIT_SHA"])
+```
+
+- Files and directories starting with `.` (`.git`, `.env`…) and symlinks are skipped.
+- html, css, js, json, svg, md… are sent as UTF-8 text, everything else as base64.
+- A file larger than `max_file_size` (default 100 MB) raises `oad.FileTooLargeError` (`e.path`, `e.size`, `e.limit`) before anything is sent.
+- Updating needs `base_version`; if someone published in between you get `oad.ConflictError` and `e.details["live_version"]`.
+- `mode="replace"` (default) makes the directory the whole artifact; `mode="patch"` only adds and replaces files.
+- `oad.publish_dir_async(async_client, ...)` for `AsyncClient`.
+
 ## Calling on behalf of a user (host backends)
 
 The host does its own login; its backend calls Open Agent Docs as the current user. Run the server with `OAD_AUTH=header` + `OAD_HEADER_SECRET`,
@@ -220,7 +260,7 @@ except oad.NotFoundError as e:
 except oad.RateLimitError as e:
     time.sleep(e.retry_after or 1)
 except oad.APIError as e:                    # any other server error: e.status, e.code, e.message, e.request_id
-    ...
+    ...                                      # e.details: the whole `error` object (e.g. live_version on version_conflict)
 except oad.APIConnectionError:               # couldn't connect (oad.APITimeoutError for timeouts)
     ...
 ```
@@ -247,7 +287,7 @@ cd sdks/python
 uv venv .venv && uv pip install --python .venv/bin/python -e . pytest pytest-asyncio pyright
 python codegen/generate.py            # regenerate src/open_agent_docs/_generated/ after changing docs/openapi.json or sdks/operations.json
 python codegen/generate.py --check    # is the generated code up to date (tests/test_codegen.py checks too)
-.venv/bin/python -m pytest            # unit tests; with OAD_BINARY set also the scenario tests (tests/conformance, S1–S15)
+.venv/bin/python -m pytest            # unit tests; with OAD_BINARY set also the scenario tests (tests/conformance, S1–S19)
 .venv/bin/pyright                     # type check (strict)
 ```
 

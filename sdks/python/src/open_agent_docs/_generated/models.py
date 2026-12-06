@@ -1133,7 +1133,7 @@ class PutShare(BaseModel):
 class PutStateBody(BaseModel):
     if_rev: Optional[int] = None
     """要对上的修订号；0 = 必须还不存在"""
-    value: Dict[str, Any]
+    value: Any
     """任意 JSON（序列化后 ≤ 256 KB）"""
 
 
@@ -1428,7 +1428,7 @@ class StateEntry(BaseModel):
     """这个键的修订号，从 1 起，每次写 +1"""
     updated_at: int
     updated_by: Optional[AuthorRef] = None
-    value: Dict[str, Any]
+    value: Any
     """任意 JSON"""
 
 

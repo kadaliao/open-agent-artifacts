@@ -5,7 +5,7 @@ import mimetypes
 import os
 from typing import IO, Dict, Optional, Tuple, Union
 
-__all__ = ["FileTypes", "file_part", "csv_body"]
+__all__ = ["FileTypes", "BodyTypes", "file_part", "csv_body", "raw_body"]
 
 FileContent = Union[bytes, IO[bytes]]
 FileTypes = Union[
@@ -49,3 +49,29 @@ def file_part(file: FileTypes, filename: Optional[str] = None, content_type: Opt
 
 def csv_body(csv: Union[str, bytes]) -> bytes:
     return csv.encode("utf-8") if isinstance(csv, str) else csv
+
+
+# 请求体就是文件本身（作品的 zip / HTML、资源、导入的 Markdown / Word）：bytes、文字（UTF-8）、路径、打开的文件
+BodyTypes = Union[bytes, str, "os.PathLike[str]", IO[bytes]]
+
+
+def raw_body(content: BodyTypes, content_type: Optional[str] = None) -> Tuple[bytes, str, Optional[str]]:
+    """→ (正文, Content-Type, 文件名)。类型不给时按路径的扩展名猜，文字是 text/plain，别的是 application/octet-stream；
+    文件名只有给的是路径、打开的文件时才有（拿来补 filename、name 这些查询参数）。"""
+    name: Optional[str] = None
+    if isinstance(content, bytes):
+        data = content
+    elif isinstance(content, str):
+        data = content.encode("utf-8")
+        content_type = content_type or "text/plain; charset=utf-8"
+    elif isinstance(content, os.PathLike):
+        path = os.fspath(content)
+        with open(path, "rb") as f:
+            data = f.read()
+        name = os.path.basename(path)
+    else:
+        data = content.read()
+        name = os.path.basename(str(getattr(content, "name", "") or "")) or None
+    if not content_type:
+        content_type = (mimetypes.guess_type(name)[0] if name else None) or "application/octet-stream"
+    return data, content_type, name

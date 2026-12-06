@@ -49,9 +49,11 @@ def die(msg: str) -> None:
 # ---------------------------------------------------------------- 类型
 
 class Spec:
-    def __init__(self, spec: Dict[str, Any]):
+    def __init__(self, spec: Dict[str, Any], any_json: Optional[List[str]] = None):
         self.spec = spec
         self.schemas: Dict[str, Any] = spec["components"]["schemas"]
+        # operations.json 的 any_json：文档写成 object、其实是任意 JSON 的字段（模型.字段）
+        self.any_json = set(any_json or [])
 
     def ref_name(self, s: Dict[str, Any]) -> str:
         return s["$ref"].rsplit("/", 1)[-1]
@@ -199,6 +201,8 @@ def gen_fields(sp: Spec, s: Dict[str, Any], owner: str) -> Tuple[List[str], List
     deps: List[str] = []
     for pname, ps in (s.get("properties") or {}).items():
         t, nullable = py_type(sp, ps)
+        if f"{owner}.{pname}" in sp.any_json:
+            t = "Any"
         deps.extend(re.findall(r"\b[A-Z][A-Za-z0-9]*\b", t))
         attr = ident(pname)
         alias = f'alias="{pname}"' if attr != pname else ""
@@ -377,6 +381,11 @@ def build_ops(sp: Spec, table: Dict[str, Any]) -> List[Op]:
             t, _ = py_type(sp, p.get("schema"))
             o.path_params.append(Param(pn, ident(pn), t, True, desc=p.get("description")))
         for p in raw.get("parameters", []):
+            if p["in"] == "path" and p["name"] not in order:
+                # 文档把查询参数标成了 path（服务器那边 IntoParams 没写 parameter_in = Query）：按可选的查询参数处理
+                t, n = py_type(sp, p.get("schema"))
+                o.query.append(Param(p["name"], ident(p["name"]), t, False, n, p.get("description")))
+                continue
             if p["in"] != "query":
                 continue  # 头（Range、Last-Event-ID、X-Filename）运行时自己处理
             t, n = py_type(sp, p.get("schema"))
@@ -393,11 +402,14 @@ def build_ops(sp: Spec, table: Dict[str, Any]) -> List[Op]:
                 nullable_body = len(nn) < len(schema["oneOf"])
                 members = nn
             target = sp.deref(members[0]) if len(members) == 1 else None
+            owner = sp.ref_name(members[0]) if len(members) == 1 and "$ref" in members[0] else ""
             if target and target.get("type") == "object" and target.get("properties") and "allOf" not in target:
                 o.body_kind = "fields"
                 req = set(target.get("required", [])) if rb.get("required") and not nullable_body else set()
                 for fname, fs in target["properties"].items():
                     t, n = py_type(sp, fs, inp=True)
+                    if f"{owner}.{fname}" in sp.any_json:
+                        t = "Any"
                     o.body_fields.append(Param(fname, ident(fname), t, fname in req and not n, n, fs.get("description")))
             else:
                 o.body_kind = "raw"
@@ -423,6 +435,11 @@ def build_ops(sp: Spec, table: Dict[str, Any]) -> List[Op]:
             o.resp = "bytes"
         else:
             o.resp = "none"
+        # 路径参数和请求体字段同名（作品的 id 和新行的 id）：路径参数是位置参数，改叫 artifact_id 这样的
+        others = {p.py for p in o.query} | {p.py for p in o.body_fields}
+        for pp in o.path_params:
+            if pp.py in others:
+                pp.py = (o.name[0].rstrip("s") + "_" + pp.py) if pp.py == "id" else pp.py + "_"
         # 名字检查
         names = [p.py for p in o.path_params] + [p.py for p in o.query] + [p.py for p in o.body_fields]
         dup = {n for n in names if names.count(n) > 1}
@@ -431,7 +448,9 @@ def build_ops(sp: Spec, table: Dict[str, Any]) -> List[Op]:
         reserved = set(OPTION_PARAMS)
         if o.body_kind == "raw":
             reserved.add("body")
-        if hints.get("upload"):
+        if hints.get("upload") == "body":
+            reserved |= {"content", "content_type"}
+        elif hints.get("upload"):
             reserved |= {"file", "filename", "content_type", "csv"}
         if oid == "create_page":
             reserved.add("markdown")
@@ -500,6 +519,8 @@ def gen_method(sp: Spec, o: Op, is_async: bool) -> List[str]:
         sig += ["file: FileTypes", "filename: Optional[str] = None", "content_type: Optional[str] = None"]
     elif upload == "csv":
         sig.append("csv: Union[str, bytes]")
+    elif upload == "body":
+        sig += ["content: BodyTypes", "content_type: Optional[str] = None"]
     sig.append("*")
     kw_req: List[str] = []
     kw_opt: List[str] = []
@@ -563,8 +584,18 @@ def gen_method(sp: Spec, o: Op, is_async: bool) -> List[str]:
 
     # 调用
     args: List[str] = [f'"{o.method}"', path_expr(o)]
+    pre: List[str] = []
+    if upload == "body":
+        # 正文就是文件：类型不给时按文件名猜；给的是路径时 filename / name 这些查询参数没给就用文件名
+        pre.append(f"{I}_data, _ctype, _fname = _raw_body(content, content_type)")
+
+    def qval(q: Param) -> str:
+        if upload == "body" and q.name in ("filename", "name"):
+            return f"{q.py} if not isinstance({q.py}, NotGiven) or _fname is None else _fname"
+        return q.py
+
     if o.query:
-        args.append("query={" + ", ".join(f'"{q.name}": {q.py}' for q in o.query) + "}")
+        args.append("query={" + ", ".join(f'"{q.name}": {qval(q)}' for q in o.query) + "}")
     if o.body_kind == "fields":
         args.append("body={" + ", ".join(f'"{f.name}": {f.py}' for f in o.body_fields) + "}")
         args.append("extra_body=extra_body")
@@ -575,6 +606,10 @@ def gen_method(sp: Spec, o: Op, is_async: bool) -> List[str]:
     elif upload == "csv":
         args.append("content=_csv_body(csv)")
         args.append('headers={"content-type": "text/csv; charset=utf-8"}')
+    elif upload == "body":
+        args.append("content=_data")
+        args.append('headers={"content-type": _ctype}')
+    lines += pre
     opts = ["extra_headers=extra_headers", "extra_query=extra_query", "timeout=timeout"]
     aw = "await " if is_async else ""
     if o.resp == "sse":
@@ -586,7 +621,8 @@ def gen_method(sp: Spec, o: Op, is_async: bool) -> List[str]:
     if hints.get("paginate"):
         it = item_type(sp, o.resp_model or "", hints["paginate"])
         lines.append(f"{I}return self._client._call_page(")
-        for a in args + [f"model={o.resp_model}", f'items="{hints["paginate"]}"', f"item={it}"] + opts:
+        nxt = [f'next_field="{hints["next_cursor"]}"'] if hints.get("next_cursor") else []
+        for a in args + [f"model={o.resp_model}", f'items="{hints["paginate"]}"', f"item={it}"] + nxt + opts:
             lines.append(f"{I}    {a},")
         lines.append(f"{I})")
         return lines
@@ -665,7 +701,7 @@ def gen_resources(sp: Spec, ops: List[Op]) -> str:
         "from typing import " + ", ".join(typing_names),
         "",
         "from .._base_client import AsyncAPIClient, Body, Headers, Query, SyncAPIClient, TimeoutTypes",
-        "from .._files import FileTypes, csv_body as _csv_body, file_part as _file_part",
+        "from .._files import BodyTypes, FileTypes, csv_body as _csv_body, file_part as _file_part, raw_body as _raw_body",
         "from .._pagination import AsyncPaginator, CursorPage",
         "from .._sse import AsyncEventStream, EventStream",
         "from .._types import NOT_GIVEN, NotGiven",
@@ -685,7 +721,7 @@ INIT = HEADER + '"""生成的代码：模型（models）和资源类（resources
 def generate() -> Dict[Path, str]:
     spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
     table = json.loads(OPS_PATH.read_text(encoding="utf-8"))
-    sp = Spec(spec)
+    sp = Spec(spec, (table.get("any_json") or {}).get("fields"))
     ops = build_ops(sp, table)
     return {
         OUT_DIR / "__init__.py": INIT,
