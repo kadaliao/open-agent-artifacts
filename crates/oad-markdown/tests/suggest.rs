@@ -306,8 +306,12 @@ fn block_suggestions() {
 fn first_paragraph_of_item() {
     // 列表项的第一段带整块建议：标记写在 `- ` 后面那一行
     let p = |s: &str| para(vec![t(s, vec![])]);
-    let item = |c: Vec<Node>| Node::new("bulletList").children(vec![Node::new("listItem").children(c)]);
-    let d = doc(vec![item(vec![with_suggestion(p("a"), "insert", "s1"), p("b")])]);
+    let item =
+        |c: Vec<Node>| Node::new("bulletList").children(vec![Node::new("listItem").children(c)]);
+    let d = doc(vec![item(vec![
+        with_suggestion(p("a"), "insert", "s1"),
+        p("b"),
+    ])]);
     assert_eq!(roundtrip(&d), "- <?suggest insert s:s1?>\n  a\n\n  b\n");
     let d = doc(vec![
         item(vec![with_suggestion(p("a"), "delete", "s1")]),

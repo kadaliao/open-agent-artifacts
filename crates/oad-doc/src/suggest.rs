@@ -708,10 +708,46 @@ fn inline_diff(old: &[Node], new: &[Node], s: &New) -> Option<Vec<Node>> {
                 )
             })
             .collect();
-    // 两处改动之间只隔着空白：并成一处（“{--a b--}{++c d++}” 比 “{--a--}{++c++} {--b--}{++d++}” 好读）
-    for i in 1..ops.len().saturating_sub(1) {
-        if ops[i].2 && !ops[i - 1].2 && !ops[i + 1].2 && ot[ops[i].0.clone()].iter().all(is_space) {
-            ops[i].2 = false;
+    // 两处改动之间只隔着空白，或者只隔着一小段没变的字（不比两边的改动长）：并成一处
+    // （“{--a b--}{++c d++}” 比 “{--a--}{++c++} {--b--}{++d++}” 好读，“{--周五--}{++下周一++}” 比 “{++下++}周{--五--}{++一++}” 好读）。
+    // 带着建议标记、原子节点的不并（别人的建议不能变成这次的删除再插入）。
+    let chars = |ts: &[Tok]| -> usize {
+        ts.iter()
+            .map(|t| t.text.as_deref().map_or(1, |s| s.chars().count()))
+            .sum()
+    };
+    // 第 k 个操作往 step 方向连着的改动有多长（删掉的、新加的取长的）
+    let run = |ops: &[(std::ops::Range<usize>, std::ops::Range<usize>, bool)],
+               k: usize,
+               back: bool|
+     -> usize {
+        let (mut d, mut n) = (0, 0);
+        let mut k = k as isize;
+        while k >= 0 && (k as usize) < ops.len() && !ops[k as usize].2 {
+            d += chars(&ot[ops[k as usize].0.clone()]);
+            n += chars(&nt[ops[k as usize].1.clone()]);
+            k += if back { -1 } else { 1 };
+        }
+        d.max(n)
+    };
+    loop {
+        let mut changed = false;
+        for i in 1..ops.len().saturating_sub(1) {
+            if !ops[i].2 || ops[i - 1].2 || ops[i + 1].2 {
+                continue;
+            }
+            let eq = &ot[ops[i].0.clone()];
+            let plain = !eq
+                .iter()
+                .any(|t| t.atom.is_some() || t.marks.iter().any(|m| ms::is_mark(&m.ty)));
+            let small = chars(eq) <= run(&ops, i - 1, true) && chars(eq) <= run(&ops, i + 1, false);
+            if plain && (eq.iter().all(is_space) || small) {
+                ops[i].2 = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
         }
     }
     let mut out: Vec<Node> = Vec::new();
@@ -833,6 +869,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(md(&r), "今天天气{--很好--}[^s:s2]{++不错++}[^s:s2]。\n");
+        // 两处改动之间只隔一个没变的字：并成一处
+        let old = md_doc("发布时间定在周五。").content.remove(0);
+        let r = replace(
+            &old,
+            md_doc("发布时间定在下周一。").content,
+            &Known::default(),
+            &sn("s3"),
+        )
+        .unwrap();
+        assert_eq!(
+            md(&r),
+            "发布时间定在{--周五--}[^s:s3]{++下周一++}[^s:s3]。\n"
+        );
+        // 隔着的比两边的改动长：不并
+        let old = md_doc("甲说今天很好").content.remove(0);
+        let r = replace(
+            &old,
+            md_doc("乙说今天不错").content,
+            &Known::default(),
+            &sn("s4"),
+        )
+        .unwrap();
+        assert_eq!(
+            md(&r),
+            "{--甲--}[^s:s4]{++乙++}[^s:s4]说今天{--很好--}[^s:s4]{++不错++}[^s:s4]\n"
+        );
     }
 
     #[test]
