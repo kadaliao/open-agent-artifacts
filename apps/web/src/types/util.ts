@@ -126,7 +126,8 @@ export function normalizeLibraryItem(x: Record<string, any>): LibraryItem {
     title: String(x.title ?? ''),
     icon: x.icon ?? null,
     type,
-    author: person(x.created_by) ?? person(x.author) ?? person(x.owner) ?? null,
+    // 服务器的列表给 creator（{ kind, id, name }，账号不在了 name 是空串）；created_by 是字符串 id
+    author: person(x.creator) ?? person(x.created_by) ?? person(x.author) ?? null,
     version: x.live_version != null ? Number(x.live_version) : x.version?.seq != null ? Number(x.version.seq) : null,
     // 服务器有的用秒，有的用毫秒
     updated_at: updated && updated < 1e12 ? updated * 1000 : updated,

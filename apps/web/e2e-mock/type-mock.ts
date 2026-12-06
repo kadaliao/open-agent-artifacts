@@ -141,9 +141,11 @@ export class TypeMock {
     return ty ? { ...v, type_id: ty.type, type: this.typeRef(ty) } : { ...v, type: null }
   }
 
-  /** 作品库的一项：ArtifactView 再加上建的人 */
+  /** 作品库的一项：ArtifactView 再加上建的人（服务器的 creator） */
   libraryItem(a: MockArtifact) {
-    return { ...this.view(a), created_by: a.versions[0].author, updated_at: a.page.updated_at }
+    // 和服务器一样：created_by 是字符串 id，creator 是 { kind, id, name }
+    const by = a.versions[0].author
+    return { ...this.view(a), created_by: by?.id ?? null, creator: by, updated_at: a.page.updated_at }
   }
 
   async install(ctx: BrowserContext, o: { me?: Json } = {}) {

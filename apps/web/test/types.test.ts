@@ -67,7 +67,8 @@ describe('normalizeLibraryItem', () => {
       type_id: 'checklist',
       type: { id: 'checklist', name: { zh: '清单' }, icon: 'checklist' },
       live_version: 3,
-      created_by: { id: 'u1', name: 'Ann', kind: 'user' },
+      created_by: 'u1',
+      creator: { id: 'u1', name: 'Ann', kind: 'user' },
       updated_at: 1_733_000_000,
     })
     expect(x).toEqual({ id: 'a1', title: 'Launch', icon: null, type: { id: 'checklist', name: { zh: '清单' }, icon: 'checklist' }, author: { id: 'u1', name: 'Ann', kind: 'user' }, version: 3, updated_at: 1_733_000_000_000 })
