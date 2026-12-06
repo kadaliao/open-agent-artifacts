@@ -1,6 +1,7 @@
 // 作品（M1）的真服务器验收：起一个本地登录模式的服务器（管理员 + 邀请来的第二个人 + 一个 agent），
 // 网页用 apps/web/dist。先 `pnpm --filter @open-agent-docs/web build`。
 // 有编好的二进制：OAD_BIN=/path/to/open-agent-docs，省掉 cargo run。
+// 端口 OAD_PORT（默认 18871，假模型服务用 +2）；内置类型从磁盘读：OAD_TYPES_DIR=<仓库>/types（改了类型不用重新编译）。
 // 本机没装 Playwright 自带的 Chromium 时用系统的 Chrome（OAA_E2E_CHANNEL 可以指定）。
 import { defineConfig, devices } from '@playwright/test'
 import { existsSync, mkdtempSync } from 'node:fs'
@@ -63,7 +64,8 @@ export default defineConfig({
         OAD_ADMIN_PASSWORD: ADMIN.password,
         OAD_SIGNUP: 'invite',
         OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-artifacts-e2e-')),
-        OAD_WEB_DIR: join(root, 'apps/web/dist'),
+        // 可以指到别处编好的网页（并行开发时几个工作区共用一份）
+        OAD_WEB_DIR: process.env.OAD_WEB_DIR ?? join(root, 'apps/web/dist'),
         OAD_WEBHOOK_ALLOW_PRIVATE: '1',
         OAD_LLM_BASE_URL: `http://127.0.0.1:${llmPort}/v1`,
         OAD_LLM_API_KEY: 'fake-key-for-e2e',

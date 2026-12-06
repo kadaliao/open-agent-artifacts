@@ -110,7 +110,7 @@ test('#token= 登录，地址栏抹掉，打字存得上', async ({ page }) => {
   await page.goto(HOST)
   await page.evaluate((src) => (window as unknown as { __open: (s: string) => void }).__open(src), `${OAD}/p/${pageId}?embed=1#token=${token}`)
   const f = page.frameLocator('#oad')
-  await expect(f.locator('.oad-prose').getByText('跨域嵌入的正文')).toBeVisible({ timeout: 20_000 })
+  await expect(f.locator('.oad-prose[contenteditable]').getByText('跨域嵌入的正文')).toBeVisible({ timeout: 20_000 })
   await expect.poll(() => msgs(page).then((m) => m.some((x) => x.type === 'oad:ready'))).toBe(true)
   // token 不在地址里了，也没存进 localStorage
   const frame = oadFrame(page)
@@ -134,7 +134,7 @@ test('token 不对：要新的，宿主给了就登录上', async ({ page }) => 
   await expect.poll(() => msgs(page).then((m) => m.filter((x) => x.type === 'oad:auth-required').map((x) => x.reason))).toContain('unauthorized')
   // 不出登录框，等宿主的 token；来了就画出正文
   await expect(page.frameLocator('#oad').locator('.login')).toHaveCount(0)
-  await expect(page.frameLocator('#oad').locator('.oad-prose').getByText('跨域嵌入的正文')).toBeVisible({ timeout: 20_000 })
+  await expect(page.frameLocator('#oad').locator('.oad-prose[contenteditable]').getByText('跨域嵌入的正文')).toBeVisible({ timeout: 20_000 })
 })
 
 test('快过期时向宿主要新的，换上以后接着用', async ({ page }) => {
@@ -144,7 +144,7 @@ test('快过期时向宿主要新的，换上以后接着用', async ({ page }) 
   // 还有 63 秒过期：3 秒后（离过期不到 60 秒）要新的
   await page.evaluate((src) => (window as unknown as { __open: (s: string) => void }).__open(src), `${OAD}/p/${pageId}?embed=1#token=${tokenFor(63)}`)
   const f = page.frameLocator('#oad')
-  await expect(f.locator('.oad-prose').getByText('跨域嵌入的正文')).toBeVisible({ timeout: 20_000 })
+  await expect(f.locator('.oad-prose[contenteditable]').getByText('跨域嵌入的正文')).toBeVisible({ timeout: 20_000 })
   await expect.poll(() => msgs(page).then((m) => m.filter((x) => x.type === 'oad:auth-required').map((x) => x.reason)), { timeout: 15_000 }).toContain('expiring')
   // 换上了新的：宿主让它换一页，之后的接口请求带的是新的
   const other = await (await api(`/workspaces/${(await (await api('/me')).json()).workspaces[0].id}/pages`, { method: 'POST', body: JSON.stringify({ title: '另一页' }) })).json()
@@ -154,7 +154,7 @@ test('快过期时向宿主要新的，换上以后接着用', async ({ page }) 
     if (q.url().startsWith(`${OAD}/api/v1/`) && q.headers()['authorization']) auths.push(q.headers()['authorization'])
   })
   await page.evaluate(([id, origin]) => (document.getElementById('oad') as HTMLIFrameElement).contentWindow!.postMessage({ type: 'oad:navigate', pageId: id }, origin), [other.id, OAD])
-  await expect(f.locator('.oad-prose').getByText('另一页的正文')).toBeVisible({ timeout: 20_000 })
+  await expect(f.locator('.oad-prose[contenteditable]').getByText('另一页的正文')).toBeVisible({ timeout: 20_000 })
   expect(auths.length).toBeGreaterThan(0)
   expect(new Set(auths)).toEqual(new Set(['Bearer ' + fresh]))
   // WebSocket 用新的 token 连上，打字存得上
@@ -184,7 +184,7 @@ test('跨域 iframe 里图片能显示（签名地址，不靠 cookie）', async
   await page.goto(HOST)
   await page.evaluate((src) => (window as unknown as { __open: (s: string) => void }).__open(src), `${OAD}/p/${p.id}?embed=1#token=${tokenFor(600)}`)
   const f = page.frameLocator('#oad')
-  await expect(f.locator('.oad-prose').getByText('有图的正文')).toBeVisible({ timeout: 20_000 })
+  await expect(f.locator('.oad-prose[contenteditable]').getByText('有图的正文')).toBeVisible({ timeout: 20_000 })
   const img = f.locator('figure.oad-image img')
   await expect(img).toHaveAttribute('src', /[?&]sig=/, { timeout: 15_000 })
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), { timeout: 15_000 }).toBe(true)
