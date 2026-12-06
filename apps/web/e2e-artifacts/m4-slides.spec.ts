@@ -347,6 +347,11 @@ test.describe.serial('M4 slides 验收', () => {
     await A.f.locator('.ed-layout[data-layout="bullets"]').click()
     await expect(A.f.locator('.ed-canvas .sl')).toHaveAttribute('data-layout', 'bullets')
     await expect(A.f.locator('.ed-canvas [data-field="body"]')).toContainText('48 台物理机')
+    // 撤销、重做（键盘）
+    await A.page.keyboard.press('ControlOrMeta+z')
+    await expect(A.f.locator('.ed-canvas .sl')).toHaveAttribute('data-layout', 'two-column')
+    await A.page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(A.f.locator('.ed-canvas .sl')).toHaveAttribute('data-layout', 'bullets')
 
     // 备注
     await A.f.locator('textarea.ed-notes-input').fill('左右合成一页后，先讲新集群。')
