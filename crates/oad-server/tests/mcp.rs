@@ -33,6 +33,9 @@ const TOOLS: &[&str] = &[
     "artifact_state",
     "artifact_db",
     "artifact_versions",
+    "list_types",
+    "describe_type",
+    "create_from_type",
 ];
 
 /// 读出来的正文里 ⟦⟧ 中的块编号，按顺序。

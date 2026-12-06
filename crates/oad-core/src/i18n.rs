@@ -943,6 +943,219 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
         "Can't use {id} in databases: {why}",
     ),
     (
+        "limit 要在 1 到 200 之间",
+        "limit must be between 1 and 200",
+    ),
+    (
+        "cursor 不对：用上一页返回的 cursor",
+        "Invalid cursor: pass the cursor returned by the previous page",
+    ),
+    ("sort 只支持 updated", "sort only supports updated"),
+    // 作品类型（M3）
+    (
+        "type.json 的 runtime 是 {r}，这个服务器只认识 {known}",
+        "type.json's runtime is {r}; this server only knows {known}",
+    ),
+    (
+        "{path} 不在 {root} 下面：类型作品自己的文件只能放在 {root} 里，别的路径是类型的",
+        "{path} isn't under {root}: an artifact made from a type can only have its own files in {root}; other paths belong to the type",
+    ),
+    (
+        "作品的类型 {id}（{major}.x）不可用：先装回这个类型，或者换一个装着的大版本",
+        "The artifact's type {id} ({major}.x) is unavailable: reinstall the type, or switch to an installed major version",
+    ),
+    (
+        "类型作品要有主内容文件 {index}（类型的模板里没有，要自己给）",
+        "An artifact made from this type needs the main content file {index} (the type's template doesn't have it; provide it)",
+    ),
+    ("缺 {index}", "{index} is missing"),
+    (
+        "主内容文件 {index} 不是合法的 JSON：{e}",
+        "The main content file {index} isn't valid JSON: {e}",
+    ),
+    (
+        "主内容文件 {index} 不符合类型的 schema（{n} 处，见 errors）",
+        "The main content file {index} doesn't match the type's schema ({n} problems, see errors)",
+    ),
+    (
+        "类型 {id} 没有声明 {cap} 能力，从它建的作品也不能声明（作品只能改类型声明了的能力的设置）",
+        "Type {id} doesn't declare the {cap} capability, so artifacts made from it can't declare it either (an artifact can only change the settings of capabilities its type declares)",
+    ),
+    ("类型 {id} 不存在", "Type {id} not found"),
+    ("类型 {id} 没有 {v} 版", "Type {id} has no version {v}"),
+    ("类型 {id} 没有文件 {path}", "Type {id} has no file {path}"),
+    (
+        "类型 {id} 的 {version} 版已经装过了",
+        "Version {version} of type {id} is already installed",
+    ),
+    (
+        "{id} 是内置类型的名字，工作区装的类型不能和它重名",
+        "{id} is the name of a built-in type; a type installed in a workspace can't use the same name",
+    ),
+    (
+        "还有 {n} 个作品在用类型 {id} 的这个大版本，不能卸载（先删掉这些作品，或者先装一个同一大版本的新版）",
+        "{n} artifacts still use this major version of type {id}, so it can't be uninstalled (delete those artifacts first, or install a newer version with the same major version first)",
+    ),
+    (
+        "{id} 是原生或内置类型，不能卸载",
+        "{id} is a native or built-in type and can't be uninstalled",
+    ),
+    (
+        "只有工作区管理员能装、卸类型",
+        "Only workspace admins can install or uninstall types",
+    ),
+    (
+        "{t} 是原生类型，不是作品：文档、数据库用各自的接口建（MCP 的 create_from_type 可以建文档）",
+        "{t} is a native type, not an artifact: create documents and databases with their own endpoints (MCP's create_from_type can create documents)",
+    ),
+    (
+        "自由作品没有类型，不能给 type_major",
+        "A free-form artifact has no type; type_major isn't allowed",
+    ),
+    ("类型里没有 type.json", "The type has no type.json"),
+    (
+        "类型里没有 SKILL.md（给 agent 看的写作说明）",
+        "The type has no SKILL.md (the writing guide for agents)",
+    ),
+    ("SKILL.md 要是 UTF-8 文本", "SKILL.md must be UTF-8 text"),
+    ("类型里有重复的文件", "The type has duplicate files"),
+    (
+        "类型里的文件路径不对：{why}",
+        "A file path in the type is invalid: {why}",
+    ),
+    (
+        "一个类型最多 {n} 个文件",
+        "A type can have at most {n} files",
+    ),
+    (
+        "一个类型的文件合计不能超过 {n} MB",
+        "A type's files can't exceed {n} MB in total",
+    ),
+    (
+        "type.json 不是合法的 JSON：{e}",
+        "type.json isn't valid JSON: {e}",
+    ),
+    (
+        "type.json 要是一个 JSON 对象",
+        "type.json must be a JSON object",
+    ),
+    ("type.json 缺 {field}", "type.json is missing {field}"),
+    (
+        "type.json 缺 runtime（现在写 \"1\"）",
+        "type.json is missing runtime (currently \"1\")",
+    ),
+    (
+        "type.json 的 runtime 要是字符串，如 \"1\"",
+        "type.json's runtime must be a string, such as \"1\"",
+    ),
+    (
+        "type.json 的 id「{id}」不对：要是 2–40 个小写字母、数字或 -",
+        "type.json's id \"{id}\" is invalid: it must be 2-40 lowercase letters, digits or -",
+    ),
+    (
+        "type.json 的 id 不能是 {id}（原生类型的名字）",
+        "type.json's id can't be {id} (the name of a native type)",
+    ),
+    (
+        "type.json 的 version「{version}」不是 semver（如 1.2.0）",
+        "type.json's version \"{version}\" isn't semver (such as 1.2.0)",
+    ),
+    (
+        "type.json 的 {field} 太长（最多 {max} 个字符）",
+        "type.json's {field} is too long (at most {max} characters)",
+    ),
+    (
+        "type.json 的 {field} 要是字符串",
+        "type.json's {field} must be a string",
+    ),
+    (
+        "type.json 的 icon 要是一个词或 emoji（最多 64 个字符）",
+        "type.json's icon must be a word or an emoji (at most 64 characters)",
+    ),
+    (
+        "type.json 的 entry「{entry}」要是 HTML 文件",
+        "type.json's entry \"{entry}\" must be an HTML file",
+    ),
+    (
+        "type.json 的 entry「{entry}」不能在 content.root（{root}）下面",
+        "type.json's entry \"{entry}\" can't be under content.root ({root})",
+    ),
+    (
+        "type.json 缺 content（至少要有 content.index：主内容文件）",
+        "type.json is missing content (at least content.index, the main content file)",
+    ),
+    (
+        "type.json 的 content 要是对象",
+        "type.json's content must be an object",
+    ),
+    (
+        "type.json 缺 content.index（主内容文件）",
+        "type.json is missing content.index (the main content file)",
+    ),
+    (
+        "type.json 的 content.index「{index}」要在 content.root（{root}）下面",
+        "type.json's content.index \"{index}\" must be under content.root ({root})",
+    ),
+    (
+        "type.json 的 content.root 和 content.template 不能互相包含",
+        "type.json's content.root and content.template can't contain each other",
+    ),
+    (
+        "type.json 的 {field} 不对：{why}",
+        "type.json's {field} is invalid: {why}",
+    ),
+    (
+        "type.json 的 capabilities 不对：{why}",
+        "type.json's capabilities are invalid: {why}",
+    ),
+    (
+        "type.json 的 entry 指向的文件 {path} 不存在",
+        "The file {path} that type.json's entry points to doesn't exist",
+    ),
+    (
+        "type.json 的 content.schema 指向的文件 {path} 不存在",
+        "The file {path} that type.json's content.schema points to doesn't exist",
+    ),
+    (
+        "类型的文件 {path} 不能放在 content.root（{root}）下面：那是作品自己的文件（初始内容放进 {tpl}）",
+        "The type's file {path} can't be under content.root ({root}): that's for the artifact's own files (put initial content in {tpl})",
+    ),
+    (
+        "模板里的文件 {path} 要在 {dir} 下面（复制进作品后要在 content.root 里）",
+        "The template file {path} must be under {dir} (once copied into the artifact it must be in content.root)",
+    ),
+    (
+        "模板里没有主内容文件 {path}",
+        "The template doesn't have the main content file {path}",
+    ),
+    (
+        "{path} 不是合法的 JSON：{e}",
+        "{path} isn't valid JSON: {e}",
+    ),
+    (
+        "{path} 不是能用的 JSON Schema：{e}",
+        "{path} isn't a usable JSON Schema: {e}",
+    ),
+    (
+        "模板里的主内容文件不符合 {path}：{why}",
+        "The template's main content file doesn't match {path}: {why}",
+    ),
+    (
+        "不能引用外部的 schema：{url}",
+        "External schemas can't be referenced: {url}",
+    ),
+    ("网址不对：{e}", "Invalid URL: {e}"),
+    (
+        "只能从 http(s) 网址装",
+        "Types can only be installed from http(s) URLs",
+    ),
+    ("网址不允许：{e}", "URL not allowed: {e}"),
+    ("下载类型失败：{e}", "Downloading the type failed: {e}"),
+    (
+        "类型太大（最多 {n} MB）",
+        "The type is too large (at most {n} MB)",
+    ),
+    (
         "找不到这个库，或者它不在作品所在的工作区",
         "the database doesn't exist or isn't in the artifact's workspace",
     ),

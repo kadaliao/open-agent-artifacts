@@ -24,8 +24,10 @@ __all__ = [
     "ArtifactDbEvent",
     "ArtifactFile",
     "ArtifactFileList",
+    "ArtifactList",
     "ArtifactStateEvent",
     "ArtifactStateList",
+    "ArtifactTypeRef",
     "ArtifactVersionEvent",
     "ArtifactVersionList",
     "ArtifactView",
@@ -70,11 +72,13 @@ __all__ = [
     "ErrorInfo",
     "Features",
     "FileInput",
+    "I18nText",
     "Ids",
     "ImportForm",
     "Inbox",
     "InboxNotification",
     "InsertRowBody",
+    "InstallTypeBody",
     "InviteBy",
     "InviteInfo",
     "InviteList",
@@ -158,6 +162,12 @@ __all__ = [
     "Ticket",
     "TrashItem",
     "TrashList",
+    "TypeContent",
+    "TypeDetail",
+    "TypeList",
+    "TypeMeta",
+    "TypeRemoved",
+    "TypeSummary",
     "Undo",
     "UndoBody",
     "UnfurlCard",
@@ -303,6 +313,13 @@ class ArtifactFileList(BaseModel):
     version: int
 
 
+class ArtifactList(BaseModel):
+    """工作区里的作品，最近更新的在前。"""
+    artifacts: List[ArtifactView]
+    cursor: Optional[str] = None
+    """还有下一页时，把它原样作为 `cursor` 传回来；没有了是 null"""
+
+
 class ArtifactStateEvent(BaseModel):
     """SSE 事件 `artifact.state` 的 data。"""
     by: Optional[Dict[str, Any]] = None
@@ -317,6 +334,25 @@ class ArtifactStateEvent(BaseModel):
 class ArtifactStateList(BaseModel):
     entries: List[StateEntry]
     """按 key 排"""
+
+
+class ArtifactTypeRef(BaseModel):
+    """作品的类型（`ArtifactView.type`）。类型不可用（卸载了、没有作品的大版本）时 `ArtifactView.type` 是 null，
+    `type_id`、`type_major` 照旧有值。
+    """
+    content: TypeContent
+    """作品自己的内容放在哪：`{ root, index, template, schema }`"""
+    entry: str
+    """页面入口（类型里的路径）"""
+    icon: Optional[str] = None
+    id: str
+    major: int
+    """作品记的大版本号"""
+    name: I18nText
+    native: bool
+    """总是 false（原生类型的文档、数据库不是作品）"""
+    version: str
+    """作品记的大版本里装着的最新版（内容服务用的就是它）"""
 
 
 class ArtifactVersionEvent(BaseModel):
@@ -335,9 +371,10 @@ class ArtifactView(BaseModel):
     """作品。"""
     agent: Optional[AuthorRef] = None
     capabilities: Dict[str, Any]
-    """声明的能力，如 `{ "state": {}, "user": {} }`"""
+    """能力，如 `{ "state": {}, "user": {} }`。类型作品是类型的能力加上作品自己声明的（同名的用作品的设置）"""
     created_at: int
     created_by: Optional[str] = None
+    creator: Optional[AuthorRef] = None
     features: Features
     """服务器提供的功能（宿主据此决定 `use()` 给不给）"""
     icon: Optional[str] = None
@@ -347,8 +384,11 @@ class ArtifactView(BaseModel):
     live_version: int
     parent_id: Optional[str] = None
     title: str
+    type: Optional[ArtifactTypeRef] = None
     type_id: Optional[str] = None
-    """作品类型（M3 起用）；null = 自由 HTML 作品"""
+    """作品类型的 id（M3）；null = 自由 HTML 作品"""
+    type_major: Optional[int] = None
+    """建作品时类型的大版本号（M3）；自由作品是 null"""
     updated_at: int
     url: str
     """网页里的地址"""
@@ -496,15 +536,17 @@ class CreateArtifactBody(BaseModel):
     """新建作品。"""
     capabilities: Optional[Dict[str, Any]] = None
     """声明的能力，如 `{ "state": {}, "user": {} }`"""
-    files: List[FileInput]
-    """文件，要有 index.html"""
+    files: Optional[List[FileInput]] = None
+    """文件。自由作品要有 index.html；类型作品盖在类型的模板上（同名的换掉），都要在类型的 content.root 下"""
     icon: Optional[str] = None
     label: Optional[str] = None
     """版本标签"""
     parent_id: Optional[str] = None
     """放在哪个页面下面（不给在根上）"""
     title: Optional[str] = None
-    """标题；不给用 index.html 的 `<title>`"""
+    """标题；不给用 index.html 的 `<title>`（类型作品用类型的名字）"""
+    type: Optional[str] = None
+    """从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品"""
 
 
 class CreatePage(BaseModel):
@@ -739,6 +781,12 @@ class FileInput(BaseModel):
     """作品里的路径，如 `index.html`、`js/app.js`"""
 
 
+class I18nText(BaseModel):
+    """中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。"""
+    en: str
+    zh: str
+
+
 class Ids(BaseModel):
     ids: List[str]
     """要删的行（进回收站）"""
@@ -781,6 +829,12 @@ class InsertRowBody(BaseModel):
     """这一行的数据（JSON 对象，序列化后 ≤ 64 KB）"""
     id: Optional[str] = None
     """行 id（1–64 个字符，字母、数字、_、-）；不给由服务器生成（12 位）"""
+
+
+class InstallTypeBody(BaseModel):
+    """从网址装。"""
+    url: str
+    """zip 的地址（http / https，不能是内网地址）"""
 
 
 class InviteBy(BaseModel):
@@ -1034,6 +1088,8 @@ class PublishArtifactBody(BaseModel):
     """patch（默认）：没提到的文件保留；replace：只留这次给的"""
     remove: Optional[List[str]] = None
     """要删的文件"""
+    type_major: Optional[int] = None
+    """类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）"""
 
 
 class PutContent(BaseModel):
@@ -1390,6 +1446,78 @@ class TrashList(BaseModel):
     """还有下一页时给"""
 
 
+class TypeContent(BaseModel):
+    """type.json 的 `content`：作品自己的内容放在哪里。"""
+    index: str
+    """主内容文件（作品里的完整路径，在 root 下），建作品时必须有"""
+    root: str
+    """作品自己的文件只能放在这个目录下（以 `/` 结尾，默认 `content/`）"""
+    schema: Optional[str] = None  # pyright: ignore[reportIncompatibleMethodOverride, reportIncompatibleVariableOverride]
+    """类型包里主内容文件的 JSON Schema（有的话发布时服务器校验）"""
+    template: str
+    """类型包里的模板目录（以 `/` 结尾，默认 `template/`）：新建作品时复制进作品"""
+
+
+class TypeSummary(BaseModel):
+    """类型列表里的一项。"""
+    builtin: bool
+    """内置类型（随服务器带的，不能卸载）"""
+    description: I18nText
+    icon: Optional[str] = None
+    id: str
+    installed_at: Optional[int] = None
+    installed_by: Optional[AuthorRef] = None
+    name: I18nText
+    native: bool
+    """原生类型（文档、数据库）：新建走它们自己的接口"""
+    version: Optional[str] = None
+    """最新版本（原生类型是 null）"""
+    versions: List[str]
+    """装着的所有版本（新的在前；内置类型只有一个，原生类型是空的）"""
+
+
+class TypeDetail(TypeSummary):
+    """类型的详情。"""
+    files: List[ArtifactFile]
+    """类型的文件"""
+    schema: Optional[Dict[str, Any]] = None  # pyright: ignore[reportIncompatibleMethodOverride, reportIncompatibleVariableOverride]
+    """主内容文件的 JSON Schema（有的话）"""
+    skill: str
+    """SKILL.md 原文（给 agent 看的写作说明）"""
+    type: Optional[TypeMeta] = None
+
+
+class TypeList(BaseModel):
+    """工作区能用的类型。"""
+    types: List[TypeSummary]
+    """内置 + 工作区装的 + 原生（文档、数据库），按英文名排"""
+
+
+class TypeMeta(BaseModel):
+    """校验、补全过的 type.json。"""
+    capabilities: Dict[str, Any]
+    """类型的页面要用的能力（从类型建的作品自动带上）"""
+    content: TypeContent
+    description: I18nText
+    entry: str
+    """页面入口（类型包里的 HTML，默认 index.html）"""
+    icon: Optional[str] = None
+    """图标（一个词，如 kanban，或一个 emoji）"""
+    id: str
+    """`[a-z0-9-]{2,40}`"""
+    name: I18nText
+    runtime: str
+    """运行时大版本，现在只有 "1"
+    """
+    version: str
+    """semver"""
+
+
+class TypeRemoved(BaseModel):
+    """卸掉的版本。"""
+    removed: List[str]
+
+
 class Undo(BaseModel):
     seq: int
     """要撤销的那次表结构改动"""
@@ -1481,11 +1609,13 @@ class VersionView(BaseModel):
     created_at: int
     file_count: int
     files: Optional[List[ArtifactFile]] = None
-    """文件清单（按路径排；版本列表里不带）"""
+    """文件清单（按路径排；版本列表里不带）。类型作品只有作品自己的文件（都在类型的 content.root 下）"""
     label: Optional[str] = None
     seq: int
     size: int
     """所有文件合计（字节）"""
+    type_version: Optional[str] = None
+    """类型作品：发布这一版时用的类型版本（只用来显示）；自由作品是 null"""
 
 
 class Views(BaseModel):
@@ -1519,7 +1649,7 @@ AuthMode = Union[Literal["local", "header", "none", "jwt"], str]
 DiffTo = Union[int, str]
 """对比的另一头：版本号，或 `"current"`。"""
 
-ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal", "version_conflict", "edit_not_applied", "rev_conflict", "capability_not_declared", "not_a_document", "forbidden_origin", "row_exists", "limit_reached", "invalid_capabilities", "no_agent", "rate_limited", "not_configured", "upstream_error"], str]
+ErrorCode = Union[Literal["not_found", "bad_request", "unauthorized", "forbidden", "conflict", "gone", "too_large", "too_many_requests", "bad_gateway", "internal", "version_conflict", "edit_not_applied", "rev_conflict", "capability_not_declared", "not_a_document", "forbidden_origin", "row_exists", "limit_reached", "invalid_capabilities", "invalid_type", "unsupported_runtime", "invalid_content", "path_reserved_by_type", "type_exists", "type_in_use", "type_unavailable", "no_agent", "rate_limited", "not_configured", "upstream_error"], str]
 """错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、
 too_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；
 作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、
@@ -1527,7 +1657,11 @@ capability_not_declared 403（作品没声明这个能力）、not_a_document 40
 forbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；
 M2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、
 no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、
-upstream_error 502（模型服务出错）。
+upstream_error 502（模型服务出错）；
+M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
+（主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
+type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
+type_unavailable 409（作品的类型被卸载了，发布时）。
 """
 
 Notify = Union[bool, List[str]]
@@ -1591,8 +1725,10 @@ for _m in (
     ArtifactDbEvent,
     ArtifactFile,
     ArtifactFileList,
+    ArtifactList,
     ArtifactStateEvent,
     ArtifactStateList,
+    ArtifactTypeRef,
     ArtifactVersionEvent,
     ArtifactVersionList,
     ArtifactView,
@@ -1634,11 +1770,13 @@ for _m in (
     ErrorInfo,
     Features,
     FileInput,
+    I18nText,
     Ids,
     ImportForm,
     Inbox,
     InboxNotification,
     InsertRowBody,
+    InstallTypeBody,
     InviteBy,
     InviteInfo,
     InviteList,
@@ -1714,6 +1852,12 @@ for _m in (
     Ticket,
     TrashItem,
     TrashList,
+    TypeContent,
+    TypeSummary,
+    TypeDetail,
+    TypeList,
+    TypeMeta,
+    TypeRemoved,
     Undo,
     UndoBody,
     UnfurlCard,

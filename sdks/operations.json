@@ -97,6 +97,7 @@
   },
   "skip": {
     "handler": "协同编辑的 WebSocket（y-websocket 协议），只在 JS 的 @open-agent-docs/client（openPage）里有；别的语言读写正文用 pages.content",
+    "list_artifacts": "M5 加进 SDK",
     "create_artifact": "M5 加进 SDK",
     "import_artifact": "M5 加进 SDK",
     "get_artifact": "M5 加进 SDK",
@@ -122,6 +123,11 @@
     "replace_artifact_row": "M5 加进 SDK",
     "delete_artifact_row": "M5 加进 SDK",
     "artifact_room": "WebSocket，宿主用",
-    "sample_artifact": "M5 加进 SDK"
+    "sample_artifact": "M5 加进 SDK",
+    "list_types": "M5 加进 SDK",
+    "get_type": "M5 加进 SDK",
+    "get_type_file": "M5 加进 SDK",
+    "install_type": "M5 加进 SDK",
+    "uninstall_type": "M5 加进 SDK"
   }
 }

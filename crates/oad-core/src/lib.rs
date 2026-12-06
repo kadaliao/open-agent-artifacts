@@ -34,6 +34,7 @@ pub mod ssrf;
 pub mod storage;
 pub mod trash;
 pub mod tree;
+pub mod types;
 pub mod tz;
 pub mod unfurl;
 
@@ -171,6 +172,8 @@ pub struct Core {
     pub signer: signed::UrlSigner,
     /// 作品的限制、票据校验的缓存，见 [`artifacts`]。
     pub artifacts: artifacts::Artifacts,
+    /// 内置的作品类型（服务器启动时设），见 [`types`]。
+    pub types: types::Types,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -305,6 +308,7 @@ impl Core {
             signup: std::sync::atomic::AtomicU8::new(members::SignupMode::from_env() as u8),
             signer,
             artifacts: Default::default(),
+            types: Default::default(),
         });
         tokio::spawn(notes.run(Box::pin(core.on_shutdown())));
         core.spawn_trash_purger();

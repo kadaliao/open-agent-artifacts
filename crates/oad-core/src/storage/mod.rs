@@ -324,6 +324,12 @@ pub trait Storage: Send + Sync + 'static {
         v: NewArtifactVersion,
     ) -> Result<(Page, ArtifactRow, ArtifactVersion)>;
     async fn artifact(&self, page_id: &str) -> Result<Option<ArtifactRow>>;
+    /// 工作区里的作品（见 [`ArtifactScan`]）。
+    async fn artifact_list(
+        &self,
+        workspace_id: &str,
+        q: ArtifactScan,
+    ) -> Result<Vec<(Page, ArtifactRow)>>;
     /// 发新版本（成为最新版）。base 给了而不是最新版：409 `version_conflict`（带 live_version），什么也不写。
     /// 顺带更新 pages.updated_at。作品在回收站里报不存在。
     async fn add_artifact_version(
@@ -337,6 +343,21 @@ pub trait Storage: Send + Sync + 'static {
     async fn artifact_version(&self, page_id: &str, seq: i64) -> Result<Option<ArtifactVersion>>;
     /// 换掉能力声明（JSON 原文）。
     async fn set_artifact_capabilities(&self, page_id: &str, caps: &str) -> Result<ArtifactRow>;
+    // 作品类型（工作区安装的；内置类型不进库）
+    /// 装一个类型版本：内容的信息记进 blobs，用到的哈希记进 type_blobs。同一个（工作区、id、版本）已经装过：409 `type_exists`。
+    async fn put_type(&self, t: TypeRow, blobs: Vec<BlobInfo>) -> Result<()>;
+    /// 工作区装的类型（每个版本一行），按 id、装的先后排。
+    async fn types(&self, workspace_id: &str) -> Result<Vec<TypeRow>>;
+    /// 一个类型装着的各个版本（装的先后排）。
+    async fn type_versions(&self, workspace_id: &str, id: &str) -> Result<Vec<TypeRow>>;
+    /// 卸载：给了 version 只卸这一版，否则全部。要卸掉的大版本里不剩别的版本、又有作品（不算回收站里的）在用时
+    /// [`TypeDelete::InUse`]，什么都不删。卸掉后没有别处再用的内容从 blobs 表删掉、在结果里列出。
+    async fn delete_types(
+        &self,
+        workspace_id: &str,
+        id: &str,
+        version: Option<&str>,
+    ) -> Result<TypeDelete>;
     // 作品的共享状态
     async fn state_get(&self, page_id: &str, key: &str) -> Result<Option<StateRow>>;
     /// 以 prefix 开头的（空串是全部），按 key 排。

@@ -5,6 +5,9 @@
 //! 只对那个作品的那个版本有效；所以这里不看登录、`Access-Control-Allow-Origin: *`。
 //! HTML 在返回前注入运行时（`__oaa/runtime.js`），宿主桥靠 `data-oaa-channel` 认它。
 //!
+//! 类型作品（M3）：路径在类型的 `content.root` 下从作品的版本里取，别的从类型里取（作品记的大版本里装着的最新版），
+//! 路径为空是类型的 entry；类型不可用时入口给一张提示页（见 [`oad_core::Core::resolve_content`]）。
+//!
 //! 另外两个顶层路由：`/healthz`（两个域名都有）和 `/_oaa/host.js`（宿主桥，公开分享页用）。
 use crate::AppState;
 use axum::Router;
@@ -13,7 +16,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use bytes::Bytes;
 use oad_core::artifacts::{INDEX, RESERVED, TicketError};
+use oad_core::types::Content;
 
 /// 默认允许页面加载的 CDN（`OAD_CONTENT_CSP_SOURCES` 追加，`none` 清空）。
 pub const DEFAULT_CDN: &[&str] = &[
@@ -189,7 +194,8 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
         Ok(t) => t,
         Err(e) => return deny(s, e),
     };
-    let path = if path.is_empty() || path.ends_with('/') {
+    // 空路径是入口（自由作品 index.html，类型作品类型的 entry），交给 resolve_content 定
+    let path = if !path.is_empty() && path.ends_with('/') {
         format!("{path}{INDEX}")
     } else {
         path.to_string()
@@ -216,16 +222,18 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
         }
         return plain(s, StatusCode::NOT_FOUND, "not found");
     }
-    let ver = match s.core.storage.artifact_version(&t.artifact_id, t.seq).await {
-        Ok(Some(v)) => v,
-        Ok(None) => return plain(s, StatusCode::NOT_FOUND, "not found"),
+    let found = match s.core.resolve_content(&t.artifact_id, t.seq, &path).await {
+        Ok(c) => c,
         Err(e) => {
             tracing::error!("读作品版本失败：{e}");
             return plain(s, StatusCode::INTERNAL_SERVER_ERROR, "internal error");
         }
     };
-    let Some(f) = ver.files.iter().find(|f| f.path == path) else {
-        return plain(s, StatusCode::NOT_FOUND, "not found");
+    let (f, pkg) = match found {
+        Content::Own(f) => (f, None),
+        Content::Type { file, pkg } => (file, Some(pkg)),
+        Content::Unavailable { id, major } => return unavailable(s, &id, major),
+        Content::NotFound => return plain(s, StatusCode::NOT_FOUND, "not found"),
     };
     let mut h = HeaderMap::new();
     h.insert(
@@ -241,7 +249,13 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
         if if_none_match(headers, &etag) {
             return (StatusCode::NOT_MODIFIED, h).into_response();
         }
-        let data = match s.core.media.read(&f.hash, None).await {
+        let data = match &pkg {
+            Some(p) => s.core.type_data(p, &f.path).await.and_then(|d| {
+                d.ok_or_else(|| oad_core::Error::NotFound("类型的文件不见了".into()))
+            }),
+            None => s.core.media.read(&f.hash, None).await.map(Bytes::from),
+        };
+        let data = match data {
             Ok(d) => d,
             Err(e) => {
                 tracing::error!("读作品文件失败：{e}");
@@ -253,8 +267,43 @@ async fn serve(s: &AppState, ticket: &str, path: &str, headers: &HeaderMap) -> R
         );
         return (StatusCode::OK, h, Body::from(inject(&data, &tag))).into_response();
     }
-    let mut r = bytes(s, &f.hash, f.size as u64, headers, h).await;
+    let mut r = match &pkg {
+        // 内置类型的文件在内存里
+        Some(p) if p.builtin() => match s.core.type_data(p, &f.path).await {
+            Ok(Some(d)) => mem_bytes(&f.hash, d, headers, h),
+            _ => return plain(s, StatusCode::NOT_FOUND, "not found"),
+        },
+        _ => bytes(s, &f.hash, f.size as u64, headers, h).await,
+    };
     secure(s, r.headers_mut());
+    r
+}
+
+/// 类型不可用的提示页（作品的文件还在：能下载，能装回类型、换类型版本）。
+fn unavailable(s: &AppState, id: &str, major: i64) -> Response {
+    let id: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let html = format!(
+        "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width\">\
+<title>类型不可用 · Type unavailable</title><style>body{{font:15px/1.6 system-ui,sans-serif;color:#444;\
+max-width:34em;margin:4em auto;padding:0 1.5em}}h1{{font-size:1.2em;color:#222}}code{{background:#f2f2f2;padding:0 .3em;\
+border-radius:3px}}hr{{border:0;border-top:1px solid #e5e5e5;margin:2em 0}}</style></head><body data-oaa-type-unavailable>\
+<h1>类型不可用</h1><p>这个作品的类型 <code>{id}</code>（{major}.x）没有装在这个工作区，或者已经被卸载了。\
+作品的文件还在：可以下载，也可以请管理员装回这个类型，或者换到装着的类型版本。</p><hr>\
+<h1>Type unavailable</h1><p>This artifact's type <code>{id}</code> ({major}.x) isn't installed in this workspace, \
+or it has been uninstalled. The artifact's files are still here: you can download them, ask an admin to reinstall \
+the type, or switch to an installed version of it.</p></body></html>"
+    );
+    let mut r = (StatusCode::OK, html).into_response();
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    secure(s, h);
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
 }
 
@@ -334,6 +383,48 @@ pub(crate) fn inject(html: &[u8], tag: &str) -> Vec<u8> {
     out.extend_from_slice(tag.as_bytes());
     out.extend_from_slice(&html[at..]);
     out
+}
+
+/// 内存里的字节（内置类型的文件）：ETag、Range、nosniff（别的头由调用方给）。
+pub(crate) fn mem_bytes(
+    hash: &str,
+    data: Bytes,
+    headers: &HeaderMap,
+    mut h: HeaderMap,
+) -> Response {
+    let etag = format!("\"{hash}\"");
+    h.insert(header::ETAG, HeaderValue::from_str(&etag).unwrap());
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    if if_none_match(headers, &etag) {
+        return (StatusCode::NOT_MODIFIED, h).into_response();
+    }
+    let len = data.len() as u64;
+    match headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|r| crate::files::parse_range(r, len))
+    {
+        Some(Err(())) => {
+            h.insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes */{len}")).unwrap(),
+            );
+            (StatusCode::RANGE_NOT_SATISFIABLE, h).into_response()
+        }
+        Some(Ok((a, e))) => {
+            h.insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes {a}-{}/{len}", e - 1)).unwrap(),
+            );
+            let part = data.slice(a as usize..e as usize);
+            (StatusCode::PARTIAL_CONTENT, h, Body::from(part)).into_response()
+        }
+        None => (StatusCode::OK, h, Body::from(data)).into_response(),
+    }
 }
 
 /// 按哈希出 blob 的字节：ETag、Range、nosniff（别的头由调用方给）。

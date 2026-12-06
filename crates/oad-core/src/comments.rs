@@ -608,8 +608,7 @@ impl Core {
     /// 页面请求交给的 agent（约定 §4）：网页会话要求作品声明了 `agent`；找不到 409 `no_agent`。
     async fn request_target(&self, page: &Page, who: &Principal) -> Result<Agent> {
         let row = self
-            .storage
-            .artifact(&page.id)
+            .artifact_row(page)
             .await?
             .ok_or_else(|| Error::NotFound(format!("作品 {} 不存在", page.id)))?;
         Self::require_declared(who, &row, "agent")?;

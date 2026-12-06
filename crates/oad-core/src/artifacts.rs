@@ -8,6 +8,7 @@ use crate::artifact_db::Rule;
 use crate::comments::AuthorRef;
 use crate::events::{Event, EventKind};
 use crate::model::*;
+use crate::types::TypePackage;
 use crate::{Core, Error, PageDoc, Result};
 use base64::Engine;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 /// pages.kind 里作品的取值。
@@ -24,7 +25,7 @@ pub const KIND: &str = "artifact";
 pub const INDEX: &str = "index.html";
 /// 保留给运行时、资源的路径前缀。
 pub const RESERVED: &str = "__oaa/";
-/// 能力（M1 的五个，M2 加了 db、room、databases、agent、sample）。
+/// 能力（M1 的五个，M2 加了 db、room、databases、agent、sample，M3 加了 content）。
 pub const CAPABILITIES: &[&str] = &[
     "user",
     "state",
@@ -36,6 +37,7 @@ pub const CAPABILITIES: &[&str] = &[
     "databases",
     "agent",
     "sample",
+    "content",
 ];
 
 /// 限制（见约定 §1；`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_DB_MAX_MB`、`OAD_CONTENT_TICKET_TTL` 能改）。单个文件的上限用上传的（`OAD_MAX_UPLOAD_MB`）。
@@ -140,9 +142,22 @@ pub struct NewArtifact {
     pub title: Option<String>,
     pub icon: Option<String>,
     pub parent_id: Option<String>,
+    /// 类型作品：给的文件盖在模板上（同名的换掉）；自由作品：全部文件
     pub files: Vec<FileInput>,
     pub capabilities: Option<Value>,
     pub label: Option<String>,
+    /// 从这个类型建（用它最新的版本，作品记下大版本号）；None = 自由 HTML 作品
+    pub type_id: Option<String>,
+}
+
+/// 新建时页面上的东西（标题等）和第 1 版的标签、能力声明。
+#[derive(Default)]
+struct NewMeta {
+    title: Option<String>,
+    icon: Option<String>,
+    parent_id: Option<String>,
+    caps: Option<Value>,
+    label: Option<String>,
 }
 
 /// 发新版本。
@@ -155,6 +170,8 @@ pub struct Publish {
     pub mode: PublishMode,
     pub label: Option<String>,
     pub capabilities: Option<Value>,
+    /// 类型作品：换到类型的这个大版本（要装着）
+    pub type_major: Option<i64>,
 }
 
 // ---- 视图 ----
@@ -170,9 +187,11 @@ pub struct VersionView {
     pub file_count: usize,
     /// 所有文件合计（字节）
     pub size: i64,
-    /// 文件清单（按路径排；版本列表里不带）
+    /// 文件清单（按路径排；版本列表里不带）。类型作品只有作品自己的文件（都在类型的 content.root 下）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<ArtifactFile>>,
+    /// 类型作品：发布这一版时用的类型版本（只用来显示）；自由作品是 null
+    pub type_version: Option<String>,
 }
 
 /// 作品。
@@ -185,13 +204,21 @@ pub struct ArtifactView {
     pub icon: Option<String>,
     /// 总是 `artifact`
     pub kind: String,
-    /// 作品类型（M3 起用）；null = 自由 HTML 作品
+    /// 作品类型的 id（M3）；null = 自由 HTML 作品
     pub type_id: Option<String>,
+    /// 建作品时类型的大版本号（M3）；自由作品是 null
+    pub type_major: Option<i64>,
+    /// 作品类型（M3）：`{ id, version, major, name, icon, native: false, content, entry }`。
+    /// 自由作品是 null；`type_id` 有值而这里是 null 表示类型不可用（卸载了、没有这个大版本），页面显示“类型不可用”
+    #[serde(rename = "type")]
+    pub type_: Option<crate::types::ArtifactTypeRef>,
     pub live_version: i64,
-    /// 声明的能力，如 `{ "state": {}, "user": {} }`
+    /// 能力，如 `{ "state": {}, "user": {} }`。类型作品是类型的能力加上作品自己声明的（同名的用作品的设置）
     #[schema(value_type = Object)]
     pub capabilities: Value,
     pub created_by: Option<String>,
+    /// 创建者（带名字）；创建者的账号不在了时名字是空字符串
+    pub creator: Option<AuthorRef>,
     pub created_at: i64,
     pub updated_at: i64,
     /// 网页里的地址
@@ -202,6 +229,29 @@ pub struct ArtifactView {
     pub agent: Option<AuthorRef>,
     /// 服务器提供的功能（宿主据此决定 `use()` 给不给）
     pub features: Features,
+}
+
+/// 列作品的参数（`GET /workspaces/{ws}/artifacts`）。
+#[derive(Clone, Debug, Default)]
+pub struct ListArtifacts {
+    /// 排序：只有 `updated`（默认，最近更新的在前）
+    pub sort: Option<String>,
+    /// 类型 id；`html` 表示自由 HTML 作品；不给是全部
+    pub type_id: Option<String>,
+    /// 标题里含这段（不分大小写）
+    pub q: Option<String>,
+    /// 上一页返回的 cursor
+    pub cursor: Option<String>,
+    /// 1–200，默认 50
+    pub limit: Option<i64>,
+}
+
+/// 工作区里的作品，最近更新的在前。
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+pub struct ArtifactList {
+    pub artifacts: Vec<ArtifactView>,
+    /// 还有下一页时，把它原样作为 `cursor` 传回来；没有了是 null
+    pub cursor: Option<String>,
 }
 
 /// 服务器这边配没配的功能。
@@ -429,6 +479,8 @@ pub fn normalize_capabilities(v: &Value) -> Result<Value> {
             "db" => *x = crate::artifact_db::normalize_db(x)?,
             "databases" => *x = normalize_databases(x)?,
             "agent" => *x = normalize_agent(x)?,
+            // content（M3）：页面读写作品自己的文件，没有设置
+            "content" => *x = json!({}),
             _ => {}
         }
     }
@@ -654,6 +706,11 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// 内容的 SHA-256（十六进制）。
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
+    hex(&Sha256::digest(data))
+}
+
 /// base64：标准或网址字母表都认，补不补 `=` 都行，忽略空白。
 fn decode_b64(s: &str) -> Option<Vec<u8>> {
     let cfg = GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent);
@@ -792,7 +849,7 @@ pub fn apply_edits(text: &str, edits: &[TextEdit]) -> Result<String> {
 // ---- zip ----
 
 /// zip → 文件（去掉 `__MACOSX/`、`.DS_Store` 和目录；所有文件都在同一个顶层目录下时去掉这一层）。
-fn unzip(data: &[u8], lim: &Limits, max_file: usize) -> Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn unzip(data: &[u8], lim: &Limits, max_file: usize) -> Result<Vec<(String, Vec<u8>)>> {
     use std::io::Read;
     let bad = |e: zip::result::ZipError| Error::BadRequest(format!("zip 读不出来：{e}"));
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(bad)?;
@@ -904,9 +961,9 @@ impl Core {
         if page.kind != KIND {
             return Err(Error::NotFound(format!("作品 {id} 不存在")));
         }
+        // 类型作品带上类型的能力（见 types::merge_caps）
         let row = self
-            .storage
-            .artifact(id)
+            .artifact_row(&page)
             .await?
             .ok_or_else(|| Error::NotFound(format!("作品 {id} 不存在")))?;
         Ok((page, row, role))
@@ -975,15 +1032,35 @@ impl Core {
             file_count: v.files.len(),
             size: v.files.iter().map(|f| f.size).sum(),
             files: with_files.then(|| v.files.clone()),
+            type_version: v.type_version.clone(),
         }
     }
 
+    /// 作品的视图。`row` 的能力是作品自己的还是合并过的都行（合并两次结果一样）。
     pub async fn artifact_view(
         &self,
         page: &Page,
         row: &ArtifactRow,
         live: &ArtifactVersion,
     ) -> ArtifactView {
+        let pkg = self
+            .artifact_pkg(&page.workspace_id, row)
+            .await
+            .ok()
+            .flatten();
+        let capabilities = match &pkg {
+            Some(p) => crate::types::merge_caps(&p.meta.capabilities, &row.capabilities),
+            None => row.capabilities.clone(),
+        };
+        let eff = ArtifactRow {
+            capabilities: capabilities.clone(),
+            ..row.clone()
+        };
+        let mut cache = HashMap::new();
+        let creator = match &page.created_by {
+            Some(u) => Some(self.author_ref(&mut cache, u).await),
+            None => None,
+        };
         ArtifactView {
             id: page.id.clone(),
             workspace_id: page.workspace_id.clone(),
@@ -992,15 +1069,18 @@ impl Core {
             icon: page.icon.clone(),
             kind: KIND.into(),
             type_id: row.type_id.clone(),
+            type_major: row.type_major,
+            type_: Self::type_ref(row, pkg.as_deref()),
             live_version: row.live_version,
-            capabilities: row.capabilities.clone(),
+            capabilities,
             created_by: page.created_by.clone(),
+            creator,
             created_at: page.created_at,
             updated_at: page.updated_at,
             url: self.notes.page_url(&page.id),
-            version: self.version_view(live, true, &mut HashMap::new()).await,
+            version: self.version_view(live, true, &mut cache).await,
             agent: self
-                .artifact_agent(page, row, live)
+                .artifact_agent(page, &eff, live)
                 .await
                 .ok()
                 .flatten()
@@ -1124,8 +1204,85 @@ impl Core {
         Ok(self.artifact_view(&page, &row, &live).await)
     }
 
+    /// 工作区里的作品（不含回收站里的），按更新时间倒序；能看工作区就能列。
+    pub async fn list_artifacts(
+        &self,
+        workspace_id: &str,
+        who: &Principal,
+        a: ListArtifacts,
+    ) -> Result<ArtifactList> {
+        self.require(workspace_id, who, false).await?;
+        if !matches!(
+            a.sort.as_deref().map(str::trim),
+            None | Some("") | Some("updated")
+        ) {
+            return Err(Error::BadRequest("sort 只支持 updated".into()));
+        }
+        let limit = a.limit.unwrap_or(50);
+        if !(1..=200).contains(&limit) {
+            return Err(Error::BadRequest("limit 要在 1 到 200 之间".into()));
+        }
+        let after = match a.cursor.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            None => None,
+            Some(c) => {
+                let parsed = c
+                    .split_once('.')
+                    .and_then(|(t, id)| Some((t.parse::<i64>().ok()?, id.to_string())))
+                    .filter(|(_, id)| !id.is_empty());
+                Some(parsed.ok_or_else(|| {
+                    Error::BadRequest("cursor 不对：用上一页返回的 cursor".into())
+                })?)
+            }
+        };
+        let type_id = match a.type_id.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some("html") => Some(String::new()),
+            Some(t) => Some(t.to_string()),
+        };
+        let q =
+            a.q.as_deref()
+                .map(str::trim)
+                .filter(|q| !q.is_empty())
+                .map(str::to_string);
+        let mut rows = self
+            .storage
+            .artifact_list(
+                workspace_id,
+                ArtifactScan {
+                    type_id,
+                    q,
+                    after,
+                    limit: limit + 1,
+                },
+            )
+            .await?;
+        let more = rows.len() as i64 > limit;
+        rows.truncate(limit as usize);
+        let cursor = if more {
+            rows.last()
+                .map(|(p, _)| format!("{}.{}", p.updated_at, p.id))
+        } else {
+            None
+        };
+        let mut artifacts = Vec::with_capacity(rows.len());
+        for (page, row) in rows {
+            if let Some(live) = self
+                .storage
+                .artifact_version(&page.id, row.live_version)
+                .await?
+            {
+                artifacts.push(self.artifact_view(&page, &row, &live).await);
+            }
+        }
+        Ok(ArtifactList { artifacts, cursor })
+    }
+
     /// 存一个文件的内容：算哈希，没存过的放进 blob 存储。返回清单项和要记进 blobs 表的信息。
-    async fn store_file(&self, path: String, data: Vec<u8>) -> Result<(ArtifactFile, BlobInfo)> {
+    pub(crate) async fn store_file(
+        &self,
+        path: String,
+        data: Vec<u8>,
+    ) -> Result<(ArtifactFile, BlobInfo)> {
         let max = self.media.max_upload;
         if data.len() > max {
             return Err(too_large(format!(
@@ -1206,11 +1363,21 @@ impl Core {
         Ok((out, blobs))
     }
 
-    /// 整个版本的检查：有 index.html，文件数、合计大小不超。
-    fn check_manifest(&self, files: &BTreeMap<String, ArtifactFile>) -> Result<()> {
+    /// 整个版本的检查：自由作品要有 index.html，类型作品要有主内容文件；文件数、合计大小不超。
+    fn check_manifest(
+        &self,
+        files: &BTreeMap<String, ArtifactFile>,
+        pkg: Option<&TypePackage>,
+    ) -> Result<()> {
         let lim = self.artifacts.limits();
-        if !files.contains_key(INDEX) {
-            return Err(Error::BadRequest("作品要有 index.html".into()));
+        match pkg {
+            None if !files.contains_key(INDEX) => {
+                return Err(Error::BadRequest("作品要有 index.html".into()));
+            }
+            Some(p) if !files.contains_key(&p.meta.content.index) => {
+                return Err(crate::types::missing_index(p));
+            }
+            _ => {}
         }
         if files.len() > lim.max_files {
             return Err(too_large(format!("一个版本最多 {} 个文件", lim.max_files)));
@@ -1223,6 +1390,68 @@ impl Core {
             )));
         }
         Ok(())
+    }
+
+    /// 新建时给的类型：不给是自由作品；原生类型（文档、数据库）走它们自己的接口。
+    async fn type_for_new(
+        &self,
+        workspace_id: &str,
+        type_id: Option<&str>,
+    ) -> Result<Option<Arc<TypePackage>>> {
+        let Some(t) = type_id.map(str::trim).filter(|t| !t.is_empty()) else {
+            return Ok(None);
+        };
+        if crate::types::is_native(t) {
+            return Err(Error::BadRequest(format!(
+                "{t} 是原生类型，不是作品：文档、数据库用各自的接口建（MCP 的 create_from_type 可以建文档）"
+            )));
+        }
+        match self.find_type(workspace_id, t, None).await? {
+            Some(p) => Ok(Some(p)),
+            None => Err(Error::NotFound(format!("类型 {t} 不存在"))),
+        }
+    }
+
+    /// 能力声明的检查：类型作品的声明不能多出类型的；`databases` 的权限按合并后的算。
+    async fn check_caps_for(
+        &self,
+        workspace_id: &str,
+        who: &Principal,
+        pkg: Option<&TypePackage>,
+        own: &Value,
+    ) -> Result<()> {
+        match pkg {
+            None => self.check_databases(workspace_id, who, own).await,
+            Some(p) => {
+                crate::types::check_own_caps(p, own)?;
+                let merged = crate::types::merge_caps(&p.meta.capabilities, own);
+                self.check_databases(workspace_id, who, &merged).await
+            }
+        }
+    }
+
+    /// 类型作品新建：模板里的文件，再盖上给的（同名的换掉）。
+    async fn with_template(
+        &self,
+        pkg: &TypePackage,
+        given: BTreeMap<String, ArtifactFile>,
+        mut blobs: Vec<BlobInfo>,
+    ) -> Result<(BTreeMap<String, ArtifactFile>, Vec<BlobInfo>)> {
+        let mut files = BTreeMap::new();
+        for (path, f) in pkg.template() {
+            if given.contains_key(&path) {
+                continue;
+            }
+            let data = self
+                .type_data(pkg, &f.path)
+                .await?
+                .ok_or_else(|| Error::Internal(format!("类型的模板文件 {} 不见了", f.path)))?;
+            let (nf, b) = self.store_file(path.clone(), data.to_vec()).await?;
+            files.insert(path, nf);
+            blobs.push(b);
+        }
+        files.extend(given);
+        Ok((files, blobs))
     }
 
     /// 发了新版本：通知、搜索。
@@ -1242,7 +1471,7 @@ impl Core {
         }
     }
 
-    /// 建作品（第 1 版）。没给标题用 index.html 的 `<title>`。
+    /// 建作品（第 1 版）。自由作品没给标题用 index.html 的 `<title>`；类型作品用类型的名字，文件是模板盖上给的。
     pub async fn create_artifact(
         &self,
         workspace_id: &str,
@@ -1254,48 +1483,73 @@ impl Core {
             Some(c) => Some(normalize_capabilities(c)?),
             None => None,
         };
-        if let Some(c) = &caps {
-            self.check_databases(workspace_id, who, c).await?;
+        let pkg = self
+            .type_for_new(workspace_id, a.type_id.as_deref())
+            .await?;
+        if caps.is_some() || pkg.is_some() {
+            let own = caps.clone().unwrap_or_else(|| json!({}));
+            self.check_caps_for(workspace_id, who, pkg.as_deref(), &own)
+                .await?;
         }
-        let (files, blobs) = self.store_inputs(a.files).await?;
+        let (files, blobs) = match &pkg {
+            None => self.store_inputs(a.files).await?,
+            Some(p) => {
+                for f in &a.files {
+                    check_path(&f.path)?;
+                    crate::types::check_own_path(p, &f.path)?;
+                }
+                let (given, blobs) = self.store_inputs(a.files).await?;
+                self.with_template(p, given, blobs).await?
+            }
+        };
         self.create_from(
             workspace_id,
             who,
-            a.title,
-            a.icon,
-            a.parent_id,
+            NewMeta {
+                title: a.title,
+                icon: a.icon,
+                parent_id: a.parent_id,
+                caps,
+                label: a.label,
+            },
             files,
             blobs,
-            caps,
-            a.label,
+            pkg.as_deref(),
         )
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn create_from(
         &self,
         workspace_id: &str,
         who: &Principal,
-        title: Option<String>,
-        icon: Option<String>,
-        parent_id: Option<String>,
+        m: NewMeta,
         files: BTreeMap<String, ArtifactFile>,
         blobs: Vec<BlobInfo>,
-        caps: Option<Value>,
-        label: Option<String>,
+        pkg: Option<&TypePackage>,
     ) -> Result<ArtifactView> {
-        self.check_manifest(&files)?;
-        let title = match title
+        self.check_manifest(&files, pkg)?;
+        if let Some(p) = pkg {
+            self.check_index(p, &files).await?;
+        }
+        let title = match m
+            .title
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
         {
             Some(t) => t,
-            None => {
-                let index = &files[INDEX];
-                let html = self.media.read(&index.hash, Some((0, 64 << 10))).await?;
-                html_title(&String::from_utf8_lossy(&html)).unwrap_or_default()
-            }
+            None => match pkg {
+                Some(p) => p
+                    .meta
+                    .name
+                    .get(self.lang_of(&who.user_id).await)
+                    .to_string(),
+                None => {
+                    let index = &files[INDEX];
+                    let html = self.media.read(&index.hash, Some((0, 64 << 10))).await?;
+                    html_title(&String::from_utf8_lossy(&html)).unwrap_or_default()
+                }
+            },
         };
         // 标题也写进正文文档（改名走同步中心，和别的页面一样）
         let doc = PageDoc::new(oad_doc::server_client_id());
@@ -1305,10 +1559,10 @@ impl Core {
             .create_artifact(
                 NewPage {
                     workspace_id: workspace_id.into(),
-                    parent_id,
+                    parent_id: m.parent_id,
                     place: Placement::Last,
                     title,
-                    icon,
+                    icon: m.icon,
                     created_by: Some(who.user_id.clone()),
                     initial_state: doc.encode_state(),
                     kind: KIND.into(),
@@ -1316,9 +1570,11 @@ impl Core {
                 NewArtifactVersion {
                     files: files.into_values().collect(),
                     blobs,
-                    label: clean_label(label),
+                    label: clean_label(m.label),
                     created_by: Some(who.user_id.clone()),
-                    capabilities: caps.map(|c| c.to_string()),
+                    capabilities: m.caps.map(|c| c.to_string()),
+                    type_version: pkg.map(|p| p.meta.version.clone()),
+                    set_type: pkg.map(|p| (p.meta.id.clone(), p.major())),
                 },
             )
             .await?;
@@ -1327,7 +1583,10 @@ impl Core {
         Ok(self.artifact_view(&page, &row, &ver).await)
     }
 
-    /// 导入：zip（所有文件都在同一个顶层目录下时去掉这一层）或单个 HTML（存成 index.html）。
+    /// 导入：zip（所有文件都在同一个顶层目录下时去掉这一层）或单个文件（自由作品存成 index.html，
+    /// 类型作品存成主内容文件）。类型作品的 zip 里没有一个文件在 `content.root` 下时，整体放进 `content.root`
+    /// （导出的类型作品 zip 去掉顶层目录后就是这样）。
+    #[allow(clippy::too_many_arguments)]
     pub async fn import_artifact(
         &self,
         workspace_id: &str,
@@ -1336,8 +1595,14 @@ impl Core {
         parent_id: Option<String>,
         data: Vec<u8>,
         is_zip: bool,
+        type_id: Option<&str>,
     ) -> Result<ArtifactView> {
         self.require(workspace_id, who, true).await?;
+        let pkg = self.type_for_new(workspace_id, type_id).await?;
+        if let Some(p) = &pkg {
+            self.check_caps_for(workspace_id, who, Some(p), &json!({}))
+                .await?;
+        }
         let files = if is_zip {
             let lim = self.artifacts.limits();
             let max = self.media.max_upload;
@@ -1345,24 +1610,75 @@ impl Core {
                 .await
                 .map_err(|e| Error::Internal(e.to_string()))??
         } else {
-            vec![(INDEX.to_string(), data)]
+            let path = match &pkg {
+                Some(p) => p.meta.content.index.clone(),
+                None => INDEX.to_string(),
+            };
+            vec![(path, data)]
         };
-        let (files, blobs) = self.store_raw(files).await?;
+        let (files, blobs) = match &pkg {
+            None => self.store_raw(files).await?,
+            Some(p) => {
+                let root = &p.meta.content.root;
+                let files: Vec<(String, Vec<u8>)> = if files
+                    .iter()
+                    .any(|(path, _)| path.starts_with(root.as_str()))
+                {
+                    files
+                } else {
+                    files
+                        .into_iter()
+                        .map(|(path, d)| (format!("{root}{path}"), d))
+                        .collect()
+                };
+                for (path, _) in &files {
+                    check_path(path)?;
+                    crate::types::check_own_path(p, path)?;
+                }
+                let (given, blobs) = self.store_raw(files).await?;
+                self.with_template(p, given, blobs).await?
+            }
+        };
         self.create_from(
             workspace_id,
             who,
-            title,
-            None,
-            parent_id,
+            NewMeta {
+                title,
+                parent_id,
+                ..Default::default()
+            },
             files,
             blobs,
-            None,
-            None,
+            pkg.as_deref(),
         )
         .await
     }
 
-    /// 发新版本：`patch` 在最新版上增删改，`replace` 只留这次给的。
+    /// 发布时用的类型：自由作品是 None；类型作品是记下的大版本（或 `type_major` 要换到的）里最新的，
+    /// 找不到 409 `type_unavailable`。第二项：大版本换了没有。
+    async fn publish_pkg(
+        &self,
+        workspace_id: &str,
+        row: &ArtifactRow,
+        major: Option<i64>,
+    ) -> Result<(Option<Arc<TypePackage>>, bool)> {
+        let Some(t) = &row.type_id else {
+            if major.is_some() {
+                return Err(Error::BadRequest(
+                    "自由作品没有类型，不能给 type_major".into(),
+                ));
+            }
+            return Ok((None, false));
+        };
+        let cur = row.type_major.unwrap_or(0);
+        let want = major.unwrap_or(cur);
+        match self.find_type(workspace_id, t, Some(want)).await? {
+            Some(p) => Ok((Some(p), want != cur)),
+            None => Err(crate::types::type_unavailable(t, want)),
+        }
+    }
+
+    /// 发新版本：`patch` 在最新版上增删改，`replace` 只留这次给的。类型作品只能动 `content.root` 下的文件。
     pub async fn publish_artifact(
         &self,
         id: &str,
@@ -1375,14 +1691,34 @@ impl Core {
         {
             return Err(version_conflict(b, row.live_version));
         }
+        let (pkg, major_changed) = self
+            .publish_pkg(&page.workspace_id, &row, p.type_major)
+            .await?;
         let caps = match &p.capabilities {
             Some(c) => {
                 let c = normalize_capabilities(c)?;
-                self.check_databases(&page.workspace_id, who, &c).await?;
+                self.check_caps_for(&page.workspace_id, who, pkg.as_deref(), &c)
+                    .await?;
                 Some(c.to_string())
             }
             None => None,
         };
+        if let Some(pk) = &pkg {
+            // 换大版本时，作品原来的声明也要是新版类型的子集
+            if major_changed
+                && caps.is_none()
+                && let Some(own) = self.storage.artifact(id).await?
+            {
+                crate::types::check_own_caps(pk, &own.capabilities)?;
+            }
+            for f in &p.files {
+                check_path(&f.path)?;
+                crate::types::check_own_path(pk, &f.path)?;
+            }
+            for r in &p.remove {
+                crate::types::check_own_path(pk, r)?;
+            }
+        }
         let live = self.version_of(&row, None).await?;
         let mut files: BTreeMap<String, ArtifactFile> = match p.mode {
             PublishMode::Patch => live
@@ -1398,8 +1734,16 @@ impl Core {
             }
         }
         let (new, blobs) = self.store_inputs(p.files).await?;
+        let index_written = pkg
+            .as_ref()
+            .is_some_and(|pk| new.contains_key(&pk.meta.content.index));
         files.extend(new);
-        self.check_manifest(&files)?;
+        self.check_manifest(&files, pkg.as_deref())?;
+        if let Some(pk) = &pkg
+            && (index_written || major_changed)
+        {
+            self.check_index(pk, &files).await?;
+        }
         let (row, ver) = self
             .storage
             .add_artifact_version(
@@ -1411,6 +1755,11 @@ impl Core {
                     label: clean_label(p.label),
                     created_by: Some(who.user_id.clone()),
                     capabilities: caps,
+                    type_version: pkg.as_ref().map(|pk| pk.meta.version.clone()),
+                    set_type: pkg
+                        .as_ref()
+                        .filter(|_| major_changed)
+                        .map(|pk| (pk.meta.id.clone(), pk.major())),
                 },
             )
             .await?;
@@ -1420,6 +1769,7 @@ impl Core {
     }
 
     /// 改一个文本文件里的几处（每段 old_text 在当时的文件里恰好出现一次），生成新版本。
+    /// 不给路径：自由作品改 index.html，类型作品改主内容文件。
     pub async fn edit_artifact(
         &self,
         id: &str,
@@ -1433,7 +1783,15 @@ impl Core {
         if base_version != row.live_version {
             return Err(version_conflict(base_version, row.live_version));
         }
-        let path = path.filter(|p| !p.is_empty()).unwrap_or(INDEX);
+        let pkg = self.require_pkg(&page.workspace_id, &row).await?;
+        let default = match &pkg {
+            Some(p) => p.meta.content.index.as_str(),
+            None => INDEX,
+        };
+        let path = path.filter(|p| !p.is_empty()).unwrap_or(default);
+        if let Some(p) = &pkg {
+            crate::types::check_own_path(p, path)?;
+        }
         let live = self.version_of(&row, None).await?;
         let f = live
             .files
@@ -1451,7 +1809,12 @@ impl Core {
             .map(|f| (f.path.clone(), f))
             .collect();
         files.insert(path.to_string(), nf);
-        self.check_manifest(&files)?;
+        self.check_manifest(&files, pkg.as_deref())?;
+        if let Some(p) = &pkg
+            && path == p.meta.content.index
+        {
+            self.check_index(p, &files).await?;
+        }
         let (row, ver) = self
             .storage
             .add_artifact_version(
@@ -1462,7 +1825,8 @@ impl Core {
                     blobs: vec![blob],
                     label: clean_label(label),
                     created_by: Some(who.user_id.clone()),
-                    capabilities: None,
+                    type_version: pkg.as_ref().map(|p| p.meta.version.clone()),
+                    ..Default::default()
                 },
             )
             .await?;
@@ -1471,7 +1835,7 @@ impl Core {
         Ok(self.artifact_view(&page, &row, &ver).await)
     }
 
-    /// 恢复某一版：生成一个新版本，文件和那一版一样（能力声明不动）。
+    /// 恢复某一版：生成一个新版本，文件和那一版一样（能力声明、类型的大版本不动）。
     pub async fn restore_artifact(
         &self,
         id: &str,
@@ -1486,6 +1850,10 @@ impl Core {
             return Err(version_conflict(b, row.live_version));
         }
         let old = self.version_of(&row, Some(seq)).await?;
+        let type_version = match self.artifact_pkg(&page.workspace_id, &row).await? {
+            Some(p) => Some(p.meta.version.clone()),
+            None => old.type_version.clone(),
+        };
         let (row, ver) = self
             .storage
             .add_artifact_version(
@@ -1496,7 +1864,8 @@ impl Core {
                     blobs: Vec::new(),
                     label: Some(format!("↺ v{seq}")),
                     created_by: Some(who.user_id.clone()),
-                    capabilities: None,
+                    type_version,
+                    ..Default::default()
                 },
             )
             .await?;
@@ -1576,16 +1945,18 @@ impl Core {
         Ok((v.seq, page.title, zip))
     }
 
-    /// 换掉能力声明。
+    /// 换掉能力声明。类型作品声明的是自己的部分（不能多出类型的），类型的能力照样带着。
     pub async fn declare_capabilities(
         &self,
         id: &str,
         who: &Principal,
         caps: &Value,
     ) -> Result<ArtifactView> {
-        let (page, _, _) = self.artifact_for(id, who, true).await?;
+        let (page, row, _) = self.artifact_for(id, who, true).await?;
         let caps = normalize_capabilities(caps)?;
-        self.check_databases(&page.workspace_id, who, &caps).await?;
+        let pkg = self.require_pkg(&page.workspace_id, &row).await?;
+        self.check_caps_for(&page.workspace_id, who, pkg.as_deref(), &caps)
+            .await?;
         let row = self
             .storage
             .set_artifact_capabilities(id, &caps.to_string())
@@ -1611,12 +1982,25 @@ impl Core {
         h
     }
 
-    fn make_ticket(&self, id: &str, seq: i64, viewer: &Viewer, content_base: &str) -> Ticket {
+    /// `entry`：入口（自由作品是 index.html，类型作品是类型的 entry）。
+    fn make_ticket(
+        &self,
+        id: &str,
+        seq: i64,
+        viewer: &Viewer,
+        content_base: &str,
+        entry: &str,
+    ) -> Ticket {
         let lim = self.artifacts.limits();
         let exp = crate::signed::expiry(lim.ticket_ttl, crate::signed::now_secs());
         let t = self.sign_ticket(id, seq, viewer, exp);
+        let entry: Vec<String> = entry.split('/').map(pct_segment).collect();
         Ticket {
-            url: format!("{}/c/{t}/{INDEX}", content_base.trim_end_matches('/')),
+            url: format!(
+                "{}/c/{t}/{}",
+                content_base.trim_end_matches('/'),
+                entry.join("/")
+            ),
             channel: self.ticket_channel(&t),
             version: seq,
             expires_at: exp,
@@ -1631,9 +2015,16 @@ impl Core {
         version: Option<i64>,
         content_base: &str,
     ) -> Result<Ticket> {
-        let (_, row, _) = self.artifact_for(id, who, false).await?;
+        let (page, row, _) = self.artifact_for(id, who, false).await?;
         let v = self.version_of(&row, version).await?;
-        Ok(self.make_ticket(id, v.seq, &Viewer::User(who.user_id.clone()), content_base))
+        let entry = self.entry_of(&page.workspace_id, &row).await;
+        Ok(self.make_ticket(
+            id,
+            v.seq,
+            &Viewer::User(who.user_id.clone()),
+            content_base,
+            &entry,
+        ))
     }
 
     /// 公开分享里的作品（最新版）的票据。调用方已经验过分享和范围。
@@ -1644,15 +2035,16 @@ impl Core {
         content_base: &str,
     ) -> Result<(Ticket, ArtifactRow)> {
         let row = self
-            .storage
-            .artifact(&page.id)
+            .artifact_row(page)
             .await?
             .ok_or_else(|| Error::NotFound(format!("作品 {} 不存在", page.id)))?;
+        let entry = self.entry_of(&page.workspace_id, &row).await;
         let t = self.make_ticket(
             &page.id,
             row.live_version,
             &Viewer::Share(share.id.clone()),
             content_base,
+            &entry,
         );
         Ok((t, row))
     }
@@ -1769,8 +2161,7 @@ impl Core {
     /// 公开分享里读状态（作品声明了 state 才有）。调用方已经验过分享和范围。
     pub async fn public_state_list(&self, page: &Page, prefix: &str) -> Result<Vec<StateEntry>> {
         let row = self
-            .storage
-            .artifact(&page.id)
+            .artifact_row(page)
             .await?
             .ok_or_else(|| Error::NotFound(format!("作品 {} 不存在", page.id)))?;
         if !declared(&row.capabilities, "state") {
@@ -1957,18 +2348,52 @@ impl Core {
     }
 }
 
-/// 作品最新版 index.html 里给人看的字（最多 10 万字）。
+/// 作品最新版 index.html 里给人看的字（最多 10 万字）。类型作品是它自己的文本文件（主内容文件在前）连起来。
 pub(crate) async fn artifact_text(
     storage: &dyn crate::Storage,
     blobs: &dyn crate::BlobStore,
     id: &str,
 ) -> Result<String> {
+    const MAX: usize = 100_000;
     let Some(row) = storage.artifact(id).await? else {
         return Ok(String::new());
     };
     let Some(v) = storage.artifact_version(id, row.live_version).await? else {
         return Ok(String::new());
     };
+    if row.type_id.is_some() {
+        let mut out = String::new();
+        for f in v.files.iter().filter(|f| is_text_mime(&f.mime)) {
+            if out.len() >= MAX {
+                break;
+            }
+            let Some(data) = blobs.get(&f.hash).await? else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&data);
+            let lower = f.path.to_ascii_lowercase();
+            let text = if lower.ends_with(".html") || lower.ends_with(".htm") {
+                let html = text.into_owned();
+                tokio::task::spawn_blocking(move || html_text(&html, MAX))
+                    .await
+                    .map_err(|e| Error::Internal(e.to_string()))?
+            } else {
+                text.into_owned()
+            };
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&text);
+        }
+        if out.len() > MAX {
+            let mut cut = MAX;
+            while !out.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            out.truncate(cut);
+        }
+        return Ok(out);
+    }
     let Some(f) = v.files.iter().find(|f| f.path == INDEX) else {
         return Ok(String::new());
     };

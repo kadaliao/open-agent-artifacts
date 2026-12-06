@@ -469,6 +469,7 @@ pub async fn start(env: &Env) -> Result<Running, String> {
                 .max(1),
             content_url,
             content_csp_sources,
+            types_dir: env.get("OAD_TYPES_DIR").map(PathBuf::from),
             ..ServerConfig::default()
         },
         artifacts: artifact_limits(env)?,

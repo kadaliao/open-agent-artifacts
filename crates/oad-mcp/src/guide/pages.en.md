@@ -4,6 +4,24 @@ An artifact is a web page in the team's library: a set of files (at least `index
 version. Team members open it in the browser, use it and comment on it; comments come back to you. The page runs in a
 sandboxed iframe (opaque origin) and can only talk to the outside through the runtime, `window.oaa`.
 
+## Check for a suitable type first
+
+If what the team needs is a common kind of thing (a checklist, a kanban board, a poll, a form…), call `list_types` first to see
+whether the workspace has a ready-made **type**. A type provides a finished page; you only write the content (usually one JSON
+file): no HTML, and no styling or capability declarations to worry about:
+
+1. `list_types`: the types the workspace can use (built-in, installed in the workspace, and the native document and database).
+2. `describe_type(type)`: the type's writing guide (`SKILL.md`), where the content goes (`content.root`, the main content file
+   `content.index`), the content's JSON Schema (if any) and the files in its template. Write the content as the guide says.
+3. `create_from_type(type, title, files?)`: creates the artifact. `files` replace the template's files with the same path; all paths
+   must be under `content.root` (e.g. `content/board.json`).
+4. Afterwards revise it with `read_artifact` / `edit_artifact` / `publish_artifact` as usual, but only files under `content.root`
+   (the page belongs to the type); publishing a main content file that doesn't match the schema is rejected, and the error lists what's wrong.
+
+`doc` and `database` are native types: `create_from_type(type: "doc", files: [{ path: "content.md", … }])` creates a document;
+for databases use `db_create` and the other database tools. If no type fits, or what you're making is unusual, write a free-form HTML
+artifact as described below.
+
 ## Page requirements
 
 - Write `index.html` as one complete HTML document: `<!DOCTYPE html>`, `<html lang="…">`, `<head>` (`<meta charset="utf-8">`,

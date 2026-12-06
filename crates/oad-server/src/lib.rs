@@ -20,6 +20,7 @@ mod share;
 mod sync;
 pub mod tenant;
 mod trash;
+mod types;
 mod web;
 
 pub use error::ApiError;
@@ -55,6 +56,8 @@ pub struct ServerConfig {
     /// 作品页面能加载脚本、样式、字体的 CDN（CSP 里的 {CDN}）。默认 [`content::DEFAULT_CDN`]，
     /// `OAD_CONTENT_CSP_SOURCES` 追加（`none` 清空）。
     pub content_csp_sources: Vec<String>,
+    /// 内置作品类型的目录（`OAD_TYPES_DIR`）：下面每个子目录是一个类型，和打进二进制的 `types/` 一起用，同一个 id 用这里的。
+    pub types_dir: Option<PathBuf>,
 }
 
 impl Default for ServerConfig {
@@ -71,6 +74,7 @@ impl Default for ServerConfig {
             signed_url_ttl: 86400,
             content_url: None,
             content_csp_sources: content::DEFAULT_CDN.iter().map(|s| s.to_string()).collect(),
+            types_dir: None,
         }
     }
 }
@@ -86,8 +90,9 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// 顺带设好内置的作品类型（见 [`types::load_builtin`]）。
     pub fn new(core: Arc<Core>, config: ServerConfig) -> Self {
-        AppState {
+        let s = AppState {
             core,
             rate: Arc::new(limit::RateLimiter::new(config.rate_limit)),
             login_limit: Arc::new(limit::LoginLimiter::new(
@@ -96,7 +101,9 @@ impl AppState {
             )),
             config: Arc::new(config),
             rooms: Arc::default(),
-        }
+        };
+        types::load_builtin(&s);
+        s
     }
 }
 

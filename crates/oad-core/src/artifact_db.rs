@@ -930,7 +930,7 @@ impl Core {
         collection: &str,
         q: &RowQuery,
     ) -> Result<RowList> {
-        let row = Self::public_artifact_row(self.storage.artifact(&page.id).await?, page)?;
+        let row = Self::public_artifact_row(self.artifact_row(page).await?, page)?;
         Self::public_access(&row, collection)?;
         let (rows, cursor) = self
             .query_records(&page.id, collection, q, None, None)
@@ -949,7 +949,7 @@ impl Core {
         collection: &str,
         row_id: &str,
     ) -> Result<RowView> {
-        let row = Self::public_artifact_row(self.storage.artifact(&page.id).await?, page)?;
+        let row = Self::public_artifact_row(self.artifact_row(page).await?, page)?;
         Self::public_access(&row, collection)?;
         let r = self.record(&page.id, collection, row_id).await?;
         Ok(self.row_view(r, true, &mut HashMap::new()).await)

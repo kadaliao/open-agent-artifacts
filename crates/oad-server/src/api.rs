@@ -46,6 +46,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sync/{page_id}", get(sync::handler))
         .merge(crate::collab::routes())
         .merge(crate::artifacts::routes())
+        .merge(crate::types::routes())
         .merge(crate::artifact_db::routes())
         .merge(crate::sample::routes())
         .route("/artifacts/{id}/room", get(crate::room::handler))

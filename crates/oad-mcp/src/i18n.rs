@@ -539,8 +539,8 @@ pub static MCP: Table = &[
         "How to write artifacts (web pages in the team's library): page requirements, what doesn't work in the sandbox, which CDNs can be loaded, the window.oaa runtime, rules for publishing and revising, with a complete example. Read it before writing your first artifact. topic: \"capabilities\" gives the capability list and oaa.d.ts.",
     ),
     (
-        "作品页面能用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。",
-        "Capabilities artifact pages can use (user, state, comments, assets, downloads, db, room, databases, agent, sample). Without capability: one line per capability; with it: usage examples and type definitions for that capability.",
+        "作品页面能用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample、content）。不给 capability：每个能力一行说明；给了：这个能力的用法示例和类型定义。",
+        "Capabilities artifact pages can use (user, state, comments, assets, downloads, db, room, databases, agent, sample, content). Without capability: one line per capability; with it: usage examples and type definitions for that capability.",
     ),
     (
         "发布作品：不给 artifact_id 就新建一个（files 里至少要有 index.html，一个完整的 HTML 文档）；给了就在它上面发新版本，必须带 base_version（read_artifact 给的最新版本号，不是最新就整次不生效）。mode 默认 patch：没给的文件保留；replace：只留这次给的。小改用 edit_artifact。返回 artifact_id、版本号、网页地址和文件清单。写之前先看 artifact_guide。",
@@ -551,13 +551,104 @@ pub static MCP: Table = &[
         "Make small changes to an artifact by replacing text in one file. edits run in order: each old_text must match the file exactly (whitespace and indentation included) and occur exactly once; if one doesn't match, nothing is applied. The result is published as a new version. base_version is required (the latest version number from read_artifact). On failure you're told which edit and why: read_artifact to see the current content, then retry.",
     ),
     (
-        "读作品：摘要（标题、最新版本号、声明的能力、文件清单）加一个文件的原文（默认 index.html，按行分段；后面还有时给 offset 接着读）。二进制文件只给大小和类型。改作品前先读，拿最新版本号当 base_version。",
-        "Read an artifact: a summary (title, latest version number, declared capabilities, file list) plus the text of one file (index.html by default, by line ranges; when there's more you get the offset to continue). Binary files only show size and type. Read before changing an artifact and use the latest version number as base_version.",
+        "读作品：摘要（标题、类型、最新版本号、声明的能力、文件清单）加一个文件的原文（默认 index.html，类型作品默认主内容文件；按行分段，后面还有时给 offset 接着读）。二进制文件只给大小和类型。改作品前先读，拿最新版本号当 base_version。",
+        "Read an artifact: a summary (title, type, latest version number, declared capabilities, file list) plus the text of one file (index.html by default, the main content file for an artifact made from a type; by line ranges, and when there's more you get the offset to continue). Binary files only show size and type. Read before changing an artifact and use the latest version number as base_version.",
     ),
     (
-        "声明作品页面要用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。",
-        "Declare the capabilities an artifact's page uses (user, state, comments, assets, downloads, db, room, databases, agent, sample), replacing the previous declaration. Undeclared capabilities return null from oaa.use() in the page. Doesn't publish a new version.",
+        "声明作品页面要用的能力（user、state、comments、assets、downloads、db、room、databases、agent、sample、content），整个替换掉原来的声明。没声明的能力页面里 oaa.use() 拿到的是 null。不发新版本。",
+        "Declare the capabilities an artifact's page uses (user, state, comments, assets, downloads, db, room, databases, agent, sample, content), replacing the previous declaration. Undeclared capabilities return null from oaa.use() in the page. Doesn't publish a new version.",
     ),
+    // 作品类型（M3）：工具说明、参数说明、给模型读的文字
+    (
+        "工作区能用的作品类型：每个类型的 id、名字、一句话说明、版本，是不是原生（doc 文档、database 数据库）。类型提供做好的页面，你只写内容。要做清单、看板、投票这类常见的东西时先看这里。",
+        "Artifact types available in the workspace: each type's id, name, one-line description, version, and whether it's native (doc for documents, database for databases). A type provides a finished page; you only write the content. Check here first when making something common like a checklist, a kanban board or a poll.",
+    ),
+    (
+        "一个作品类型的详情：写作说明（SKILL.md）、内容文件放在哪（content.root、主内容文件 content.index）、内容的 JSON Schema（有的话）、模板里的文件、页面用的能力。用类型建作品前先读。",
+        "Details of an artifact type: its writing guide (SKILL.md), where the content files go (content.root, the main content file content.index), the content's JSON Schema (if any), the files in its template, and the capabilities its page uses. Read it before creating an artifact from a type.",
+    ),
+    (
+        "从类型建作品：files 盖掉模板里的同名文件，路径都要在类型的 content.root 下；主内容文件不符合类型的 schema 时不建，错误里列出哪里不对。返回和 publish_artifact 一样（artifact_id、版本号、网页地址、文件清单）。type 是 doc 时建文档（files 里给 content.md）；database 请用 db_create。先用 describe_type 看说明。",
+        "Create an artifact from a type: files replace the template's files with the same path, and all paths must be under the type's content.root; if the main content file doesn't match the type's schema nothing is created and the error lists what's wrong. Returns the same as publish_artifact (artifact_id, version number, web link, file list). With type doc a document is created (give content.md in files); for database use db_create. Read the guide with describe_type first.",
+    ),
+    (
+        "类型的 id（list_types 给的，如 kanban）。",
+        "The type's id (from list_types, e.g. kanban).",
+    ),
+    (
+        "类型的 id（list_types 给的）。doc 建文档；database 不在这里建（用 db_create）。",
+        "The type's id (from list_types). doc creates a document; databases aren't created here (use db_create).",
+    ),
+    (
+        "标题；不给用类型的名字。",
+        "Title; defaults to the type's name.",
+    ),
+    (
+        "内容文件：[{ path, content }]，盖掉模板里的同名文件；路径要在类型的 content.root 下（describe_type 给的）。doc 类型给 content.md（Markdown 正文）。",
+        "Content files: [{ path, content }], replacing the template's files with the same path; paths must be under the type's content.root (from describe_type). For the doc type give content.md (the Markdown body).",
+    ),
+    (
+        "放在哪个页面下面；不给就在最外层。",
+        "Which page to put it under; top level if omitted.",
+    ),
+    (
+        "类型作品：换到类型的这个大版本（要装着；类型不可用时用它换到装着的大版本）。",
+        "For an artifact made from a type: switch to this major version of the type (it must be installed; when the type is unavailable, use it to move to an installed major version).",
+    ),
+    ("原生", "native"),
+    (
+        "工作区能用的类型（{n} 个）：\n",
+        "Types available in this workspace ({n}):\n",
+    ),
+    (
+        "用某个类型前先 describe_type(type) 看它的写作说明和内容格式，再 create_from_type 建。doc 是文档，database 是数据库（用 db_create 等工具）。",
+        "Before using a type, call describe_type(type) for its writing guide and content format, then create with create_from_type. doc is a document; database is a database (use db_create and the other database tools).",
+    ),
+    (
+        "版本：{version}（装着的：{all}）\n",
+        "Version: {version} (installed: {all})\n",
+    ),
+    (
+        "内容：作品自己的文件放在 {root} 下，主内容文件是 {index}。页面（{entry} 等）是类型的，不能改。\n",
+        "Content: the artifact's own files go under {root}; the main content file is {index}. The page ({entry} and the rest) belongs to the type and can't be changed.\n",
+    ),
+    (
+        "页面用的能力（建出来的作品自动带上）：{caps}\n",
+        "Capabilities the page uses (artifacts made from it get them automatically): {caps}\n",
+    ),
+    (
+        "模板：没有（建作品时要给主内容文件 {index}）\n",
+        "Template: none (give the main content file {index} when creating)\n",
+    ),
+    (
+        "模板里的文件（建作品时复制进去，files 里同名的盖掉）：{files}\n",
+        "Files in the template (copied in when creating; files with the same path replace them): {files}\n",
+    ),
+    (
+        "主内容文件要符合这个 JSON Schema（发布时服务器校验）：\n",
+        "The main content file must match this JSON Schema (the server checks it on publish):\n",
+    ),
+    (
+        "建：create_from_type(type: \"{id}\", title, files: [{ path: \"{index}\", content: … }])；改：read_artifact、edit_artifact、publish_artifact（只能动 {root} 下的文件）。\n",
+        "Create: create_from_type(type: \"{id}\", title, files: [{ path: \"{index}\", content: … }]); revise: read_artifact, edit_artifact, publish_artifact (only files under {root}).\n",
+    ),
+    (
+        "数据库不用 create_from_type 建：用 db_create 建库（给列），db_add 加行，db_schema 改列，db_query 查。",
+        "Databases aren't created with create_from_type: use db_create to create one (with its columns), db_add to add rows, db_schema to change columns and db_query to query.",
+    ),
+    (
+        "文档只认 content.md（Markdown 正文），不认 {path}",
+        "A document only takes content.md (the Markdown body), not {path}",
+    ),
+    (
+        "类型：{name}（{id} {version}）· 只能改 {root} 下的文件，主内容文件 {index}（describe_type 看格式）\n",
+        "Type: {name} ({id} {version}) · only files under {root} can be changed; main content file {index} (see describe_type for the format)\n",
+    ),
+    (
+        "类型：{id}（{major}.x，不可用：没装或被卸载了；文件还在，能读，发新版本时用 type_major 换到装着的大版本）\n",
+        "Type: {id} ({major}.x, unavailable: not installed or uninstalled; the files are still here and readable; when publishing, use type_major to move to an installed major version)\n",
+    ),
+    ("（根）", "(root)"),
     (
         "读写作品的 db（页面里 db 能力用的数据：一个个集合，每行是一个 JSON 对象，有建的人和修订号）。action：list（可带 where、order、limit、cursor）、get（给 id）、insert（给 data，id 可选）、update（给 id、data，浅合并）、replace（给 id、data，整行替换，不存在就建）、delete（给 id）；写的时候可带 if_rev。agent 不受集合的读写规则限制（只读权限的 agent 只能读）。写入会实时推给打开着页面的人。",
         "Read and write an artifact's db (the data behind the page's db capability: collections whose rows are JSON objects, each with its creator and a revision). action: list (optionally where, order, limit, cursor), get (with id), insert (with data, id optional), update (with id and data, shallow merge), replace (with id and data, replaces the whole row, creating it if missing), delete (with id); writes may carry if_rev. Agents aren't bound by the collections' read/write rules (read-only agents can only read). Writes are pushed live to people who have the page open.",
@@ -635,16 +726,16 @@ pub static MCP: Table = &[
         "The latest version number you read (from read_artifact).",
     ),
     (
-        "改哪个文件，默认 index.html。",
-        "Which file to change; index.html by default.",
+        "改哪个文件，默认 index.html（类型作品默认主内容文件）。",
+        "Which file to change; index.html by default (the main content file for an artifact made from a type).",
     ),
     (
         "依次执行的替换：[{ old_text, new_text }]。",
         "Replacements applied in order: [{ old_text, new_text }].",
     ),
     (
-        "读哪个文件，默认 index.html。",
-        "Which file to read; index.html by default.",
+        "读哪个文件，默认 index.html（类型作品默认主内容文件）。",
+        "Which file to read; index.html by default (the main content file for an artifact made from a type).",
     ),
     (
         "读哪一版，默认最新版。",

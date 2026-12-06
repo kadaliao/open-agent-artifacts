@@ -1210,7 +1210,7 @@ async fn state_write_rules() {
     s.stop().await;
 }
 
-/// 迁移 009：已有的状态条目用 updated_by 回填 created_by（先退回到 008 的样子：去掉列、退回版本号，再打开）。
+/// 迁移 009：已有的状态条目用 updated_by 回填 created_by（先退回到 008 的样子：去掉 009、010 加的列和表、退回版本号，再打开）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn migration_backfills_state_creator() {
     let dir = tempfile::tempdir().unwrap();
@@ -1241,7 +1241,11 @@ async fn migration_backfills_state_creator() {
         None => {
             let db = rusqlite::Connection::open(dir.path().join("oad.db")).unwrap();
             db.execute_batch(
-                "ALTER TABLE artifact_state DROP COLUMN created_by; PRAGMA user_version = 8;",
+                "ALTER TABLE artifact_state DROP COLUMN created_by;
+                 DROP TABLE type_blobs; DROP TABLE artifact_types; DROP INDEX artifacts_type;
+                 ALTER TABLE artifacts DROP COLUMN type_major;
+                 ALTER TABLE artifact_versions DROP COLUMN type_version;
+                 PRAGMA user_version = 8;",
             )
             .unwrap();
         }
@@ -1250,6 +1254,10 @@ async fn migration_backfills_state_creator() {
             let schema = schema.trim();
             let sql = format!(
                 "ALTER TABLE {schema}.artifact_state DROP COLUMN created_by;
+                 DROP TABLE {schema}.type_blobs; DROP TABLE {schema}.artifact_types;
+                 DROP INDEX {schema}.artifacts_type;
+                 ALTER TABLE {schema}.artifacts DROP COLUMN type_major;
+                 ALTER TABLE {schema}.artifact_versions DROP COLUMN type_version;
                  DELETE FROM {schema}.oad_migrations WHERE version >= 9;"
             );
             std::thread::spawn(move || {
