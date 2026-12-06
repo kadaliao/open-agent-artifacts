@@ -12,7 +12,9 @@ import '../history/history.css'
 import { fmtAgo, fmtDate, useLocale } from '../i18n'
 import { Inbox } from '../Inbox'
 import { ArtifactIcon, SidebarIcon } from '../icons'
-import { copyText, forgetPages, navigate, onCommand, pagePath, threadOf, usePath } from '../lib'
+import { copyText, navigate, onCommand, pagePath, threadOf, usePath } from '../lib'
+import { forgetGone, NoAccess } from '../access/NoAccess'
+import { useMentionAccess } from '../access/mentions'
 import { usePeople } from '../people'
 import { usePages, type PageStore } from '../store'
 import { t } from '../strings'
@@ -43,7 +45,8 @@ const PEERS_GRACE_MS = 5000
 
 type PopKind = 'versions' | 'more' | 'errors' | 'share' | 'caps' | 'type'
 
-/** 拉作品信息；404 → missing。开着时被删了（侧栏、别人、agent）也算 missing */
+/** 拉作品信息；404 → missing（不存在或没有权限）。开着时被删了（侧栏、别人、agent）、权限被收回（resync 后再拉是 404、
+ *  room 的连接被 4404 关了，docs/m5-contract.md §1.2）也算 missing */
 function useArtifact(id: string, store: PageStore) {
   const [artifact, setArtifact] = useState<Artifact | null>(null)
   const [missing, setMissing] = useState(false)
@@ -58,7 +61,7 @@ function useArtifact(id: string, store: PageStore) {
         },
         (e) => {
           if (e instanceof ApiError && e.status === 404) {
-            forgetPages([id])
+            forgetGone(store, id)
             setMissing(true)
           } else setError(e instanceof Error ? e.message : String(e))
           return null
@@ -72,7 +75,13 @@ function useArtifact(id: string, store: PageStore) {
     reload()
   }, [reload])
   useEffect(() => store.on('pages.removed', (ids: string[]) => ids.includes(id) && setMissing(true)), [store, id])
-  return { artifact, setArtifact, missing, error, reload }
+  // 访问设置变了（服务器发 resync）：再拉一次，404 就是没权限了
+  useEffect(() => store.on('resync', () => void reload()), [store, reload])
+  const gone = useCallback(() => {
+    forgetGone(store, id)
+    setMissing(true)
+  }, [store, id])
+  return { artifact, setArtifact, missing, error, reload, gone }
 }
 
 async function downloadZip(id: string, version: number | null, title: string) {
@@ -91,22 +100,11 @@ async function downloadZip(id: string, version: number | null, title: string) {
   a.remove()
 }
 
-function Missing() {
-  return (
-    <div className="page">
-      <div className="page-missing">
-        <p>{t('pageNotFound')}</p>
-        <button className="btn" onClick={() => navigate('/')}>
-          {t('backHome')}
-        </button>
-      </div>
-    </div>
-  )
-}
+const Missing = NoAccess
 
 export default function ArtifactView({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSidebar }: ArtifactViewProps) {
   useLocale()
-  const { artifact, setArtifact, missing, error, reload } = useArtifact(pageId, store)
+  const { artifact, setArtifact, missing, error, reload, gone } = useArtifact(pageId, store)
   const page = usePages(store).find((p) => p.id === pageId)
   const title = page?.title ?? artifact?.title ?? ''
   const role = me.workspaces.find((w) => w.id === store.ws)?.role ?? null
@@ -138,6 +136,8 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
     setActive(wantThread)
   }, [wantThread])
   const people = usePeople(store.ws, me, NO_AUTHORS, threads)
+  // @ 候选：看不到这个作品的人标出来（docs/m5-contract.md §1.4）
+  const candidates = useMentionAccess(pageId, store, me, people.candidates)
   const openCount = threads.filter((x) => !x.resolved_at).length
   const anchorLabel = useCallback((th: Thread) => threadAnchorLabel(th.anchor), [])
   // 页面发来的请求（docs/m2-contract.md §4）：标“来自页面”，解决了标“已完成”
@@ -331,7 +331,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
           {artifact && typeGone && typeRef ? (
             <TypeUnavailable type={typeRef} name={typeName} onDownload={() => downloadZip(pageId, version, title).catch((e) => say(e instanceof Error ? e.message : String(e)))} />
           ) : artifact ? (
-            <ArtifactFrame artifact={artifact} version={version} me={me} role={role} store={store} reloadKey={reloadKey} onPageError={onPageError} onTicket={onTicket} onPeers={onPeers} />
+            <ArtifactFrame artifact={artifact} version={version} me={me} role={role} store={store} reloadKey={reloadKey} onPageError={onPageError} onTicket={onTicket} onPeers={onPeers} onGone={gone} />
           ) : error ? (
             <div className="art-frame-error" role="alert">
               <p>{t('artLoadFailed', { msg: error })}</p>
@@ -369,7 +369,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
             setActive={setActive}
             draft={null}
             setDraft={() => {}}
-            candidates={people.candidates}
+            candidates={candidates}
             nameOf={people.nameOf}
             // 作品上能看的成员都能评论（docs/m1-contract.md §2）
             canWrite
@@ -476,7 +476,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
       )}
       {pop?.kind === 'caps' && artifact && <CapsPop anchor={pop.at} artifact={artifact} store={store} onClose={closePop} />}
       {pop?.kind === 'type' && typeRef && <TypeInfoPop anchor={pop.at} ws={store.ws} type={typeRef} onClose={closePop} />}
-      {pop?.kind === 'share' && <ShareDialog pageId={pageId} canWrite={canWrite} anchor={pop.at} onClose={closePop} artifact />}
+      {pop?.kind === 'share' && <ShareDialog pageId={pageId} canWrite={canWrite} anchor={pop.at} onClose={closePop} artifact store={store} me={me} returnFocus={shareBtn.current} />}
     </div>
   )
 }
@@ -664,7 +664,7 @@ function CapsPop({ anchor, artifact, store, onClose }: { anchor: DOMRect; artifa
 /** /p/{id}/full：只有 iframe 和宿主桥（新标签页里全屏看） */
 export function ArtifactFull({ id, version, me, store }: { id: string; version: number | null; me: Me; store: PageStore }) {
   useLocale()
-  const { artifact, missing, error, reload } = useArtifact(id, store)
+  const { artifact, missing, error, reload, gone } = useArtifact(id, store)
   const role = me.workspaces.find((w) => w.id === store.ws)?.role ?? null
   useEffect(() => {
     if (artifact) document.title = (artifact.title || t('untitled')) + ' · ' + t('appName')
@@ -674,7 +674,7 @@ export function ArtifactFull({ id, version, me, store }: { id: string; version: 
   return (
     <div className="art-full">
       {artifact ? (
-        <ArtifactFrame artifact={artifact} version={version} me={me} role={role} store={store} onPageError={onPageError} />
+        <ArtifactFrame artifact={artifact} version={version} me={me} role={role} store={store} onPageError={onPageError} onGone={gone} />
       ) : error ? (
         <div className="art-frame-error" role="alert">
           <p>{t('artLoadFailed', { msg: error })}</p>

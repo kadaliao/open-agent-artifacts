@@ -353,6 +353,13 @@ export class ArtifactMock {
       }
     }
     if ((m = /^\/pages\/([^/]+)\/content$/.exec(p))) return err(409, 'not_a_document')
+    // M5（docs/m5-contract.md §1.6、§2）：分享对话框会读访问设置、组。这里给最简单的（继承工作区默认、没有组）；
+    // 要测访问控制的用 access-mock.ts 叠在上面
+    if ((m = /^\/pages\/([^/]+)\/access$/.exec(p)) && method === 'GET') {
+      if (!this.pages.some((x) => x.id === m![1])) return err(404, 'not_found')
+      return json({ inherit: true, root: null, general: 'workspace', grants: [], my_role: 'full', can_manage: me === ME })
+    }
+    if (p === `/workspaces/${WS}/groups` && method === 'GET') return json({ groups: [] })
     if ((m = /^\/pages\/([^/]+)\/share$/.exec(p))) {
       if (method === 'GET') return err(404, 'not_found')
       if (method === 'POST') return json({ token: 'shr1', url: '/s/shr1', include_children: false, indexable: false, created_at: Date.now() })

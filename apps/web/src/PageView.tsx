@@ -25,9 +25,9 @@ import { post } from './embed'
 import { getLocale, onLocale, useLocale } from './i18n'
 import { internalPage, mediaServices, type DbHost } from './media'
 import { usePeople } from './people'
-import { closePage, dropPreopened, takeConn, type Conn, type Status } from './conn'
+import { closePage, dropPreopened, isGone, onGone, takeConn, type Conn, type Status } from './conn'
 import { SidebarIcon } from './icons'
-import { colorFor, forgetPages, initials, navigate, onCommand, pagePath, threadOf, usePath } from './lib'
+import { colorFor, initials, navigate, onCommand, pagePath, threadOf, usePath } from './lib'
 import { readSnapshot, saveSnapshot, takeSnapshot } from './snapshot'
 import { firstScreen, markFirstContent, peekFirstScreen } from './firstscreen'
 import { PageTitle } from './PageTitle'
@@ -36,6 +36,9 @@ import { t } from './strings'
 import { DocMoreButton } from './docs/DocMenu'
 import { actOnAll, actOnSuggestion, SuggestionBar, SuggestionPopover, useSuggestions } from './docs/Suggestions'
 import type { SuggestAction } from './docs/api'
+import { forgetGone, NoAccess, useRecheckOnResync } from './access/NoAccess'
+import { useMentionAccess } from './access/mentions'
+import { myRoleOf, type NodeRole } from './access/model'
 
 interface Props {
   pageId: string
@@ -64,7 +67,7 @@ function useTools(want: boolean) {
 }
 
 /** 顶栏的“分享”按钮和弹窗（文档页、库页都有） */
-function ShareButton({ pageId, canWrite }: { pageId: string; canWrite: boolean }) {
+function ShareButton({ pageId, canWrite, store, me }: { pageId: string; canWrite: boolean; store: PageStore; me: Me }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
   const tools = useTools(!!anchor)
@@ -74,7 +77,7 @@ function ShareButton({ pageId, canWrite }: { pageId: string; canWrite: boolean }
       <button ref={btn} className={'topbar-btn' + (anchor ? ' is-on' : '')} onClick={(e) => setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect())} aria-expanded={!!anchor} data-tool="share">
         {t('share')}
       </button>
-      {anchor && tools && <tools.ShareDialog pageId={pageId} canWrite={canWrite} anchor={anchor} onClose={() => setAnchor(null)} />}
+      {anchor && tools && <tools.ShareDialog pageId={pageId} canWrite={canWrite} anchor={anchor} store={store} me={me} onClose={() => setAnchor(null)} returnFocus={btn.current} />}
     </>
   )
 }
@@ -109,6 +112,13 @@ function DatabasePage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandS
     dropPreopened(pageId)
     performance.mark('oad:db-open')
   }, [pageId])
+  // 开着时权限被收回（docs/m5-contract.md §1.2）
+  const [gone, setGone] = useState(false)
+  useRecheckOnResync(store, pageId, () => {
+    forgetGone(store, pageId)
+    setGone(true)
+  })
+  if (gone) return <NoAccess />
   return (
     <div className="page is-db">
       <header className="topbar">
@@ -119,7 +129,7 @@ function DatabasePage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandS
         )}
         <Breadcrumb store={store} pageId={pageId} />
         <div className="topbar-right">
-          <ShareButton pageId={pageId} canWrite={canWrite} />
+          <ShareButton pageId={pageId} canWrite={canWrite} store={store} me={me} />
           <Inbox store={store} />
         </div>
       </header>
@@ -159,6 +169,15 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
   }, [pageId]) // eslint-disable-line react-hooks/exhaustive-deps
   const [editor, setEditor] = useState<Editor | null>(null)
   const [notFound, setNotFound] = useState(false)
+  // 看不到了（404、同步连接 4404、resync 后再问是 404）：本机缓存删掉，离开时也别再存快照
+  const goneRef = useRef(false)
+  const markGone = useCallback(() => {
+    goneRef.current = true
+    forgetGone(store, pageId)
+    setNotFound(true)
+  }, [store, pageId])
+  // 服务器给的这一页上我的角色（行不在侧栏的列表里，从这里拿）
+  const [nodeRole, setNodeRole] = useState<NodeRole | undefined>(undefined)
   const editorRef = useRef<Editor | null>(null)
   const titleRef = useRef<OadTitleHandle>(null)
 
@@ -320,9 +339,21 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
       setReady(true)
       post({ type: 'oad:ready', pageId })
     })
+    // 同步连接被服务器用 4404 关了：这一页不存在或没有权限（docs/m5-contract.md §1.2）；y-websocket 不会再重连。
+    // 再问一次这一页：其实是作品、库（同步连接本来就不是给它们的，PageView 会换成对应的页面）就不算
+    const gone404 = () => {
+      if (!alive) return
+      api.page(pageId).then(
+        (p) => alive && p.kind !== 'artifact' && p.kind !== 'database' && markGone(),
+        () => alive && markGone(),
+      )
+    }
+    const offGone = onGone(c, gone404)
+    if (isGone(c)) gone404()
     api.page(pageId).then(
       (p) => {
         if (!alive) return
+        setNodeRole(myRoleOf(p))
         store.upsert(p)
         // 普通页面不用再渲染一遍；库、行、作品才要按 kind 换样子
         if (p.kind === 'database' || p.kind === 'row' || p.kind === 'artifact') onPage(p)
@@ -330,12 +361,12 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
       (e) => {
         if (!alive || !(e instanceof ApiError) || e.status !== 404) return
         // 别再当“上次打开的页面”：不然点“回首页”又跳回这里
-        forgetPages([pageId])
-        setNotFound(true)
+        markGone()
       },
     )
     return () => {
       alive = false
+      offGone()
       saveRef.current()
       closePage(c)
       delete (window as unknown as { __oad?: unknown }).__oad
@@ -344,11 +375,13 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
 
   // 开着的时候被删了（别的标签页、别人、Agent，或者删了它的上级）：不再让人对着进了回收站的页面写
   useEffect(() => store.on('pages.removed', (ids: string[]) => ids.includes(pageId) && setNotFound(true)), [store, pageId])
+  // 开着时权限被收回：服务器发 resync，再问一次这一页
+  useRecheckOnResync(store, pageId, markGone)
 
   // 存首屏快照：改动停下 2 秒后、离开页面时、关窗口前
   const saveSnap = () => {
     const e = editorRef.current
-    if (!e || e.isDestroyed || !conn) return
+    if (!e || e.isDestroyed || !conn || goneRef.current) return
     saveSnapshot(pageId, takeSnapshot(e.view.dom, conn.ydoc.getText('title').toString()))
   }
   saveRef.current = saveSnap
@@ -388,19 +421,13 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
   )
   // 要在下面的提前 return 之前算好：上面的 effect 也用它。放在后面的话，页面已经显示“不存在”、
   // 之后连接才同步好（ready 变了）时 effect 读到还没初始化的变量，整个网页崩成白屏
-  const editable = canWrite && status !== 'denied'
+  // 服务器给了这一页上我的角色就按它（docs/m5-contract.md §1.6）：查看者被授了 editor 也能改，编辑者被限成只能看就不能改
+  const writeByRole = nodeRole ? nodeRole === 'editor' || nodeRole === 'full' : canWrite
+  const editable = writeByRole && status !== 'denied'
+  // @ 候选：看不到这一页的人标出来（§1.4、§1.6）
+  const candidates = useMentionAccess(isRow && page?.parent_id ? page.parent_id : pageId, store, me, people.candidates)
 
-  if (notFound)
-    return (
-      <div className="page">
-        <div className="page-missing">
-          <p>{t('pageNotFound')}</p>
-          <button className="btn" onClick={() => navigate('/')}>
-            {t('backHome')}
-          </button>
-        </div>
-      </div>
-    )
+  if (notFound) return <NoAccess />
 
   return (
     <div className="page">
@@ -414,7 +441,7 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
         <div className="topbar-right">
           {conn && <Presence provider={conn.provider} />}
           <StatusPill status={status} readOnly={!editable} />
-          <ShareButton pageId={pageId} canWrite={editable} />
+          <ShareButton pageId={pageId} canWrite={editable} store={store} me={me} />
           <button
             className={'topbar-btn topbar-icon' + (hist ? ' is-on' : '')}
             onClick={() => {
@@ -558,7 +585,7 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
           setActive={setActive}
           draft={draft}
           setDraft={setDraft}
-          candidates={people.candidates}
+          candidates={candidates}
           nameOf={people.nameOf}
           canWrite={editable}
           docVersion={0}

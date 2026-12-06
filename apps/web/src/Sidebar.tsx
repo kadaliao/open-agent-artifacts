@@ -1,4 +1,5 @@
 // 侧栏：页面树。新建、重命名、拖动排序和移进别的页面、删除；别人（或 Agent）改了会通过 SSE 实时更新。
+// 访问控制（docs/m5-contract.md §1.6）：受限的节点标题旁一个小锁；上级看不到、自己能看到的节点（orphan）放在“共享给我”下面。
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Me, type Page } from './api'
 import { ArtifactIcon, Logo, SidebarIcon, UploadIcon } from './icons'
@@ -8,6 +9,7 @@ import { importAndOpen, importErrorText } from './docs/importDoc'
 import { NewMenu } from './types/NewMenu'
 import { useLocale } from './i18n'
 import { t } from './strings'
+import { canWriteNode, isRestricted, splitShared } from './access/model'
 
 type Zone = 'before' | 'inside' | 'after'
 const EXPANDED_KEY = 'oad:expanded'
@@ -26,6 +28,7 @@ interface Props {
 export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogout, onLogout, onCollapse }: Props) {
   const pages = usePages(store)
   const tree = useMemo(() => buildTree(pages), [pages])
+  const { main, shared } = useMemo(() => splitShared(tree), [tree])
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(storageGet<string[]>(EXPANDED_KEY) ?? []))
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
@@ -133,6 +136,15 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
     move(dragged, { parent_id: parent, after: i > 0 ? sibs[i - 1].id : null })
   }
 
+  const renameDone = async (id: string, title: string) => {
+    setRenaming(null)
+    const p = store.pages.get(id)
+    if (!p || p.title === title) return
+    store.upsert({ ...p, title })
+    const r = await api.patchPage(id, { title }).catch(() => null)
+    if (r) store.upsert(r)
+  }
+
   const theme = useTheme()
   const nextTheme = () => {
     const order: Theme[] = ['system', 'light', 'dark']
@@ -226,10 +238,10 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
 
       <div className="side-label">{t('pages')}</div>
       <nav className="tree" aria-label={t('pages')} onDragEnd={() => setDrag(null)}>
-        {tree.length === 0 ? (
+        {main.length === 0 ? (
           <div className="tree-empty">{t('noPages')}</div>
         ) : (
-          tree.map((n) => (
+          main.map((n) => (
             <TreeItem
               key={n.page.id}
               node={n}
@@ -243,18 +255,35 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
               onCreate={create}
               onMenu={(id, x, y) => setMenu({ id, x, y })}
               onRename={setRenaming}
-              onRenameDone={async (id, title) => {
-                setRenaming(null)
-                const p = store.pages.get(id)
-                if (!p || p.title === title) return
-                store.upsert({ ...p, title })
-                const r = await api.patchPage(id, { title }).catch(() => null)
-                if (r) store.upsert(r)
-              }}
+              onRenameDone={renameDone}
               setDrag={setDrag}
               onDrop={onDrop}
             />
           ))
+        )}
+        {shared.length > 0 && (
+          <div className="tree-section" role="group" aria-label={t('sharedWithMe')} data-section="shared">
+            <div className="side-label tree-section-label">{t('sharedWithMe')}</div>
+            {shared.map((n) => (
+              <TreeItem
+                key={n.page.id}
+                node={n}
+                depth={0}
+                currentId={currentId}
+                expanded={expanded}
+                renaming={renaming}
+                drag={drag}
+                canWrite={canWrite}
+                onToggle={toggle}
+                onCreate={create}
+                onMenu={(id, x, y) => setMenu({ id, x, y })}
+                onRename={setRenaming}
+                onRenameDone={renameDone}
+                setDrag={setDrag}
+                onDrop={onDrop}
+              />
+            ))}
+          </div>
         )}
       </nav>
 
@@ -408,6 +437,9 @@ const TreeItem = memo(function TreeItem(p: ItemProps) {
   const active = p.currentId === page.id
   const row = useRef<HTMLDivElement>(null)
   const over = p.drag && p.drag.over === page.id && p.drag.id !== page.id ? p.drag.zone : null
+  // 这个节点上我的角色（服务器给了 my_role 就按它）
+  const write = canWriteNode(page, p.canWrite)
+  const access = (page as { access?: string }).access
 
   const zoneAt = (y: number): Zone => {
     const r = row.current!.getBoundingClientRect()
@@ -422,7 +454,7 @@ const TreeItem = memo(function TreeItem(p: ItemProps) {
         className={'tree-row' + (active ? ' is-active' : '') + (over ? ' drop-' + over : '') + (p.drag?.id === page.id ? ' is-dragging' : '')}
         style={{ paddingLeft: 8 + p.depth * 16 }}
         data-page-id={page.id}
-        draggable={p.canWrite && p.renaming !== page.id}
+        draggable={write && p.renaming !== page.id}
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = 'move'
           e.dataTransfer.setData('text/x-oad-page', page.id)
@@ -441,9 +473,9 @@ const TreeItem = memo(function TreeItem(p: ItemProps) {
           p.setDrag(null)
         }}
         onClick={() => navigate(pagePath(page.id))}
-        onDoubleClick={() => p.canWrite && p.onRename(page.id)}
+        onDoubleClick={() => write && p.onRename(page.id)}
         onContextMenu={(e) => {
-          if (!p.canWrite) return
+          if (!write) return
           e.preventDefault()
           p.onMenu(page.id, e.clientX, e.clientY)
         }}
@@ -468,7 +500,12 @@ const TreeItem = memo(function TreeItem(p: ItemProps) {
         ) : (
           <span className={'tree-title' + (page.title ? '' : ' is-untitled')}>{page.title || t('untitled')}</span>
         )}
-        {p.canWrite && (
+        {isRestricted(page) && (
+          <span className="tree-lock" role="img" aria-label={access === 'none' ? t('lockedNone') : t('lockedView')} title={access === 'none' ? t('lockedNone') : t('lockedView')}>
+            <LockIcon />
+          </span>
+        )}
+        {write && (
           <span className="tree-actions" onClick={(e) => e.stopPropagation()}>
             <button
               className="tree-act"
@@ -520,6 +557,15 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (v: string)
         if (e.key === 'Escape') finish(initial)
       }}
     />
+  )
+}
+
+function LockIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden>
+      <path d="M5 7V5.2a3 3 0 0 1 6 0V7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <rect x="3" y="7" width="10" height="7" rx="1.7" fill="currentColor" />
+    </svg>
   )
 }
 

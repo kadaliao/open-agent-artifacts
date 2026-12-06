@@ -1,16 +1,45 @@
-// 分享：生成只读的公开链接（可带子页面、可让搜索引擎收录），复制、打开、停止分享。挂在顶栏“分享”按钮下面。
+// 分享：上面是谁能访问（docs/m5-contract.md §1.6，access/AccessPanel.tsx），下面照旧是公开链接（只读，可带子页面、
+// 可让搜索引擎收录），复制、打开、停止分享。挂在顶栏“分享”按钮下面。
 // 作品（artifact）也用它：没有“包括子页面”（服务器忽略），说明文字换成作品的。
+// 键盘：打开时焦点进对话框，Tab 在里面转，Esc 关掉，焦点回到“分享”按钮。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, type Share } from '../api'
+import { AccessPanel } from '../access/AccessPanel'
+import type { AccessInfo } from '../access/model'
+import { api, type Me, type Share } from '../api'
 import { useLocale } from '../i18n'
 import { copyText } from '../lib'
+import type { PageStore } from '../store'
 import { t } from '../strings'
+
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
 const abs = (u: string) => (u.startsWith('http') ? u : location.origin + u)
 
-export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { pageId: string; canWrite: boolean; anchor: DOMRect | null; onClose: () => void; artifact?: boolean }) {
+export function ShareDialog({
+  pageId,
+  canWrite,
+  anchor,
+  onClose,
+  artifact,
+  store,
+  me,
+  returnFocus,
+}: {
+  pageId: string
+  canWrite: boolean
+  anchor: DOMRect | null
+  onClose: () => void
+  artifact?: boolean
+  store: PageStore
+  me: Me
+  /** 关掉以后焦点回到哪（“分享”按钮）；不给就回到打开前的焦点 */
+  returnFocus?: HTMLElement | null
+}) {
   useLocale()
+  // 公开链接要完全控制（§1.1）：服务器给了访问设置就按 can_manage，老服务器按能不能写
+  const [access, setAccess] = useState<AccessInfo | null>(null)
+  const canPublish = access ? access.can_manage : canWrite
   const [share, setShare] = useState<Share | null | undefined>(undefined)
   const [opts, setOpts] = useState({ include_children: false, indexable: false })
   const [busy, setBusy] = useState(false)
@@ -34,9 +63,18 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { p
   useLayoutEffect(() => {
     if (anchor) setPos({ top: anchor.bottom + 6, right: Math.max(8, window.innerWidth - anchor.right) })
   }, [anchor])
+  // 焦点：打开时进对话框，关掉时回去
+  useEffect(() => {
+    const back = returnFocus ?? (document.activeElement as HTMLElement | null)
+    box.current?.focus({ preventScroll: true })
+    return () => {
+      if (back && document.contains(back)) back.focus({ preventScroll: true })
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const down = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && onClose()
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    // 里面的输入框先处理了 Esc（收起搜索结果）就不关
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && onClose()
     const id = setTimeout(() => document.addEventListener('mousedown', down))
     document.addEventListener('keydown', key)
     return () => {
@@ -45,6 +83,22 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { p
       document.removeEventListener('keydown', key)
     }
   }, [onClose])
+  // Tab 在对话框里转圈
+  const trap = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !box.current) return
+    const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null)
+    if (!els.length) return
+    const first = els[0]
+    const last = els[els.length - 1]
+    const at = document.activeElement
+    if (e.shiftKey && (at === first || at === box.current)) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && at === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
 
   const publish = async (o = opts) => {
     setBusy(true)
@@ -84,7 +138,9 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { p
   }
 
   return createPortal(
-    <div ref={box} className="share-pop" role="dialog" aria-label={t('shareTitle')} style={{ top: pos.top, right: pos.right }}>
+    <div ref={box} className="share-pop" role="dialog" aria-label={t('shareDialog')} tabIndex={-1} onKeyDown={trap} style={{ top: pos.top, right: pos.right, maxHeight: `calc(100vh - ${pos.top + 12}px)` }}>
+      <AccessPanel pageId={pageId} store={store} me={me} onInfo={setAccess} />
+      <div className="share-public">
       <div className="share-head">
         <span className={'share-globe' + (share ? ' is-on' : '')} aria-hidden>
           <svg viewBox="0 0 24 24" width="18" height="18">
@@ -106,7 +162,7 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { p
           </button>
         </div>
       ) : (
-        canWrite && (
+        canPublish && (
           <button className="btn btn-primary btn-block" disabled={busy} onClick={() => publish()}>
             {artifact ? t('artSharePublish') : t('sharePublish')}
           </button>
@@ -115,19 +171,19 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { p
       {!artifact && (
         <label className="share-opt">
           <span>{t('shareIncludeChildren')}</span>
-          <input type="checkbox" className="share-switch" checked={opts.include_children} disabled={!canWrite || busy} onChange={() => toggle('include_children')} />
+          <input type="checkbox" className="share-switch" checked={opts.include_children} disabled={!canPublish || busy} onChange={() => toggle('include_children')} />
         </label>
       )}
       <label className="share-opt">
         <span>{t('shareIndexable')}</span>
-        <input type="checkbox" className="share-switch" checked={opts.indexable} disabled={!canWrite || busy} onChange={() => toggle('indexable')} />
+        <input type="checkbox" className="share-switch" checked={opts.indexable} disabled={!canPublish || busy} onChange={() => toggle('indexable')} />
       </label>
       {share && (
         <div className="share-foot">
           <a className="link-btn" href={abs(share.url)} target="_blank" rel="noreferrer">
             {t('shareOpen')} ↗
           </a>
-          {canWrite && (
+          {canPublish && (
             <button className="link-btn is-danger" disabled={busy} onClick={revoke}>
               {t('shareRevoke')}
             </button>
@@ -139,6 +195,7 @@ export function ShareDialog({ pageId, canWrite, anchor, onClose, artifact }: { p
           {error}
         </div>
       )}
+      </div>
     </div>,
     document.body,
   )

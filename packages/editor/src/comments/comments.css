@@ -315,6 +315,39 @@
   white-space: nowrap;
   min-width: 0;
 }
+.oad-mention-noaccess {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 4px;
+  color: var(--oad-warning);
+  background: var(--oad-warning-bg);
+  white-space: nowrap;
+}
+/* 提到了看不到这一页的人：输入框下面一行提示 */
+.oad-mention-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  color: var(--oad-warning);
+  background: var(--oad-warning-bg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.oad-mention-warn::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 7V5a3.5 3.5 0 0 1 7 0v2' fill='none' stroke='black' stroke-width='1.6'/%3E%3Crect x='2.75' y='7' width='10.5' height='7.5' rx='1.6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 7V5a3.5 3.5 0 0 1 7 0v2' fill='none' stroke='black' stroke-width='1.6'/%3E%3Crect x='2.75' y='7' width='10.5' height='7.5' rx='1.6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .oad-mention-empty {
   padding: 8px 10px;
   color: var(--oad-fg-3);

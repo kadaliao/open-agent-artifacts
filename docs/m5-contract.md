@@ -477,3 +477,56 @@ HTTP（新加的都进 OpenAPI）：
 - 存储 trait 末尾（`// M5 审计和设置`）：`add_audit`、`audit`、`purge_audit`、`setting`、`put_setting`、`link_external_id`、`sync_external_groups`。
 - 迁移 012 全部写成 IF NOT EXISTS：tests/artifacts.rs 的 `migration_backfills_state_creator` 把 user_version 退回 8 再升级，011、012 会重跑一遍，A 的 011 也要能重跑。sqlite.rs、pg.rs 里 012 前面留了一行注释，011 插在那里。SQLite 的语句缓存从 360 调到 400。**改了原来的一个测试**：oad-core/tests/storage_pg.rs 的 `migrate_users_pages` 断言迁移个数，10 改成 11，A 的 011 合进来以后要改成 12。
 - 新接口（`oidc_start`、`oidc_callback`、`list_audit`、`audit_csv`、`get_ws_settings`、`patch_ws_settings`）先放在 `sdks/operations.json` 的 skip 里（“M5 合并时登记”）。
+
+### C-web
+
+网页按本约定的接口写，服务器（A、B）还没合进来，用 `apps/web/e2e-mock/access-mock.ts` 照下面的形状模拟，用例在 `apps/web/e2e-mock/m5.spec.ts`。合并时请 A、B 对一下这些假设，对不上的以服务器为准，告诉合并的人改网页。
+
+**访问设置（§1）**
+
+- `GET /pages/{id}/access`：继承时 `general`、`grants` 给的是访问根的设置，`root` 是访问根的 id（一直到顶都没有就是 `null`）。网页显示“继承自‘‹访问根的标题›’”；访问根不在自己的页面列表里（看不到）时显示“继承自上级页面”，`root` 为 `null` 时显示“用工作区的默认设置”。
+- `PUT` 的 `grants` 里，agent 用 `type: 'user'`，和 `GET` 回来的一样（`type: 'user'` 加 `kind: 'agent'`）。§1.1 写的是 `'user' | 'agent' | 'group'`，请 A 两种都收。网页读的时候 `type: 'agent'` 也认。
+- `PUT` 回完整的访问设置（和 `GET` 一样）；回的不是（没有 `general`），网页再 `GET` 一次。
+- `GET` 回 404 / 405 时当成老服务器，分享对话框里不显示“谁能访问”，公开链接照旧。
+- 回应里不认识的值，显示时按最严的算：`general` 当 `none`，角色当 `viewer`，`can_manage` 只认 `true`。权限由服务器管，这只影响显示。
+- `400 would_lock_out` 显示固定的一句话，不显示服务器的 message。
+- 一页能不能改：有 `my_role` 就按它（`editor`、`full` 能改），没有就按工作区角色。编辑器只读、侧栏的拖动、改名、右键菜单都按它。
+- 公开链接的按钮：`can_manage` 为真才显示（建链接要 full）；没有访问接口时照旧按“能写”。
+
+**收回权限（§1.2）**
+
+- 同步 WebSocket 的 4404：y-websocket 3.1 对 4400–4499 本来就不重连，`packages/client` 没改。网页收到后再 `GET /pages/{id}` 确认一次（是作品、数据库就不算），然后显示“这一页不存在，或你已没有权限”，并清掉这一页的本地快照、IndexedDB 里的离线副本、“最近打开”、侧栏里的这一项。
+- room 的 4404：`packages/artifact-runtime` 的 `openRoom` 现在不管关闭码都重连。网页这边给 `createHttpAdapter` 传了一个 WebSocket 子类，收到 4404 就把作品页换成“没有权限”并卸掉宿主，重连随之停止。**请 D** 在 `openRoom` 里对 4400–4499 不重连（和 y-websocket 一样），嵌入的 `<oaa-artifact>` 也需要。
+- SSE `resync`：网页重新拉页面列表（原来就这样），开着的页面、作品、数据库再 `GET` 一次，404 就显示没有权限。
+
+**提到时的提示（§1.6）**
+
+- 只在页面的 `access` 是 `none` 时才算（`workspace`、`view` 时成员都看得到）。用到 `GET /pages/{id}/access`、成员表、agent 列表、单子上每个组的 `GET /groups/{id}`。读不到组成员时不提示。所有者、管理员总是看得到；不在成员表里的人当看不到。这只是提示，通知要由服务器按权限过滤。
+
+**用户组（§2）**
+
+- 列表回 `{ "groups": [...] }`（也认数组和 `items`），每项是 `{ id, name, about, external, members: <人数> }`；`GET /groups/{id}` 的 `members` 是数组 `[{ id, name, kind: 'user'|'agent', email?, avatar? }]`。
+- 说明的字段名用 `about`（和 agent 的一样），读的时候也认 `description`。`external` 是对应的 SSO 组名，没有就是 `null`。
+- `POST` 的请求体是 `{ name, about?, external? }`；`PATCH` 收 `name`、`about`、`external`（`null` 表示清掉）。重名回 409（code 是 `name_taken` 或 `conflict`），网页显示“已经有叫这个名字的组了”。
+- 加减成员、删组以后 SSE 发 `resync`（有人的访问权限可能变了）。
+- 审计动作名：`group.created`、`group.updated`、`group.deleted`、`group.member_added`、`group.member_removed`（§4 写的是 `group.*`）。
+
+**审计日志（§4）**
+
+- 回应是 `{ "items": [...], "next_cursor": "…" | null }`（也认 `next_before`、`next`）。没给游标时，这一页满了（`limit` 条）就拿最后一条的 id 当下一页的 `before`。网页一页要 50 条。
+- 筛选：`action` 完全匹配；`actor` 是人或 agent 的 id；`target` 是 `target_id`。
+- CSV：网页用 fetch 带登录取回来再存（出错时能显示一句话），文件名取 `Content-Disposition`。
+- 每条的字段照迁移 012。`detail` 是 JSON 对象（是字符串也会解析）。网页拿来写摘要的：`auth.login` 的 `method`（`password` / `oidc`）、`auth.login_failed` 的 `email_hash`、`member.role_changed` 的 `from` / `to`、`access.changed` 的 `before` / `after`（`{ "inherit": true }` 或 `{ general, grants }`）、`settings.changed` 的 `fields`。别的点“详情”看原样。
+
+**工作区设置（§5）**
+
+- `PATCH` 只发改了的那一块。回完整的设置（和 `GET` 一样），回的不是就再 `GET` 一次。
+- `sample.base_url`、`sample.model` 是空字符串时表示用环境变量；`api_key: ""` 表示清掉；`rate` 只读。
+- CSP 白名单网页先按 §5 的规则查一遍格式，服务器仍要查，出错回 400，网页显示服务器的 message。
+- `types_install` 只在这里改。“设置 → 类型”的安装、卸载按钮还是只给管理员看，真正能不能装由服务器按这个设置判断。
+
+**SSO 登录（§3）**
+
+- 按钮链到 `/api/v1/auth/oidc/start?next=<本站相对路径>`；以 `/login` 开头的 `next` 换成 `/`。
+- 回调失败时跳到 `/login?error=<code>`。网页认这些码：`state_mismatch`、`invalid_state`、`expired`、`state_expired`、`domain_not_allowed`、`email_not_verified`、`provider_error`、`access_denied`、`invalid_token`、`nonce_mismatch`、`not_invited`、`signup_closed`、`account_disabled`、`oidc_not_configured`。别的码显示通用的一句话，不显示提供方的原始报错。显示后从地址栏去掉。
+- `only` 为真时登录页只有 SSO 按钮和一个“用密码登录”的小链接，链到 `/login?password=1`。
