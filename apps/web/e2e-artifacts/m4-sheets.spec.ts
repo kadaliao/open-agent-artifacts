@@ -5,7 +5,7 @@
 //    从 Excel / Google 表格粘贴（TSV + HTML 表格）、复制出 TSV；出新版本，agent 读到改动，文件仍合格式。
 // 3. 两个人（两个浏览器）同时改不同的格子：两边都留下；对方的选区带名字显示出来，对方改的格子闪一下。
 // 4. 只读成员：没有编辑入口，能看、能导出 CSV / XLSX；导出的 XLSX 用 zip 读出 XML 检查公式、缓存值、样式、冻结、列宽。
-import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type Download, type FrameLocator, type Page } from '@playwright/test'
+import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type Download, type FrameLocator, type Locator, type Page } from '@playwright/test'
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -116,6 +116,13 @@ function unzipStore(buf: Buffer): Record<string, string> {
 const bytesOf = async (d: Download) => readFileSync((await d.path())!)
 
 /** 1 万个数 + 2000 个公式 */
+/** 元素的位置；页面刚好重画（元素被换掉）时 boundingBox 会是 null，等它稳定下来 */
+async function box(loc: Locator) {
+  let b: Awaited<ReturnType<Locator['boundingBox']>> = null
+  await expect.poll(async () => (b = await loc.boundingBox())).not.toBeNull()
+  return b!
+}
+
 function bigWorkbook() {
   const cells: Record<string, any> = {}
   cells.A1 = { v: 'id', s: { bold: true } }
@@ -308,8 +315,8 @@ test.describe.serial('M4 表格验收', () => {
     await expect(cell(f, 'E2')).toHaveText('288')
     await pick(f, 'E2')
     const handle = f.locator('.ov-active .g-o-handle, .ov-active.g-o-handle').first()
-    const hb = (await handle.boundingBox())!
-    const target = (await cell(f, 'A7').boundingBox())!
+    const hb = await box(handle)
+    const target = await box(cell(f, 'A7'))
     await page.mouse.move(hb.x + hb.width - 2, hb.y + hb.height - 2)
     await page.mouse.down()
     await page.mouse.move(hb.x + hb.width - 2, target.y + target.height / 2, { steps: 6 })
@@ -524,8 +531,9 @@ test.describe.serial('M4 表格验收', () => {
     await f.locator('.tab-input').press('Enter')
     // 新表加在当前表后面（和 Excel 一样）
     await expect(f.locator('.tab')).toHaveText(['Summary', '计划', 'Items'])
-    const from = (await f.locator('.tab', { hasText: '计划' }).boundingBox())!
-    const to = (await f.locator('.tab', { hasText: 'Summary' }).boundingBox())!
+    await expect(f.locator('.k-status')).toHaveText(/已保存/, { timeout: 10_000 })
+    const from = await box(f.locator('.tab', { hasText: '计划' }))
+    const to = await box(f.locator('.tab', { hasText: 'Summary' }))
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
     await page.mouse.down()
     await page.mouse.move(to.x + 4, to.y + to.height / 2, { steps: 8 })
@@ -556,12 +564,12 @@ test.describe.serial('M4 表格验收', () => {
     await f.locator('[data-cmd="merge"]').click()
     await expect(cell(f, 'A6')).toHaveClass(/g-merged/)
     await expect(f.locator('[data-cmd="merge"]')).toHaveAttribute('aria-pressed', 'true')
-    const a1 = (await cell(f, 'A1').boundingBox())!
+    const a1 = await box(cell(f, 'A1'))
     await page.mouse.move(a1.x + a1.width, a1.y - 13)
     await page.mouse.down()
     await page.mouse.move(a1.x + a1.width + 60, a1.y - 13, { steps: 5 })
     await page.mouse.up()
-    await expect.poll(async () => Math.round((await cell(f, 'A1').boundingBox())!.width)).toBeGreaterThan(Math.round(a1.width) + 50)
+    await expect.poll(async () => Math.round((await cell(f, 'A1').boundingBox())?.width ?? 0)).toBeGreaterThan(Math.round(a1.width) + 50)
 
     await expect(f.locator('.k-status')).toHaveText(/已保存/, { timeout: 10_000 })
     const { wb } = await readWorkbook(ex)

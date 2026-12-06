@@ -1984,14 +1984,16 @@ function paintSide() {
 // ---------- 工作表标签 ----------
 
 let tabDrag = null
+let tabRenaming = false
 let tabsDirty = false
 function renderTabs() {
   if (!tabsEl) return
-  // 正在拖标签：先不重画（不然拖着的元素被换掉），放手后补画
-  if (tabDrag?.moved) {
+  // 正在拖标签、正在改表名：先不重画（不然拖着的元素、输入框被换掉），完了再补画
+  if (tabDrag?.moved || tabRenaming) {
     tabsDirty = true
     return
   }
+  tabsDirty = false
   const ro = !editable()
   const list = h('div', { class: 'tab-list', role: 'tablist' })
   const peerBy = new Map()
@@ -2097,6 +2099,7 @@ function tabMenu(at, id) {
 function renameTab(tab, id) {
   if (!tab) return
   const sh = sheetById(doc.data, id)
+  if (!sh || tabRenaming) return
   const input = h('input', { class: 'tab-input', value: sh.name, maxlength: '31', spellcheck: 'false', 'aria-label': tt('rename') })
   const nameEl = tab.querySelector('.tab-name')
   nameEl.replaceWith(input)
@@ -2104,9 +2107,11 @@ function renameTab(tab, id) {
   input.focus()
   input.select()
   let done = false
+  tabRenaming = true
   const finish = (save) => {
     if (done) return
     done = true
+    tabRenaming = false
     const v = input.value.trim()
     if (save && v !== sh.name) {
       const bad = validSheetName(doc.data, v, id)
