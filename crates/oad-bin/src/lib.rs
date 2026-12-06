@@ -186,6 +186,10 @@ struct Setup {
     artifacts: oad_core::artifacts::Limits,
     /// 作品 `sample` 能力用的模型（`OAD_LLM_*`，没配是 None）
     sample: Option<oad_core::sample::SampleConfig>,
+    /// OIDC 登录（`OAD_OIDC_*`，没配是 None）
+    oidc: Option<oad_core::oidc::OidcConfig>,
+    /// 审计日志留几天（`OAD_AUDIT_DAYS`，0 = 一直留着）
+    audit_days: u32,
 }
 
 /// 建一套服务：存储、文件、Core；本地登录时按 OAD_ADMIN_* 建管理员。
@@ -214,6 +218,11 @@ async fn build_core(
     .map_err(|e| e.to_string())?;
     core.artifacts.set_limits(setup.artifacts);
     core.artifacts.sample.configure(setup.sample.clone());
+    core.set_audit_days(setup.audit_days);
+    if setup.oidc.is_some() {
+        core.set_oidc(setup.oidc.clone())
+            .map_err(|e| e.to_string())?;
+    }
     if matches!(setup.auth, AuthConfig::Local) {
         match (env.get("OAD_ADMIN_EMAIL"), env.get("OAD_ADMIN_PASSWORD")) {
             (Some(email), Some(pw)) => {
@@ -340,6 +349,43 @@ fn llm_config(env: &Env) -> Result<Option<oad_core::sample::SampleConfig>, Strin
     cfg.rate = env
         .num::<u32>("OAD_LLM_RATE", 20, "正整数（每人每分钟多少次）")?
         .max(1);
+    Ok(Some(cfg))
+}
+
+/// OIDC 登录：`OAD_OIDC_ISSUER` 和 `OAD_OIDC_CLIENT_ID` 一起设才开（docs/m5-contract.md §3）。报错信息里不带密钥。
+fn oidc_config(env: &Env) -> Result<Option<oad_core::oidc::OidcConfig>, String> {
+    let (issuer, client_id) = match (env.get("OAD_OIDC_ISSUER"), env.get("OAD_OIDC_CLIENT_ID")) {
+        (None, None) => return Ok(None),
+        (Some(i), Some(c)) => (i, c),
+        _ => return Err("OAD_OIDC_ISSUER 和 OAD_OIDC_CLIENT_ID 要一起设".into()),
+    };
+    let mut cfg = oad_core::oidc::OidcConfig::new(&issuer, &client_id);
+    cfg.client_secret = env.get("OAD_OIDC_CLIENT_SECRET");
+    if let Some(s) = env.get("OAD_OIDC_SCOPES") {
+        cfg.scopes = s;
+    }
+    if let Some(l) = env.get("OAD_OIDC_LABEL") {
+        cfg.label = l.trim().to_string();
+    }
+    cfg.allowed_domains = env
+        .list("OAD_OIDC_ALLOWED_DOMAINS")
+        .into_iter()
+        .map(|d| d.trim_start_matches('@').to_ascii_lowercase())
+        .collect();
+    cfg.default_role = match env.get("OAD_OIDC_DEFAULT_ROLE").as_deref().map(str::trim) {
+        None => Some(oad_core::Role::Editor),
+        Some("none") => None,
+        Some(r) => match oad_core::Role::parse(r) {
+            Some(oad_core::Role::Owner) | None => {
+                return Err("OAD_OIDC_DEFAULT_ROLE 要是 admin、editor、viewer 或 none".into());
+            }
+            some => some,
+        },
+    };
+    cfg.groups_claim = env
+        .get("OAD_OIDC_GROUPS_CLAIM")
+        .map(|c| c.trim().to_string());
+    cfg.only = env.flag("OAD_OIDC_ONLY");
     Ok(Some(cfg))
 }
 
@@ -474,6 +520,8 @@ pub async fn start(env: &Env) -> Result<Running, String> {
         },
         artifacts: artifact_limits(env)?,
         sample: llm_config(env)?,
+        oidc: oidc_config(env)?,
+        audit_days: env.num::<u32>("OAD_AUDIT_DAYS", 365, "整数（天，0 = 一直留着）")?,
     };
     // 单租户：一套；多租户：用到哪个租户建哪个，数据在 <数据目录>/tenants/<租户>/
     let cores: Arc<std::sync::Mutex<Vec<Arc<Core>>>> = Arc::default();

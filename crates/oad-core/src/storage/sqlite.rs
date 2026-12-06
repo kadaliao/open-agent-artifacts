@@ -20,10 +20,11 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/009_state_creator.sql"),
     include_str!("migrations/010_artifact_types.sql"),
     include_str!("migrations/011_access.sql"),
+    include_str!("migrations/012_audit.sql"),
 ];
 const READERS: usize = 4;
 /// 每条连接缓存的语句数（所有 SQL 都走缓存，够放下全部）。
-const STMT_CACHE: usize = 400;
+const STMT_CACHE: usize = 480;
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 

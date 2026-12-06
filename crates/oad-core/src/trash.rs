@@ -105,6 +105,14 @@ impl Core {
         if back.first().is_some_and(|p| p.parent_id != root.parent_id) {
             self.access.bump(&root.workspace_id, true);
         }
+        if root.kind != "row" {
+            self.audit(
+                crate::audit::Entry::new(&root.workspace_id, "page.restored")
+                    .by(who)
+                    .page(&root)
+                    .detail(serde_json::json!({ "count": back.len() })),
+            );
+        }
         for p in back.iter().filter(|p| p.kind != "row") {
             self.events.page(EventKind::Created, p.clone());
         }
@@ -131,7 +139,15 @@ impl Core {
     /// 彻底删。
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
         let p = self.trashed(id, who).await?;
-        self.purge(&p).await
+        self.purge(&p).await?;
+        if p.kind != "row" {
+            self.audit(
+                crate::audit::Entry::new(&p.workspace_id, "page.purged")
+                    .by(who)
+                    .page(&p),
+            );
+        }
+        Ok(())
     }
 
     async fn purge(&self, p: &Page) -> Result<()> {
@@ -173,6 +189,13 @@ impl Core {
                 && p.deleted_at.is_some()
             {
                 self.purge(&p).await?;
+                if p.kind != "row" {
+                    self.audit(
+                        crate::audit::Entry::new(&p.workspace_id, "page.purged")
+                            .page(&p)
+                            .detail(serde_json::json!({ "auto": true, "days": days })),
+                    );
+                }
                 n += 1;
             }
         }

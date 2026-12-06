@@ -5,6 +5,7 @@ pub mod access;
 pub mod agents;
 pub mod artifact_db;
 pub mod artifacts;
+pub mod audit;
 pub mod auth;
 pub mod blob;
 pub mod comments;
@@ -27,6 +28,7 @@ pub mod mem;
 pub mod members;
 pub mod model;
 pub mod notify;
+pub mod oidc;
 pub mod position;
 pub mod s3;
 pub mod sample;
@@ -42,6 +44,7 @@ pub mod tree;
 pub mod types;
 pub mod tz;
 pub mod unfurl;
+pub mod wsettings;
 
 pub use auth::{AuthMode, AuthProvider, AuthRequest};
 pub use blob::{BlobStore, FsBlobs, MemBlobs};
@@ -182,6 +185,12 @@ pub struct Core {
     pub types: types::Types,
     /// 访问控制的索引和代次，见 [`access`]。
     pub access: access::AccessHub,
+    /// M5：审计日志的写入队列，见 [`audit`]。
+    pub audit_log: audit::AuditLog,
+    /// M5：按工作区的管理员设置（缓存），见 [`wsettings`]。
+    pub wsettings: wsettings::WsSettings,
+    /// M5：OIDC 登录（没配是空的），见 [`oidc`]。
+    pub oidc: oidc::OidcSlot,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -299,6 +308,7 @@ impl Core {
             },
         )?;
         hub.set_indexer(index_sink);
+        let storage_for_audit = storage.clone();
         let core = Arc::new(Core {
             search,
             hub,
@@ -318,6 +328,9 @@ impl Core {
             artifacts: Default::default(),
             types: Default::default(),
             access: Default::default(),
+            audit_log: audit::AuditLog::start(storage_for_audit),
+            wsettings: Default::default(),
+            oidc: Default::default(),
         });
         notes.attach(&core);
         tokio::spawn(notes.run(Box::pin(core.on_shutdown())));
@@ -330,6 +343,7 @@ impl Core {
                 }
             });
         }
+        core.spawn_audit_purger();
         Ok(core)
     }
 
@@ -366,16 +380,20 @@ impl Core {
                 Error::Conflict(_) => Error::Conflict(format!("邮箱 {email} 已经注册过")),
                 e => e,
             })?;
-        match role {
+        let role = match role {
             Some(r) => {
                 self.storage
                     .set_member(&self.default_workspace.id, &user.id, r)
-                    .await?
+                    .await?;
+                r
             }
-            None => {
-                join_default(&*self.storage, &self.default_workspace.id, &user.id).await?;
-            }
-        }
+            None => join_default(&*self.storage, &self.default_workspace.id, &user.id).await?,
+        };
+        self.audit(
+            audit::Entry::new(&self.default_workspace.id, "member.joined")
+                .target("user", &user.id, Some(&user.name))
+                .detail(serde_json::json!({ "via": "admin", "role": role.as_str() })),
+        );
         Ok(user)
     }
 
@@ -533,6 +551,13 @@ impl Core {
         self.storage
             .set_deleted_by(vec![id.to_string()], &dbengine::person_ref(who))
             .await?;
+        if page.kind != "row" {
+            self.audit(
+                audit::Entry::new(&page.workspace_id, "page.trashed")
+                    .by(who)
+                    .page(&page),
+            );
+        }
         // 库里的行不在侧栏里，不发 page.deleted；删的是一行就发 db.changed
         for p in gone.iter().filter(|p| p.kind != "row") {
             self.events.page(EventKind::Deleted, p.clone());
@@ -794,6 +819,7 @@ impl Core {
     /// 关机：先通知长连接结束，再把所有打开的页面存好。
     pub async fn shutdown(&self) {
         self.shutdown.send_replace(true);
+        self.audit_flush().await;
         self.hub.shutdown().await;
         // 搜索任务收到同一个停止信号；等它退出、放掉索引的写锁
         self.search.close().await;

@@ -1303,6 +1303,72 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "Member {user_id} is not in this group",
     ),
     ("无权查看", "No access"),
+    // M5 审计、OIDC、工作区设置
+    ("Agent 不能看审计日志", "Agents can't read the audit log"),
+    (
+        "只有管理员能看审计日志",
+        "Only admins can read the audit log",
+    ),
+    (
+        "OIDC 要配 OAD_OIDC_ISSUER 和 OAD_OIDC_CLIENT_ID",
+        "OIDC needs OAD_OIDC_ISSUER and OAD_OIDC_CLIENT_ID",
+    ),
+    (
+        "OAD_OIDC_ISSUER 要是 http(s):// 开头的地址",
+        "OAD_OIDC_ISSUER must start with http(s)://",
+    ),
+    (
+        "OIDC 登录只能和本地登录（OAD_AUTH=local）一起用",
+        "OIDC login only works with local login (OAD_AUTH=local)",
+    ),
+    (
+        "content_csp_sources 里的 {v} 不行：只能是 https://主机[:端口]、https://*.主机，或者 http://localhost[:端口]、http://127.0.0.1[:端口]",
+        "{v} isn't allowed in content_csp_sources: use https://host[:port], https://*.host, http://localhost[:port] or http://127.0.0.1[:port]",
+    ),
+    (
+        "content_csp_sources 最多 {n} 项",
+        "content_csp_sources can have at most {n} items",
+    ),
+    (
+        "sample.rate 要是 1 到 10000 的整数（每人每分钟几次），或者写成 \"30/min\"",
+        "sample.rate must be a whole number from 1 to 10000 (per person per minute), or \"30/min\"",
+    ),
+    (
+        "sample.{f} 不对（最长 {n} 个字，不能有换行之类的控制字符）",
+        "sample.{f} is invalid (at most {n} characters, no line breaks or other control characters)",
+    ),
+    (
+        "sample.base_url 要是 http:// 或 https:// 开头的地址",
+        "sample.base_url must start with http:// or https://",
+    ),
+    (
+        "sample.base_url 要是 http:// 或 https:// 开头的地址（不带用户名、? 和 #）",
+        "sample.base_url must start with http:// or https:// (no user name, ? or #)",
+    ),
+    (
+        "sample.base_url 不允许：{e}",
+        "sample.base_url isn't allowed: {e}",
+    ),
+    (
+        "sample.api_key 里不能有空白",
+        "sample.api_key can't contain spaces",
+    ),
+    (
+        "要用 sample 得有 base_url 和 model（这个工作区填，或者服务器配 OAD_LLM_*）",
+        "sample needs a base_url and a model (set them here, or OAD_LLM_* on the server)",
+    ),
+    (
+        "Agent 不能看、改工作区设置",
+        "Agents can't read or change workspace settings",
+    ),
+    (
+        "只有管理员能看、改工作区设置",
+        "Only admins can read or change workspace settings",
+    ),
+    (
+        "只有编辑者以上能装、卸类型",
+        "Only editors and above can install or uninstall types",
+    ),
 ];
 
 /// oad-db 的话的英文（DbError、公式错误）：oad-db 只出中文，用到它的地方带上这张表翻。

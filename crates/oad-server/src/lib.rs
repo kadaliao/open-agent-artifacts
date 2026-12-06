@@ -3,6 +3,7 @@ mod access;
 mod api;
 mod artifact_db;
 mod artifacts;
+mod audit;
 mod collab;
 mod content;
 mod dbs;
@@ -14,6 +15,7 @@ mod history;
 pub mod i18n;
 mod limit;
 mod members;
+mod oidc;
 pub mod openapi;
 mod room;
 mod sample;
@@ -25,6 +27,7 @@ mod transfer;
 mod trash;
 mod types;
 mod web;
+mod wsettings;
 
 pub use error::ApiError;
 
@@ -122,6 +125,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/embed", embed::routes())
         .nest_service("/mcp", oad_mcp::router(state.core.clone()))
         .fallback(web::serve)
+        .layer(axum::middleware::from_fn(audit::request_meta))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             guard::check,
@@ -153,6 +157,7 @@ pub fn api_router(state: AppState) -> Router {
         .merge(content::top_routes())
         .nest("/embed", embed::routes())
         .nest_service("/mcp", oad_mcp::router(state.core.clone()))
+        .layer(axum::middleware::from_fn(audit::request_meta))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             guard::check,

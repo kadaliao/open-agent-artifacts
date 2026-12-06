@@ -48,11 +48,108 @@ enum WsClaim {
     Full { id: String, role: Option<String> },
 }
 
+#[derive(Default)]
 struct JwksCache {
+    /// 缓存的是哪个地址的
+    url: String,
     set: Option<JwkSet>,
     fetched: Option<Instant>,
     /// 上一次因为不认识的 kid 去取的时候
     forced: Option<Instant>,
+}
+
+/// 取 JWKS 并缓存（JWT 登录和 OIDC 共用）：缓存 10 分钟；遇到不认识的 kid 再取，两次之间至少隔 30 秒。
+#[derive(Default)]
+pub(crate) struct Jwks {
+    cache: Mutex<JwksCache>,
+}
+
+impl Jwks {
+    /// 取（缓存的）JWKS；force 时不管缓存再取一次（但两次之间至少隔 30 秒）。取不到：502。
+    pub(crate) async fn set(
+        &self,
+        http: &reqwest::Client,
+        url: &str,
+        force: bool,
+    ) -> Result<JwkSet> {
+        {
+            let mut c = self.cache.lock().unwrap();
+            if c.url != url {
+                *c = JwksCache {
+                    url: url.to_string(),
+                    ..Default::default()
+                };
+            }
+            let fresh = c.fetched.is_some_and(|t| t.elapsed() < JWKS_TTL);
+            let too_soon = c.forced.is_some_and(|t| t.elapsed() < JWKS_MIN_REFETCH);
+            if let Some(set) = &c.set
+                && (fresh && !force || force && too_soon)
+            {
+                return Ok(set.clone());
+            }
+            if force {
+                c.forced = Some(Instant::now());
+            }
+        }
+        let body = http
+            .get(url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| Error::BadGateway(format!("取 JWKS 失败：{e}")))?
+            .bytes()
+            .await
+            .map_err(|e| Error::BadGateway(format!("取 JWKS 失败：{e}")))?;
+        let set: JwkSet = serde_json::from_slice(&body)
+            .map_err(|e| Error::BadGateway(format!("JWKS 格式不对：{e}")))?;
+        let mut c = self.cache.lock().unwrap();
+        if c.url == url {
+            c.set = Some(set.clone());
+            c.fetched = Some(Instant::now());
+        }
+        Ok(set)
+    }
+
+    /// 验签用的钥匙：按 header 的 kid 找（没有 kid 用第一把），找不到就强制再取一次。
+    /// 钥匙的算法和 header 的对不上（防止拿公钥当 HMAC 密钥）、钥匙读不了：None。
+    pub(crate) async fn key(
+        &self,
+        http: &reqwest::Client,
+        url: &str,
+        header: &jsonwebtoken::Header,
+    ) -> Result<Option<(DecodingKey, Algorithm)>> {
+        for force in [false, true] {
+            let set = self.set(http, url, force).await?;
+            let jwk = match &header.kid {
+                Some(k) => set.find(k),
+                None => set.keys.first(),
+            };
+            let Some(jwk) = jwk else { continue };
+            let alg = match (&jwk.common.key_algorithm, &jwk.algorithm) {
+                (Some(KeyAlgorithm::RS256), _) => Algorithm::RS256,
+                (Some(KeyAlgorithm::RS384), _) => Algorithm::RS384,
+                (Some(KeyAlgorithm::RS512), _) => Algorithm::RS512,
+                (Some(KeyAlgorithm::ES256), _) => Algorithm::ES256,
+                (Some(KeyAlgorithm::ES384), _) => Algorithm::ES384,
+                (Some(KeyAlgorithm::EdDSA), _) => Algorithm::EdDSA,
+                (_, AlgorithmParameters::RSA(_)) => Algorithm::RS256,
+                (_, AlgorithmParameters::EllipticCurve(p)) if p.curve == EllipticCurve::P384 => {
+                    Algorithm::ES384
+                }
+                (_, AlgorithmParameters::EllipticCurve(_)) => Algorithm::ES256,
+                (_, AlgorithmParameters::OctetKeyPair(_)) => Algorithm::EdDSA,
+                _ => return Ok(None),
+            };
+            if alg != header.alg {
+                return Ok(None);
+            }
+            let Ok(key) = DecodingKey::from_jwk(jwk) else {
+                return Ok(None);
+            };
+            return Ok(Some((key, alg)));
+        }
+        Ok(None)
+    }
 }
 
 pub struct JwtAuth {
@@ -60,7 +157,7 @@ pub struct JwtAuth {
     cfg: JwtConfig,
     default_workspace: String,
     http: reqwest::Client,
-    jwks: Mutex<JwksCache>,
+    jwks: Jwks,
 }
 
 impl JwtAuth {
@@ -86,11 +183,7 @@ impl JwtAuth {
             cfg,
             default_workspace,
             http,
-            jwks: Mutex::new(JwksCache {
-                set: None,
-                fetched: None,
-                forced: None,
-            }),
+            jwks: Jwks::default(),
         })
     }
 
@@ -106,40 +199,6 @@ impl JwtAuth {
             None => v.validate_aud = false,
         }
         v
-    }
-
-    /// 取（缓存的）JWKS；force 时不管缓存再取一次（但两次之间至少隔 30 秒）。
-    async fn jwks(&self, force: bool) -> Result<Option<JwkSet>> {
-        let Some(url) = &self.cfg.jwks_url else {
-            return Ok(None);
-        };
-        {
-            let mut c = self.jwks.lock().unwrap();
-            let fresh = c.fetched.is_some_and(|t| t.elapsed() < JWKS_TTL);
-            let too_soon = c.forced.is_some_and(|t| t.elapsed() < JWKS_MIN_REFETCH);
-            if c.set.is_some() && (fresh && !force || force && too_soon) {
-                return Ok(c.set.clone());
-            }
-            if force {
-                c.forced = Some(Instant::now());
-            }
-        }
-        let body = self
-            .http
-            .get(url)
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| Error::BadGateway(format!("取 JWKS 失败：{e}")))?
-            .bytes()
-            .await
-            .map_err(|e| Error::BadGateway(format!("取 JWKS 失败：{e}")))?;
-        let set: JwkSet = serde_json::from_slice(&body)
-            .map_err(|e| Error::BadGateway(format!("JWKS 格式不对：{e}")))?;
-        let mut c = self.jwks.lock().unwrap();
-        c.set = Some(set.clone());
-        c.fetched = Some(Instant::now());
-        Ok(Some(set))
     }
 
     /// 验签、取 claims。签名不对、过期、iss / aud 不对：None。
@@ -160,42 +219,15 @@ impl JwtAuth {
                 .ok()
                 .map(|d| d.claims));
         }
-        for force in [false, true] {
-            let Some(set) = self.jwks(force).await? else {
-                return Ok(None);
-            };
-            let jwk = match &header.kid {
-                Some(k) => set.find(k),
-                None => set.keys.first(),
-            };
-            let Some(jwk) = jwk else { continue };
-            let alg = match (&jwk.common.key_algorithm, &jwk.algorithm) {
-                (Some(KeyAlgorithm::RS256), _) => Algorithm::RS256,
-                (Some(KeyAlgorithm::RS384), _) => Algorithm::RS384,
-                (Some(KeyAlgorithm::RS512), _) => Algorithm::RS512,
-                (Some(KeyAlgorithm::ES256), _) => Algorithm::ES256,
-                (Some(KeyAlgorithm::ES384), _) => Algorithm::ES384,
-                (Some(KeyAlgorithm::EdDSA), _) => Algorithm::EdDSA,
-                (_, AlgorithmParameters::RSA(_)) => Algorithm::RS256,
-                (_, AlgorithmParameters::EllipticCurve(p)) if p.curve == EllipticCurve::P384 => {
-                    Algorithm::ES384
-                }
-                (_, AlgorithmParameters::EllipticCurve(_)) => Algorithm::ES256,
-                (_, AlgorithmParameters::OctetKeyPair(_)) => Algorithm::EdDSA,
-                _ => return Ok(None),
-            };
-            // 签名的算法要和这把钥匙的一致（防止拿公钥当 HMAC 密钥）
-            if alg != header.alg {
-                return Ok(None);
-            }
-            let Ok(key) = DecodingKey::from_jwk(jwk) else {
-                return Ok(None);
-            };
-            return Ok(decode::<Claims>(token, &key, &self.validation(alg))
-                .ok()
-                .map(|d| d.claims));
-        }
-        Ok(None)
+        let Some(url) = self.cfg.jwks_url.as_deref() else {
+            return Ok(None);
+        };
+        let Some((key, alg)) = self.jwks.key(&self.http, url, &header).await? else {
+            return Ok(None);
+        };
+        Ok(decode::<Claims>(token, &key, &self.validation(alg))
+            .ok()
+            .map(|d| d.claims))
     }
 
     /// claims → 用户（第一次见到时建；名字、邮箱跟着变）和成员关系。

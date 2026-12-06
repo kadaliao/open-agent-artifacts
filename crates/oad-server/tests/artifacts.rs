@@ -215,7 +215,8 @@ async fn publish_edit_and_serve() {
     assert_eq!(hv(&h, "x-content-type-options"), "nosniff");
     assert_eq!(hv(&h, "referrer-policy"), "no-referrer");
     assert_eq!(hv(&h, "access-control-allow-origin"), "*");
-    assert_eq!(hv(&h, "cache-control"), "private, max-age=300");
+    // HTML 每次都问（CSP 在响应头里，工作区的白名单改了要马上生效，M5）；别的文件还是 5 分钟
+    assert_eq!(hv(&h, "cache-control"), "private, no-cache");
     // ETag → 304
     let etag = hv(&h, "etag").to_string();
     let (st, _, _) = get_with(c.get(&url).header("if-none-match", &etag)).await;
@@ -1246,6 +1247,7 @@ async fn migration_backfills_state_creator() {
                  ALTER TABLE artifacts DROP COLUMN type_major;
                  ALTER TABLE artifact_versions DROP COLUMN type_version;
                  DROP TABLE group_members; DROP TABLE groups; DROP TABLE node_grants; DROP TABLE node_access;
+                 DROP TABLE audit_log;
                  PRAGMA user_version = 8;",
             )
             .unwrap();
@@ -1261,6 +1263,7 @@ async fn migration_backfills_state_creator() {
                  ALTER TABLE {schema}.artifact_versions DROP COLUMN type_version;
                  DROP TABLE {schema}.group_members; DROP TABLE {schema}.groups;
                  DROP TABLE {schema}.node_grants; DROP TABLE {schema}.node_access;
+                 DROP TABLE {schema}.audit_log;
                  DELETE FROM {schema}.oad_migrations WHERE version >= 9;"
             );
             std::thread::spawn(move || {

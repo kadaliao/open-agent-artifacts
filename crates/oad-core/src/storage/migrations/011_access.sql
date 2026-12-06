@@ -1,6 +1,7 @@
 -- 访问控制和用户组（Open Agent Artifacts M5，见 docs/m5-contract.md §1、§2）。
 -- 节点（页面、数据库、作品）默认继承上级；有自己设置的节点在 node_access 里有一行，完整取代上级的设置。
-CREATE TABLE node_access (
+-- 全部 IF NOT EXISTS：能重跑（测试会把迁移版本退回去再升级）。
+CREATE TABLE IF NOT EXISTS node_access (
     page_id TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
     general TEXT NOT NULL,                     -- workspace | view | none
     updated_by TEXT,
@@ -8,16 +9,16 @@ CREATE TABLE node_access (
 );
 
 -- 授权单子：给人、agent（都存成 user，按 users.kind 区分）或组
-CREATE TABLE node_grants (
+CREATE TABLE IF NOT EXISTS node_grants (
     page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
     principal_type TEXT NOT NULL,              -- user | group
     principal_id TEXT NOT NULL,
     role TEXT NOT NULL,                        -- viewer | editor | full
     PRIMARY KEY (page_id, principal_type, principal_id)
 );
-CREATE INDEX node_grants_principal ON node_grants(principal_type, principal_id);
+CREATE INDEX IF NOT EXISTS node_grants_principal ON node_grants(principal_type, principal_id);
 
-CREATE TABLE groups (
+CREATE TABLE IF NOT EXISTS groups (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
@@ -26,11 +27,11 @@ CREATE TABLE groups (
     created_by TEXT,
     created_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX groups_name ON groups(workspace_id, name);
+CREATE UNIQUE INDEX IF NOT EXISTS groups_name ON groups(workspace_id, name);
 
-CREATE TABLE group_members (
+CREATE TABLE IF NOT EXISTS group_members (
     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     PRIMARY KEY (group_id, user_id)
 );
-CREATE INDEX group_members_user ON group_members(user_id);
+CREATE INDEX IF NOT EXISTS group_members_user ON group_members(user_id);

@@ -31,7 +31,7 @@ pub(crate) struct ExportQ {
 }
 
 /// 对外的地址：`OAD_PUBLIC_URL`，没配就用请求的源。
-fn public_base(s: &AppState, headers: &HeaderMap) -> String {
+pub(crate) fn public_base(s: &AppState, headers: &HeaderMap) -> String {
     if let Some(u) = s.config.public_url.as_deref() {
         return crate::guard::normalize_origin(u);
     }

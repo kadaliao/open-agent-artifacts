@@ -3433,6 +3433,202 @@ impl<E: Engine> Storage for SqlStore<E> {
         })
         .await
     }
+
+    // M5 审计和设置
+    async fn add_audit(&self, rows: Vec<crate::audit::AuditRow>) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            for r in &rows {
+                tx.execute(
+                    "INSERT INTO audit_log (workspace_id, at, actor_id, actor_name, actor_kind, action, target_type, target_id,
+                     target_name, detail, ip, user_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    params![
+                        r.workspace_id,
+                        r.at,
+                        r.actor_id,
+                        r.actor_name,
+                        r.actor_kind,
+                        r.action,
+                        r.target_type,
+                        r.target_id,
+                        r.target_name,
+                        r.detail,
+                        r.ip,
+                        r.user_agent
+                    ],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn audit(
+        &self,
+        workspace_id: &str,
+        q: crate::audit::AuditQuery,
+    ) -> Result<Vec<crate::audit::AuditRow>> {
+        let ws = workspace_id.to_string();
+        self.read(move |c| {
+            // 只拼用到的条件（每种组合一条缓存的语句），翻页走 (workspace_id, id) 的索引
+            let mut sql = String::from(
+                "SELECT id, workspace_id, at, actor_id, actor_name, actor_kind, action, target_type, target_id, target_name,
+                 detail, ip, user_agent FROM audit_log WHERE workspace_id = ?1",
+            );
+            // 前缀 p：p <= action < (p 的最后一个字符加一)，列按字节比较
+            let hi = q
+                .action_prefix
+                .as_deref()
+                .map(|p| {
+                    let mut hi = p.to_string();
+                    if let Some(ch) = hi.pop() {
+                        hi.push(char::from_u32(ch as u32 + 1).unwrap_or(char::MAX));
+                    }
+                    hi
+                })
+                .unwrap_or_default();
+            let mut args: Vec<Value> = vec![Value::Text(&ws)];
+            fn cond<'a>(sql: &mut String, args: &mut Vec<Value<'a>>, op: &str, v: Value<'a>) {
+                args.push(v);
+                sql.push_str(&format!(" AND {op} ?{}", args.len()));
+            }
+            if let Some(b) = q.before {
+                cond(&mut sql, &mut args, "id <", Value::Int(b));
+            }
+            if let Some(a) = &q.action {
+                cond(&mut sql, &mut args, "action =", Value::Text(a));
+            } else if let Some(p) = &q.action_prefix {
+                cond(&mut sql, &mut args, "action >=", Value::Text(p));
+                cond(&mut sql, &mut args, "action <", Value::Text(&hi));
+            }
+            if let Some(a) = &q.actor {
+                cond(&mut sql, &mut args, "actor_id =", Value::Text(a));
+            }
+            if let Some(t) = &q.target {
+                cond(&mut sql, &mut args, "target_id =", Value::Text(t));
+            }
+            args.push(Value::Int(q.limit));
+            sql.push_str(&format!(" ORDER BY id DESC LIMIT ?{}", args.len()));
+            let rows = c.query_map(&sql, &args, |r| {
+                Ok(crate::audit::AuditRow {
+                    id: r.get(0)?,
+                    workspace_id: r.get(1)?,
+                    at: r.get(2)?,
+                    actor_id: r.get(3)?,
+                    actor_name: r.get(4)?,
+                    actor_kind: r.get(5)?,
+                    action: r.get(6)?,
+                    target_type: r.get(7)?,
+                    target_id: r.get(8)?,
+                    target_name: r.get(9)?,
+                    detail: r.get(10)?,
+                    ip: r.get(11)?,
+                    user_agent: r.get(12)?,
+                })
+            })?;
+            Ok(rows)
+        })
+        .await
+    }
+
+    async fn purge_audit(&self, before: i64) -> Result<u64> {
+        self.write(move |c| {
+            Ok(c.execute("DELETE FROM audit_log WHERE at < ?1", params![before])? as u64)
+        })
+        .await
+    }
+
+    async fn setting(&self, key: &str) -> Result<Option<String>> {
+        let k = key.to_string();
+        self.read(move |c| {
+            Ok(c.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![k],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .await
+    }
+
+    async fn put_setting(&self, key: &str, value: Option<String>) -> Result<()> {
+        let k = key.to_string();
+        self.write(move |c| {
+            match value {
+                Some(v) => c.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![k, v],
+                )?,
+                None => c.execute("DELETE FROM settings WHERE key = ?1", params![k])?,
+            };
+            Ok(())
+        })
+        .await
+    }
+
+    async fn link_external_id(&self, user_id: &str, external_id: &str) -> Result<bool> {
+        let (u, e) = (user_id.to_string(), external_id.to_string());
+        self.write(move |c| {
+            Ok(c.execute(
+                "UPDATE users SET external_id = ?2 WHERE id = ?1 AND external_id IS NULL",
+                params![u, e],
+            )
+            .map_err(sql_err)?
+                > 0)
+        })
+        .await
+    }
+
+    async fn sync_external_groups(
+        &self,
+        user_id: &str,
+        names: Vec<String>,
+    ) -> Result<Vec<crate::oidc::GroupChange>> {
+        let u = user_id.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            // 这个人所在的工作区里、由 OIDC 管的组，和他现在在不在里面
+            let groups: Vec<(String, String, String, String, bool)> = tx.query_map(
+                "SELECT g.id, g.workspace_id, g.name, g.external,
+                        EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = g.id AND gm.user_id = ?1)
+                 FROM groups g JOIN members m ON m.workspace_id = g.workspace_id AND m.user_id = ?1
+                 WHERE g.external IS NOT NULL ORDER BY g.workspace_id, g.name",
+                params![u],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
+            let mut out = Vec::new();
+            for (gid, ws, name, external, is_in) in groups {
+                let want = names.contains(&external);
+                if want && !is_in {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                        params![gid, u],
+                    )?;
+                } else if !want && is_in {
+                    tx.execute(
+                        "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+                        params![gid, u],
+                    )?;
+                } else {
+                    continue;
+                }
+                out.push(crate::oidc::GroupChange {
+                    workspace_id: ws,
+                    group_id: gid,
+                    name,
+                    added: want,
+                });
+            }
+            tx.commit()?;
+            Ok(out)
+        })
+        .await
+    }
 }
 
 /// 成员离开工作区：删掉他在这个工作区里的组成员身份和直接给他的授权。

@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations_pg/009_state_creator.sql"),
     include_str!("migrations_pg/010_artifact_types.sql"),
     include_str!("migrations_pg/011_access.sql"),
+    include_str!("migrations_pg/012_audit.sql"),
 ];
 /// 默认最多几条连接。
 pub const MAX_CONNS: usize = 10;

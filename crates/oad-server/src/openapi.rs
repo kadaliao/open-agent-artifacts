@@ -402,6 +402,9 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         crate::suggestions::Doc::openapi(),
         crate::transfer::Doc::openapi(),
         crate::access::Doc::openapi(),
+        crate::oidc::Doc::openapi(),
+        crate::audit::Doc::openapi(),
+        crate::wsettings::Doc::openapi(),
     ] {
         api.merge(part);
     }

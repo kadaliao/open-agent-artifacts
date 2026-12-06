@@ -229,6 +229,12 @@ impl Core {
                     .map_err(Error::Internal)?
             }
         };
+        self.audit(
+            crate::audit::Entry::new(&page.workspace_id, "workspace.exported")
+                .by(who)
+                .page(&page)
+                .detail(serde_json::json!({ "format": format.ext() })),
+        );
         Ok(Exported {
             filename,
             content_type: format.content_type(),
