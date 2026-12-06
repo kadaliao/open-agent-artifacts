@@ -50,7 +50,7 @@ export abstract class OadBaseElement extends HTMLElement {
   /** React 或者 HTML 画在这里面（.oad-root：编辑器通用控件的样式只在它里面生效） */
   protected readonly mount: HTMLDivElement
   /** 出错时显示的那一行（和 mount 分开：mount 里是 React 管的，不能从外面换掉） */
-  private readonly errorBox: HTMLDivElement
+  protected readonly errorBox: HTMLDivElement
   private _token: string | null = null
   private _getToken: TokenProvider | null = null
   private _client: OadClient | null = null

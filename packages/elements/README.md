@@ -116,7 +116,7 @@ updates from the workspace event stream.
 | `version` | Show this version; omit for the latest |
 | `follow="live"` | Switch to new versions as they're published (ignored when `version` is set; versions the page saved itself through `content.save` don't reload it) |
 | `theme` | `light` / `dark` / `auto` (default, follows the system; the page gets theme changes live) |
-| `lang` | `zh` / `en`: passed to the page as `oaa.lang` |
+| `lang` | `zh` / `en`: passed to the page as `oaa.lang`, also used for the element's own messages (defaults to the browser's) |
 | `height` | `auto` (default: the iframe follows the page's content height, reported by the runtime at most every 100 ms) or pixels (`480`, `480px`; any CSS length works) |
 
 The page's capabilities (shared state, comments, assets, db, room…) call the API as the token's user, exactly like in the web app; capabilities the

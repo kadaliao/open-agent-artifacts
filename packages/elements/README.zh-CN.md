@@ -111,7 +111,7 @@ OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com op
 | `version` | 看这一版；不给是最新版 |
 | `follow="live"` | 出了新版本自动换上（给了 `version` 时不跟；页面自己 `content.save` 出来的版本不重新加载） |
 | `theme` | `light` / `dark` / `auto`（默认，跟系统；改了马上告诉页面） |
-| `lang` | `zh` / `en`：页面里的 `oaa.lang` |
+| `lang` | `zh` / `en`：页面里的 `oaa.lang`，元素自己的提示也用它（默认跟浏览器） |
 | `height` | `auto`（默认：iframe 跟着页面内容的高度，运行时最多 100 毫秒报一次）或像素（`480`、`480px`；别的 CSS 长度也行） |
 
 页面的能力（共享状态、评论、文件、db、room……）用 token 的身份调接口，和网页里一样；作品没声明的能力拿不到。iframe 的 `sandbox` 和网页里一样

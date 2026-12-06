@@ -72,7 +72,16 @@ await wait(`http://127.0.0.1:${PORT}/`)
 const anon = await fetch(`http://127.0.0.1:${OAD_PORT}/api/v1/me`)
 if (anon.status !== 401) throw new Error('没带 JWT 也进去了：' + anon.status)
 
-const browser = await chromium.launch()
+// 没装 Playwright 自带的 Chromium 时用本机的 Chrome（不下载浏览器）；OAA_E2E_CHANNEL 可以指定
+const bundled = (() => {
+  try {
+    return existsSync(chromium.executablePath())
+  } catch {
+    return false
+  }
+})()
+const channel = process.env.OAA_E2E_CHANNEL || (bundled ? undefined : 'chrome')
+const browser = await chromium.launch(channel ? { channel } : {})
 const ctx = await browser.newContext({ baseURL: `http://localhost:${PORT}` })
 const page = await ctx.newPage()
 // 接口、WebSocket 都直连 Open Agent Docs，不经过宿主

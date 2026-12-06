@@ -1,7 +1,8 @@
 // <oaa-artifact artifact="…" server="…" token="…">：把一个作品嵌进宿主页面（docs/m5-contract.md §6）。
 // 入口里只有这个类（属性、样式、出错的样子）；拿票据、建宿主桥（@open-agent-docs/artifact-runtime/host）、接 SSE 在 artifact-app.ts，
 // 第一次用到时才下载。登录和别的元素一样：token 属性 / el.token / el.getToken，快过期、401 时自动换。
-import { isConnectionError } from '@open-agent-docs/client/core'
+import { isApiError, isConnectionError } from '@open-agent-docs/client/core'
+import { getLocale } from '@open-agent-docs/editor/i18n'
 import { OadBaseElement } from './base.ts'
 import type { OaaArtifactElement as Api } from './types.ts'
 
@@ -94,10 +95,10 @@ export class OaaArtifactElement extends OadBaseElement implements Api {
     if (t === 'light' || t === 'dark') return t
     return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   }
-  /** 界面语言：lang 属性，没有就看浏览器 */
+  /** 界面语言：lang 属性；没有就和别的元素一样（页面上元素共用的界面语言，默认跟浏览器） */
   get resolvedLang(): 'zh' | 'en' {
-    const l = this.getAttribute('lang') ?? (typeof navigator !== 'undefined' ? navigator.language : 'zh')
-    return l.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+    const l = this.getAttribute('lang')
+    return l ? (l.toLowerCase().startsWith('zh') ? 'zh' : 'en') : getLocale()
   }
 
   protected upgradeProps() {
@@ -106,7 +107,17 @@ export class OaaArtifactElement extends OadBaseElement implements Api {
 
   attributeChangedCallback(name: string, old: string | null, v: string | null) {
     super.attributeChangedCallback(name, old, v)
-    if (old !== v && (name === 'theme' || name === 'lang')) this.app?.look()
+    if (old === v || (name !== 'theme' && name !== 'lang')) return
+    this.app?.look()
+    // 正显示着错误：换成新语言的
+    if (name === 'lang' && this.shownError && !this.errorBox.hidden) this.errorBox.textContent = this.errorText(...this.shownError)
+  }
+
+  /** 界面上那一行错误的来历（换语言时重写） */
+  private shownError: [number | undefined, string] | null = null
+  protected fail(e: unknown, show = true) {
+    super.fail(e, show)
+    if (show) this.shownError = [isApiError(e) ? e.status : undefined, e instanceof Error ? e.message : String(e)]
   }
 
   protected attributeUpdated(name: string) {

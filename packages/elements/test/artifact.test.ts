@@ -177,6 +177,9 @@ describe('<oaa-artifact>', () => {
     const box = el.shadowRoot!.querySelector('.oad-el-error') as HTMLElement
     expect(box.hidden).toBe(false)
     expect(box.textContent).toBe("This artifact doesn't exist, or you don't have access")
+    // 换语言：那一行跟着换
+    el.setAttribute('lang', 'zh')
+    expect(box.textContent).toBe('作品不存在，或者你没有权限')
   })
 
   it('resync 以后看不到了：拆掉 iframe，发 oaa-error', async () => {

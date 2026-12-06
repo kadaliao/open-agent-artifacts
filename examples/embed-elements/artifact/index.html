@@ -1,0 +1,167 @@
+<!doctype html>
+<!--
+  示例作品：午饭投票。宿主后端（server.mjs）用它建作品，声明 state（votes/ 下每人只能写自己的）、user、downloads。
+  页面只用 window.oaa（服务器注入的运行时）：共享状态投票、实时看到别人的票、导出 CSV（downloads）；“看看大家说了什么”展开、收起会改变页面高度，
+  <oaa-artifact height="auto"> 跟着改 iframe 的高度。主题、语言跟着宿主。
+-->
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>午饭投票</title>
+    <style>
+      :root {
+        --fg: #1f1e1c; --fg-2: #6b6a66; --bg: #ffffff; --bg-2: #f6f5f2; --line: #e8e6e1; --accent: #2f6fed; --accent-soft: rgba(47, 111, 237, 0.12);
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        --fg: #ebeae6; --fg-2: #9b9a95; --bg: #1c1c1b; --bg-2: #262625; --line: #34332f; --accent: #7aa2ff; --accent-soft: rgba(122, 162, 255, 0.16);
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, 'PingFang SC', sans-serif; }
+      main { padding: 20px 22px 22px; }
+      h1 { font-size: 18px; margin: 0 0 2px; font-weight: 650; letter-spacing: -0.01em; }
+      .sub { color: var(--fg-2); font-size: 13px; margin: 0 0 16px; }
+      ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+      button.opt {
+        position: relative; width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line);
+        border-radius: 10px; background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden;
+        transition: border-color 0.15s ease-out;
+      }
+      button.opt:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+      button.opt:disabled { cursor: default; }
+      button.opt .bar { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); transition: width 0.25s ease-out; }
+      button.opt > :not(.bar) { position: relative; }
+      button.opt .name { flex: 1; }
+      button.opt .n { font-variant-numeric: tabular-nums; color: var(--fg-2); font-size: 13px; }
+      button.opt[aria-pressed='true'] { border-color: var(--accent); }
+      button.opt[aria-pressed='true'] .name::after { content: ' ✓'; color: var(--accent); }
+      .row { display: flex; gap: 8px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+      .link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+      .who { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--bg-2); font-size: 13px; color: var(--fg-2); }
+      .who p { margin: 4px 0; }
+      .who b { color: var(--fg); font-weight: 600; }
+      .muted { color: var(--fg-2); font-size: 13px; }
+      @media (prefers-reduced-motion: reduce) { button.opt, button.opt .bar { transition: none; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">今天中午吃什么？</h1>
+      <p class="sub" id="sub"></p>
+      <ul id="opts"></ul>
+      <div class="row">
+        <button class="link" id="more" aria-expanded="false"></button>
+        <span class="muted">·</span>
+        <button class="link" id="csv"></button>
+        <span class="muted" id="status"></span>
+      </div>
+      <div class="who" id="who" hidden></div>
+    </main>
+    <script>
+      const OPTIONS = [
+        { id: 'noodles', zh: '牛肉面', en: 'Beef noodles' },
+        { id: 'dumplings', zh: '饺子', en: 'Dumplings' },
+        { id: 'salad', zh: '沙拉', en: 'Salad' },
+      ]
+      const TEXT = {
+        zh: { sub: (n) => `${n} 人投了票 · 每人一票，可以改`, more: '看看谁投了什么', less: '收起', csv: '导出 CSV', nobody: '还没有人投', readonly: '你只能看，不能投', offline: '不在应用里打开，投不了票' },
+        en: { sub: (n) => `${n} vote${n === 1 ? '' : 's'} · one each, you can change it`, more: 'Who voted for what', less: 'Hide', csv: 'Export CSV', nobody: 'No votes yet', readonly: 'You can look but not vote', offline: 'Open it in the app to vote' },
+      }
+      let lang = 'zh'
+      let me = null
+      let state = null
+      const votes = new Map() // key → { value, by }
+      const $ = (id) => document.getElementById(id)
+
+      function render() {
+        const t = TEXT[lang]
+        const all = [...votes.values()]
+        const mine = me && votes.get('votes/' + me.id)?.value
+        $('sub').textContent = t.sub(all.length)
+        $('more').textContent = $('who').hidden ? t.more : t.less
+        $('csv').textContent = t.csv
+        $('opts').replaceChildren(
+          ...OPTIONS.map((o) => {
+            const n = all.filter((v) => v.value === o.id).length
+            const li = document.createElement('li')
+            const b = document.createElement('button')
+            b.className = 'opt'
+            b.dataset.opt = o.id
+            b.disabled = !state || state.readonly
+            b.setAttribute('aria-pressed', String(mine === o.id))
+            b.innerHTML = `<span class="bar" style="width:${all.length ? (n / all.length) * 100 : 0}%"></span><span class="name"></span><span class="n">${n}</span>`
+            b.querySelector('.name').textContent = o[lang]
+            b.onclick = () => vote(o.id)
+            li.append(b)
+            return li
+          }),
+        )
+        $('who').replaceChildren(
+          ...(all.length
+            ? OPTIONS.map((o) => {
+                const p = document.createElement('p')
+                const names = all.filter((v) => v.value === o.id).map((v) => v.by)
+                p.innerHTML = '<b></b>'
+                p.querySelector('b').textContent = o[lang] + (lang === 'zh' ? '：' : ': ')
+                p.append(names.length ? names.join('、') : '—')
+                return p
+              })
+            : [Object.assign(document.createElement('p'), { textContent: t.nobody })]),
+        )
+      }
+
+      async function vote(id) {
+        if (!state || !me) return
+        $('status').textContent = ''
+        try {
+          const e = await state.set('votes/' + me.id, id)
+          votes.set(e.key, { value: e.value, by: me.name })
+          render()
+        } catch (err) {
+          $('status').textContent = err.message
+        }
+      }
+
+      $('more').onclick = () => {
+        $('who').hidden = !$('who').hidden
+        $('more').setAttribute('aria-expanded', String(!$('who').hidden))
+        render()
+      }
+      $('csv').onclick = async () => {
+        const dl = await oaa.use('downloads')
+        const rows = [['option', 'votes'], ...OPTIONS.map((o) => [o.en, [...votes.values()].filter((v) => v.value === o.id).length])]
+        await dl?.save(rows.map((r) => r.join(',')).join('\n') + '\n', 'lunch-votes.csv', 'text/csv')
+      }
+
+      async function main() {
+        let info
+        try {
+          info = await oaa.ready
+        } catch {
+          $('status').textContent = TEXT[lang].offline
+          render()
+          return
+        }
+        lang = info.lang === 'en' ? 'en' : 'zh'
+        oaa.on('lang', (l) => ((lang = l === 'en' ? 'en' : 'zh'), render()))
+        const user = await oaa.use('user')
+        state = await oaa.use('state')
+        me = user ? await user.me() : null
+        if (state) {
+          for (const e of await state.list('votes/')) votes.set(e.key, { value: e.value, by: e.updated_by?.name ?? e.created_by?.name ?? '?' })
+          state.subscribe('votes/', ({ key, entry, by }) => {
+            if (entry) votes.set(key, { value: entry.value, by: by?.name ?? entry.updated_by?.name ?? '?' })
+            else votes.delete(key)
+            render()
+          })
+          if (state.readonly) $('status').textContent = TEXT[lang].readonly
+        }
+        render()
+      }
+      render()
+      main()
+    </script>
+  </body>
+</html>

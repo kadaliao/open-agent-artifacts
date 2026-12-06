@@ -17,11 +17,12 @@ import {
 } from '@open-agent-docs/artifact-runtime/host'
 import { useEffect, useRef, useState } from 'react'
 import { authHeaders, type Me } from '../api'
+import { EMBED, post } from '../embed'
 import { useLocale } from '../i18n'
 import { useResolvedTheme } from '../lib'
 import type { PageStore } from '../store'
 import { t } from '../strings'
-import { EMBED_AUTH, getToken } from '../token'
+import { EMBED_AUTH, getToken, watch401 } from '../token'
 import { mergeCaps, typeHostInfo } from '../types/api'
 import { getTicket, type Artifact, type ArtifactPerson, type Ticket } from './api'
 
@@ -35,8 +36,9 @@ const COMMENT_EVENTS = ['comment.created', 'comment.updated', 'comment.deleted',
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const pageOf = (d: any): string | undefined => d?.page_id ?? d?.thread?.page_id ?? d?.comment?.page_id
 
-// 跨域嵌入（JWT）时 cookie 用不了：宿主桥的请求也带上 Authorization，房间的 WebSocket 带 ?token=（每次连都取最新的）
-const authedFetch: typeof fetch = (input, init = {}) => fetch(input, { ...init, headers: { ...(init.headers as Record<string, string>), ...authHeaders() } })
+// 跨域嵌入（JWT）时 cookie 用不了：宿主桥的请求也带上 Authorization，房间的 WebSocket 带 ?token=（每次连都取最新的）；
+// 回 401 时和别的请求一样向宿主要新的 token（oad:auth-required）
+const authedFetch: typeof fetch = watch401((input, init = {}) => fetch(input, { ...init, headers: { ...(init.headers as Record<string, string>), ...authHeaders() } }))
 const embedOpts = () => (EMBED_AUTH ? { fetch: authedFetch, token: getToken } : {})
 
 /** ArtifactView.agent → 宿主的 Person */
@@ -138,6 +140,11 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
       if (peers) latest.current.onPeers?.(null)
     }
   }, [ticket]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 嵌入模式（?embed=1）：作品页面加载完了告诉宿主（和文档、数据库一样发 oad:ready）
+  useEffect(() => {
+    if (loaded && EMBED) post({ type: 'oad:ready', pageId: artifact.id })
+  }, [loaded, artifact.id])
 
   // 3. 主题、界面语言
   useEffect(() => {

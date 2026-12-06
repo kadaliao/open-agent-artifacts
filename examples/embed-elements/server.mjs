@@ -4,7 +4,9 @@
 //
 //   浏览器 ──► 本服务（:5184）  ├ /token：当前用户的 JWT（signJwt）
 //      │                        ├ /host/page：宿主后端替当前用户找（没有就建）一页（withUser），顺便告诉页面 Open Agent Docs 在哪
+//      │                        ├ /host/artifact：同样，一个作品（artifact/index.html，午饭投票）；POST /host/artifact/publish 发一个新版本
 //      │                        ├ /oad/*：@open-agent-docs/elements 的 dist（真实项目用 CDN）
+//      │                        ├ /artifact：嵌作品的宿主页面（artifact.html，<oaa-artifact>）
 //      │                        └ /：宿主页面（index.html）
 //      └──── 直连（CORS）──────► Open Agent Docs（:8848）：/api/*、协作编辑的 WebSocket、图片（签名地址）
 //
@@ -55,6 +57,37 @@ async function demoPage(user) {
 }
 
 /** 一张 64×40 的渐变 PNG（演示用，不带图片库） */
+// 演示的作品：午饭投票（artifact/index.html）。声明共享状态（votes/ 下每人只能写自己建的键）、看的人、下载
+let sharedArtifact = null
+async function demoArtifact(user) {
+  const u = admin.withUser(user.id, { name: user.name, email: user.email })
+  sharedArtifact ??= (async () => {
+    const ws = await u.defaultWorkspace()
+    const a = await u.createArtifact(ws, {
+      title: '午饭投票',
+      files: [{ path: 'index.html', content: readFileSync(join(here, 'artifact/index.html'), 'utf8') }],
+      capabilities: { state: { rules: { 'votes/': 'own' } }, user: {}, downloads: {} },
+    })
+    return a.id
+  })()
+  sharedArtifact.catch(() => (sharedArtifact = null))
+  return sharedArtifact
+}
+
+/** 宿主后端发一个新版本：按 old_text 改标题（editArtifact），base_version 用现在的最新版 */
+async function publishDemo(user) {
+  const u = admin.withUser(user.id, { name: user.name, email: user.email })
+  const id = await demoArtifact(user)
+  const a = await u.artifact(id)
+  const html = await (await u.artifactFile(id, 'index.html')).text()
+  const old = /<h1 id="title">[^<]*<\/h1>/.exec(html)[0]
+  const v = await u.editArtifact(id, {
+    base_version: a.live_version,
+    edits: [{ old_text: old, new_text: `<h1 id="title">今天中午吃什么？（第 ${a.live_version + 1} 版）</h1>` }],
+  })
+  return { version: v.seq }
+}
+
 function png() {
   const { deflateSync, crc32 } = zlib
   const W = 64
@@ -90,14 +123,24 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   try {
     if (url.pathname === '/login') {
-      res.writeHead(302, { 'set-cookie': `demo_user=${url.searchParams.get('as') ?? 'alice'}; Path=/; SameSite=Lax`, location: '/' })
+      const next = url.searchParams.get('next') ?? '/'
+      res.writeHead(302, { 'set-cookie': `demo_user=${url.searchParams.get('as') ?? 'alice'}; Path=/; SameSite=Lax`, location: /^\/(?!\/)/.test(next) ? next : '/' })
       return res.end()
     }
     if (url.pathname === '/token') {
+      // 没有权限的人（演示用）：JWT 里的 workspaces 是空的，进不了任何工作区
+      if (url.searchParams.get('guest')) return send(res, 200, { token: signJwt(SECRET, 'guest', { name: 'Guest', workspaces: [], ttl: 600 }) })
       const u = userOf(req)
-      // 有效期故意设短一点（10 分钟），元素会在过期前 60 秒自己来换
-      return send(res, 200, { token: signJwt(SECRET, u.id, { name: u.name, email: u.email, ttl: 600 }) })
+      // 有效期故意设短一点（10 分钟，?ttl= 可以更短），元素会在过期前 60 秒自己来换
+      const ttl = Math.min(600, Math.max(5, Number(url.searchParams.get('ttl')) || 600))
+      return send(res, 200, { token: signJwt(SECRET, u.id, { name: u.name, email: u.email, ttl }) })
     }
+    if (url.pathname === '/host/artifact') {
+      const u = userOf(req)
+      return send(res, 200, { artifactId: await demoArtifact(u), user: u, baseUrl: BASE_URL })
+    }
+    if (url.pathname === '/host/artifact/publish' && req.method === 'POST') return send(res, 200, await publishDemo(userOf(req)))
+    if (url.pathname === '/artifact') return send(res, 200, readFileSync(join(here, 'artifact.html'), 'utf8'), TYPES['.html'])
     if (url.pathname === '/host/page') {
       const u = userOf(req)
       return send(res, 200, { ...(await demoPage(u)), user: u, baseUrl: BASE_URL })
