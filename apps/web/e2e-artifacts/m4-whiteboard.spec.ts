@@ -2,7 +2,7 @@
 // 1. agent 先 describe_type，再照 SKILL.md 从零建一块季度规划白板（36 个元素：分组框、便签、形状、连线、文字、
 //    用 content_base64 放进 content/media/ 的图片）；网页打开，亮色、暗色、英文各截一张图，没有页面报错。
 //    另建 2000 个元素的白板：1 秒内打开（画完能操作）。
-// 2. 人在网页上改：加便签写字、双击改字、拖动、从边上拉连线、改颜色、改大小、删除再撤销重做；出新版本，
+// 2. 人在网页上改：加便签写字、双击改字、拖动、从边上拉连线、改颜色、改大小、删除再撤销重做、放一张图；出新版本，
 //    agent 读到每一处改动，文件仍合格式。
 // 3. 两个人（两个浏览器）同时开着：看到对方的光标（名字）和选中；对方拖动时过程实时可见，松手后落盘；
 //    两人同时改不同的元素，两边都留下。
@@ -297,7 +297,7 @@ test.describe.serial('M4 白板验收', () => {
     expect(errors).toEqual([])
   })
 
-  test('2. 人在网页上改：加便签写字、双击改字、拖动、拉连线、改颜色、改大小、删除再撤销重做；出新版本，agent 读到', async () => {
+  test('2. 人在网页上改：加便签写字、双击改字、拖动、拉连线、改颜色、改大小、删除再撤销重做、放一张图；出新版本，agent 读到', async () => {
     const errors: string[] = []
     const { page, f, close } = await openBoard(adminCtx, id, errors, '2-edit')
     const before = await readBoard(id)
@@ -360,6 +360,13 @@ test.describe.serial('M4 白板验收', () => {
     await page.keyboard.press('Meta+Shift+z')
     await expect(el(f, 'r3')).toHaveCount(0)
 
+    // 放一张图：工具条“图片”背后的文件框（拖进来、粘贴走同一条路）——传到 assets，文件里存返回的 path
+    await clickBlank(page)
+    const shot = await page.screenshot({ clip: { x: 300, y: 120, width: 360, height: 220 } })
+    await f.locator('.wb-tools input[type="file"]').setInputFiles({ name: 'board-shot.png', mimeType: 'image/png', buffer: shot })
+    const images = f.locator('#world g[data-kind="image"]')
+    await expect(images).toHaveCount(before.elements.filter((e: any) => e.kind === 'image').length + 1)
+
     await saved(f)
     await expect.poll(() => liveVersion(id)).toBeGreaterThan(v0)
     await expect(page.locator('.art-ver-seq')).toHaveText(`v${await liveVersion(id)}`)
@@ -379,7 +386,10 @@ test.describe.serial('M4 白板验收', () => {
     expect(link, JSON.stringify(after.elements.slice(-3))).toMatchObject({ to: { id: newNote } })
     // 其他的没动
     expect(byId(after, 'f-goals')).toEqual(byId(before, 'f-goals'))
-    expect(after.elements.length).toBe(before.elements.length + 1)
+    const pic = after.elements.find((e: any) => e.kind === 'image' && !byId(before, e.id))
+    expect(pic, JSON.stringify(after.elements.slice(-3))).toMatchObject({ alt: 'board-shot.png' })
+    expect(pic.src).toMatch(/^__oaa\/files\/[^/]+\/[^/]+$/)
+    expect(after.elements.length).toBe(before.elements.length + 2)
     expect(errors).toEqual([])
     await expect(page.locator('[data-tool="page-errors"]')).toHaveCount(0)
     await close()
@@ -506,6 +516,9 @@ test.describe.serial('M4 白板验收', () => {
     for (const text of ['风险和未知', '正式版', '上线前', '通过', '用户访谈']) expect(svg).toContain(text)
     expect(svg).toMatch(/href="data:image\/svg\+xml[^",]*;base64,/)
     expect(svg).not.toContain('content/media/')
+    // 网页传的那张图也内联了（地址不带访问凭据，导出后别人打不开）
+    expect(svg).toContain('data:image/png;base64,')
+    expect(svg).not.toContain('__oaa/')
 
     // 只导出选中的：点“风险和未知”的标题选中分组框，右键导出选中的 SVG
     const risks = (await el(f, 'f-risks').boundingBox())!
