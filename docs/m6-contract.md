@@ -1,0 +1,180 @@
+# M6 约定：改名与发布
+
+在 M1–M5 上做。目标：对外统一叫 **Open Agent Artifacts**，老用户升级不丢数据、不改配置也能照常跑。然后发 **0.5.0**。
+
+2026-12-07 定稿。开工后要改约定，先改这里；实现时的调整记在 §9。
+
+**为什么是 0.5.0 不是 1.0.0：**
+- 1.0 要承诺接口稳定，并去掉 MCP 的旧工具名（总计划“已定的决策”第 8 条）；
+- 访问控制、作品类型都是这一轮才有的，还没在真团队里用过。
+
+## 0. 分工和顺序
+
+| 路 | 内容 | 范围 |
+|---|---|---|
+| R 改名 | §1、§2、§3、§5 | 除了 `*.md` 以外的所有文件：代码、配置、CI、包清单、生成器、示例、测试 |
+| W 文档 | §4 | 所有 `*.md`：根目录 README、`docs/zh`、`docs/en`、各包的 README、升级说明、0.5.0 发布说明；README 的截图和动图 |
+| V 视频 | §6 | 仓库外的 `/Users/Shared/oad-demo/video-pipeline`；成片放 `docs/assets/`（只加文件，不改别的） |
+
+- R 和 W 并行，按文件类型分开，互不改对方的文件。
+- 这几个 md 文件由 R 改，W 不动：`docs/openapi.json` 生成的接口表、`docs/sdk-contract.md`、`docs/m*-contract.md`、`docs/pivot-plan.md`。
+- 新名字以 §1 的表为准，W 不用等 R。
+- V 等 R 合并后开工（录屏要新名字的界面）。
+- 合并的人负责 §7 的整体验收，再按 §8 把要你做的外部动作列出来。
+
+## 1. 名字对照（R 照这个改，W 照这个写）
+
+| 东西 | 旧 | 新 | 旧的怎么办 |
+|---|---|---|---|
+| 产品名 | Open Agent Docs | Open Agent Artifacts | 升级说明、发布说明里提一次“原名 Open Agent Docs” |
+| GitHub 仓库 | `kadaliao/open-agent-docs` | `kadaliao/open-agent-artifacts` | GitHub 自动跳转 |
+| 二进制 | `open-agent-docs` | `open-agent-artifacts` | Homebrew 和镜像里放一个同名软链接，指到新的（§3） |
+| 环境变量 | `OAD_*` | `OAA_*` | 旧的继续认（§2） |
+| 镜像 | `ghcr.io/kadaliao/open-agent-docs` | `ghcr.io/kadaliao/open-agent-artifacts` | 0.5.x 期间两个名字都推 |
+| npm | `@open-agent-docs/*`（10 个包） | `@open-agent-artifacts/*`，包名后半截不变 | 发布后对旧包 `npm deprecate`，写明新名字 |
+| PyPI 客户端 | `open-agent-docs`，导入名 `open_agent_docs` | `open-agent-artifacts`，导入名 `open_agent_artifacts` | 旧包留在 0.3.x，不再更新 |
+| PyPI 服务器 | `open-agent-docs-server` | `open-agent-artifacts-server` | 同上 |
+| crates.io | `open-agent-docs`（库名 `open_agent_docs`） | `open-agent-artifacts`（库名 `open_agent_artifacts`） | 同上 |
+| Go 模块 | `github.com/kadaliao/open-agent-docs/sdks/go` | `github.com/kadaliao/open-agent-artifacts/sdks/go`，包名还是 `oad` | 旧路径停在 v0.3.0 |
+| Homebrew | `kadaliao/tap/open-agent-docs` | `kadaliao/tap/open-agent-artifacts` | tap 里加 `formula_renames.json`，`brew upgrade` 自动迁移（§3） |
+| MCP 的 server_info、Claude Code channel | `open-agent-docs`、`open-agent-docs-channel` | `open-agent-artifacts`、`open-agent-artifacts-channel` | 用户配置里的名字是用户自己起的，不受影响 |
+| 发给 agent 的提示文字、网页上的产品名、登录页、`<title>` | Open Agent Docs | Open Agent Artifacts | |
+| monorepo 里私有包的名字（`apps/web` 等） | `@open-agent-docs/*` | `@open-agent-artifacts/*` | 一起改，`pnpm --filter` 的地方跟着改 |
+
+**不改的**（总计划“已定的决策”第 7 条，改了会打断现有用户或数据）：
+- crate 名 `oad-*`、表名、数据库文件 `oad.db`、默认数据目录 `./data`；
+- HTTP 接口路径、cookie 名、浏览器存储里 `oad:` 开头的键；
+- JS 全局 `oaa`、Web Components 的标签名（`<oad-*>` 和 `<oaa-artifact>`）、CLI 子命令；
+- 只在开发和测试里用的环境变量：`OAD_TEST_*`、`OAD_BIN`、`OAD_PORT`（e2e 用的那个）、`OAD_WRITE_OPENAPI`、`OAD_FUZZ`、`OAD_BENCH_*`、`OAD_EDITOR_FIXTURES` 这些照旧。
+
+## 2. 环境变量（R）
+
+- **哪些是用户配置**：写在 `docs/*/configuration.md` 里的，都有一个新名字 `OAA_<同样的后半截>`。
+- **新旧都设了**：
+  - 用 `OAA_`；
+  - 启动日志里打一行警告，只写变量名，不写值，比如 `OAA_DATABASE_URL 和 OAD_DATABASE_URL 都设了，用 OAA_DATABASE_URL`。
+- **只设了 `OAD_`**：照常用，不警告。0.5.x 期间旧名字不算废弃，文档里写“旧名字继续认”。
+- **怎么实现**：
+  - 在 `oad-core` 加一个读配置的函数（比如 `oad_core::env::var("DATABASE_URL")`），先找 `OAA_`，再找 `OAD_`。代码里直接 `std::env::var("OAD_…")` 读用户配置的地方，全部换成它。
+  - clap 的 `env = "OAD_…"` 只认一个名字。在 `main` 里解析参数之前（这时还是单线程），把每个 `OAA_X` 抄到 `OAD_X`。
+  - 嵌入用的入口（`oad-bin` 的 `Env`、`oad-py`、`packages/server-node`）里，配置键写 `OAA_X`、`OAD_X`、`x`、`X` 都算同一个。
+- **报错和提示**：里面提到的变量名改成新的，比如“设 OAA_ADMIN_EMAIL / OAA_ADMIN_PASSWORD 后重启”。
+- **测试**：只设旧名、只设新名、两个都设且值不同（用新的，警告里没有值），三种情况都要有。
+
+## 3. 打包和发布（R 写，发布时跑）
+
+- **版本**：0.5.0。`node scripts/versions.mjs 0.5.0`，加上 `Cargo.toml` 的 workspace 版本、内部依赖的版本、`crates/oad-py/pyproject.toml`，再跑 `sdks/regen.sh`（openapi.json 里有版本号）。版本号的改动单独一个提交，放在最后。
+- **`release.yml`**：
+  - 二进制、压缩包、`SHA256SUMS` 都用新名字。
+  - 镜像推新、旧两个名字（`X.Y.Z`、`X.Y`、`latest`）。镜像里 `/usr/local/bin/open-agent-docs` 是指向新二进制的软链接。
+  - PyPI 两个 job 用新的包名；crates.io 发 `open-agent-artifacts`；Go 打 `sdks/go/v0.5.0`。
+- **`npm.yml`**：
+  - 发 `@open-agent-artifacts/*`。
+  - 发完以后对 `@open-agent-docs/*` 每个包执行 `npm deprecate "<包>@*" "Renamed to @open-agent-artifacts/<名>"`，失败不让整个 job 失败。
+- **`ci.yml`**：跟着改名。另外加一步 `node scripts/check-names.mjs`（§7 第 1 条）。
+- **Homebrew**：在 `/Volumes/Data-External/MacCache/tap-m6/` 准备好 tap 的改动，不推送。
+  - 新的 `Formula/open-agent-artifacts.rb`：四个平台，URL 里写死版本号，让 `bump.py` 能更新。
+  - 装一个 `open-agent-docs` 软链接，指到新二进制。
+  - `brew services` 的数据目录用 `var/open-agent-artifacts`。旧的 `var/open-agent-docs` 存在、新的不存在时，`post_install` 建一个新目录指向旧目录的软链接，不搬数据。
+  - `formula_renames.json`：`{"open-agent-docs": "open-agent-artifacts"}`，删掉旧 formula。
+  - `scripts/bump.py` 如果写死了名字，跟着改。
+- **`docker-compose.yml`**：镜像换新名字。数据卷路径不变。
+
+## 4. 文档（W）
+
+- **根目录 README（英文为主，加中文版）**：按新定位重写。
+  - 开头一句话：团队和 AI agent 共用的作品库。
+  - 和 Claude artifacts、JimLiu 的 Open Artifact 对比的那张表（总计划“一句话”一节）。
+  - 按顺序讲：
+    1. 作品：发布、版本、能力；
+    2. 内置类型：看板、幻灯片、白板、表格；
+    3. 文档和数据库；
+    4. agent：MCP、webhook、评论回路；
+    5. 团队：访问控制、组、SSO、审计；
+    6. 部署：一个二进制、Docker、Homebrew；
+    7. SDK 和嵌入。
+  - 截图和动图用新界面重拍：亮色为主，中英文各一套，放 `docs/assets/`，旧的不再引用就删掉。
+- **`docs/zh|en/*.md`**：
+  - 全部过一遍，产品名、二进制、环境变量、包名换成新的；
+  - `configuration.md` 每个变量写新名字，开头一段说明旧名字继续认；
+  - `artifacts.md`、`agents.md`、`embedding.md` 补上 M4、M5 的内容：内置类型、访问控制、`<oaa-artifact>`。
+- **升级说明** `docs/zh|en/upgrading-0.5.md`：
+  - 从 0.3.x 升上来要做什么：二进制、镜像、Homebrew、各语言包怎么换名字；环境变量不用改；
+  - 数据怎么迁移：自动迁移，迁移号到 012；先备份；
+  - 行为上的变化：没权限一律 404、查看者能评论、公开链接要“完全控制”、作品 HTML 的缓存头……从 `docs/m5-contract.md` §9 和 M1–M4 约定里挑对老用户有影响的。
+- **0.5.0 发布说明**：中英两份，放 `docs/releases/0.5.0.md`（发布时用 `gh release edit --notes-file`）。
+- **各包的 README**：都改。英文为主，头一行 `English | [简体中文](绝对地址)`，里面的链接都写成新仓库的绝对地址（npm、PyPI 不认相对链接）。
+- **链接**：全部指向新仓库名。
+
+## 5. 名字检查脚本（R）
+
+`scripts/check-names.mjs`：`git grep` 旧名字（`open-agent-docs`、`Open Agent Docs`、`open_agent_docs`、`@open-agent-docs/`，以及 §2 里那些用户配置变量的 `OAD_` 名字）。
+- 只允许出现在白名单里的地方：
+  - 兼容代码和它的测试；
+  - 升级说明、发布说明、`CHANGELOG`；
+  - 历史约定文件 `docs/m*-contract.md`、`docs/pivot-plan.md`、`docs/sdk-contract.md` 的历史段落；
+  - `npm deprecate` 那一步；Homebrew 的兼容软链接；
+  - `pnpm-lock.yaml`、`Cargo.lock`；`vendor/`。
+- 白名单写在脚本里，每一条带一句为什么。
+- 有不在白名单里的就失败，并列出文件和行号。
+
+## 6. 宣传视频（V）
+
+- **改什么**：沿用 2026-11-19 的流程（`/Users/Shared/oad-demo/video-pipeline`，见其中的说明），按新定位重做三条：中文横屏、中文竖屏、英文横屏，每条 2–3 分钟。
+- **讲的顺序**：
+  1. agent 用 MCP 发布一个作品，人在浏览器里打开；
+  2. 从类型建看板、幻灯片；
+  3. 评论回到 agent，agent 改出新版本；
+  4. 数据库和文档；
+  5. 访问控制和 SSO；
+  6. 一个二进制部署。
+- **数据**：演示服务器用新二进制，种子数据重写。
+- **配音**：只用 OpenRouter 的 `google/gemini-3.8-flash-tts`（或 `-lite-tts`），3 并发加退避。其他模型、其他渠道都不用。
+- **成片**：
+  - 放 `/Volumes/Data-External/MacCache/oaa-video/`，README 里引用的封面图和短动图放 `docs/assets/`。
+  - 视频文件太大的，不进仓库，发布时传到 GitHub Release 的附件里（这一步算外部动作）。
+
+## 7. 验收（合并后整体做）
+
+1. `node scripts/check-names.mjs` 通过。
+2. **全部测试照 M5 的标准再跑一遍**：
+   - Rust：SQLite 和 Postgres；clippy、fmt；
+   - JS：单元测试、类型检查、mock e2e；
+   - 真服务器 e2e：M1–M5 连跑 3 遍；
+   - SDK conformance：四种语言。
+3. **环境变量兼容**：
+   - 只用旧名字的配置（`OAD_DATA_DIR`、`OAD_PORT`、`OAD_ADMIN_*`、`OAD_DATABASE_URL` 指向 Postgres），启动新二进制，能登录、能读数据；
+   - 换成新名字也一样。
+4. **从 0.3.0 升级**：
+   - 从 GitHub Release 下 v0.3.0 的 macOS arm64 二进制，建一个有文档、数据库、评论、附件、agent 的数据目录；
+   - 用新二进制直接打开，迁移到 012。原来的内容、权限、agent token 都能用。
+   - SQLite 和 Postgres 各做一遍。
+5. **打包空跑**：
+   - 每个 npm 包 `npm pack --dry-run`，包名、`files`、README 都对；
+   - Python 两个包 `python -m build`，`twine check`；
+   - `cargo publish --dry-run -p open-agent-artifacts`；
+   - Go 用新模块路径 `go build ./...`、`go vet`；
+   - `actionlint` 查三个 workflow（没装就用 `brew install actionlint`）。
+6. **镜像**：用 `.github/release.Dockerfile` 在本机编一次 linux/arm64 镜像，或者用现成的 Linux 二进制拼。起来以后能用，`open-agent-docs` 软链接能用。实在编不了 Linux 二进制就记下来，发布后用 CI 的镜像补验。
+7. **体积**：正式版二进制和 M5 结束时比（同一工具链、同一份网页产物），改名不该变大超过 0.1 MiB。
+
+## 8. 要你做的外部动作（合并的人在验收后列给你，按顺序）
+
+1. 同意把 GitHub 仓库改名为 `open-agent-artifacts`。你同意后可以由我用 `gh repo rename` 执行。PyPI 的 pending publisher 绑仓库名，所以要在发布之前改。
+2. **npm**：
+   - 建组织 `open-agent-artifacts`；
+   - 建一个 granular token，能发 `@open-agent-artifacts/*`，也能 deprecate `@open-agent-docs/*`；
+   - 用 `gh secret set NPM_TOKEN` 存进仓库。
+   - 现在那个 token 只管旧 scope，约 2026-12-20 过期。
+3. **PyPI**：给 `open-agent-artifacts`（环境 `pypi`）、`open-agent-artifacts-server`（环境 `pypi-server`）配 pending publisher，仓库填新名字。
+4. **crates.io**：新 token（publish-new，限 `open-agent-artifacts`），用 `gh secret set CARGO_REGISTRY_TOKEN` 存进仓库。旧 token 也约 2026-12-20 过期。
+5. **同意推送**：`artifacts` → `next` → `main`，打 `v0.5.0` 的 tag。改了 `.github/workflows/`，要走 ssh 推。
+6. 同意推送 homebrew-tap 的改动；发布后跑 `gh workflow run bump.yml -R kadaliao/homebrew-tap`。
+7. **发布后**：npm 和 crates.io 的新包改成 trusted publishing，删掉这两个 token。
+8. （可选）把 M3 验收时修的 y-prosemirror 问题报给上游，公开发 issue。
+
+第 2–4 步可以像 2026-11-20 那样：你在旁边，我用 Chrome 操作；token 从剪贴板直接 `gh secret set`，不打印出来。
+
+## 9. 实现时的调整
+
+（开发中填）
