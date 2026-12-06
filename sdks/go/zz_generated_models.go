@@ -7,6 +7,56 @@ import (
 	"encoding/json"
 )
 
+// AccessInput 改访问设置：`{ "inherit": true }`，或者 `{ "inherit": false, "general": "none", "grants": [...] }`。
+type AccessInput struct {
+	// General workspace / view / none；inherit 是 false 时要给
+	General Opt[string] `json:"general"`
+	// Grants 整个换掉；inherit 是 false 时不给 = 空单子（再加上自己，见约定 §1.1）
+	Grants  Opt[[]GrantInput] `json:"grants"`
+	Inherit bool              `json:"inherit"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m AccessInput) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.General.IsSet() {
+		o["general"] = m.General
+	}
+	if m.Grants.IsSet() {
+		o["grants"] = m.Grants
+	}
+	o["inherit"] = m.Inherit
+	return json.Marshal(o)
+}
+
+// AccessView 节点的访问设置（`GET /pages/{id}/access`）。继承时 general、grants 是访问根的。
+type AccessView struct {
+	// CanManage 调用者能不能改访问设置（full）
+	CanManage bool        `json:"can_manage"`
+	General   General     `json:"general"`
+	Grants    []GrantView `json:"grants"`
+	// Inherit 继承上级（没有自己的设置）
+	Inherit bool `json:"inherit"`
+	// MyRole 调用者在这个节点上的角色
+	MyRole NodeRole `json:"my_role"`
+	// Root 访问根：设置从哪个节点来（自己有设置时是自己）；null = 一直到顶都没有设置
+	Root Opt[string] `json:"root"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m AccessView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	o["can_manage"] = m.CanManage
+	o["general"] = m.General
+	o["grants"] = nonNilSlice(m.Grants)
+	o["inherit"] = m.Inherit
+	o["my_role"] = m.MyRole
+	if m.Root.IsSet() {
+		o["root"] = m.Root
+	}
+	return json.Marshal(o)
+}
+
 // Ack 处理完了：给 ids，或者 upto（编号 ≤ upto 的都算），至少给一个。
 type Ack struct {
 	// IDs 这些编号
@@ -1064,6 +1114,29 @@ func (m CreateArtifactBody) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// CreateGroup 是接口里的一个模型（docs/openapi.json）。
+type CreateGroup struct {
+	// About 说明
+	About Opt[string] `json:"about"`
+	// External OIDC 的组名：登录时按它同步成员
+	External Opt[string] `json:"external"`
+	// Name 组名，工作区里不能重复
+	Name string `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m CreateGroup) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.About.IsSet() {
+		o["about"] = m.About
+	}
+	if m.External.IsSet() {
+		o["external"] = m.External
+	}
+	o["name"] = m.Name
+	return json.Marshal(o)
+}
+
 // CreatePage 是接口里的一个模型（docs/openapi.json）。
 type CreatePage struct {
 	After    Opt[string] `json:"after"`
@@ -1614,7 +1687,8 @@ func (m ErrorBody) MarshalJSON() ([]byte, error) {
 // M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
 // （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
 // type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
-// type_unavailable 409（作品的类型被卸载了，发布时）。
+// type_unavailable 409（作品的类型被卸载了，发布时）；
+// M5：would_lock_out 400（改访问设置后自己就不是 full 了）、name_taken 409（组名重复）。
 type ErrorCode string
 
 // ErrorCode 的取值。
@@ -1649,6 +1723,8 @@ const (
 	ErrorCodeRateLimited           ErrorCode = "rate_limited"
 	ErrorCodeNotConfigured         ErrorCode = "not_configured"
 	ErrorCodeUpstreamError         ErrorCode = "upstream_error"
+	ErrorCodeWouldLockOut          ErrorCode = "would_lock_out"
+	ErrorCodeNameTaken             ErrorCode = "name_taken"
 )
 
 // ErrorInfo 是接口里的一个模型（docs/openapi.json）。
@@ -1709,6 +1785,163 @@ func (m FileInput) MarshalJSON() ([]byte, error) {
 		o["content_base64"] = m.ContentBase64
 	}
 	o["path"] = m.Path
+	return json.Marshal(o)
+}
+
+// General 一般访问：工作区成员凭工作区角色能拿到什么。
+type General string
+
+// General 的取值。
+const (
+	GeneralWorkspace General = "workspace"
+	GeneralView      General = "view"
+	GeneralNone      General = "none"
+)
+
+// GrantInput 一条授权（`PUT /pages/{id}/access` 的请求体里）。
+type GrantInput struct {
+	ID string `json:"id"`
+	// Role viewer / editor / full
+	Role string `json:"role"`
+	// Type user / agent / group
+	Type string `json:"type"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m GrantInput) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	o["id"] = m.ID
+	o["role"] = m.Role
+	o["type"] = m.Type
+	return json.Marshal(o)
+}
+
+// GrantView `GET /pages/{id}/access` 里单子上的一项。
+type GrantView struct {
+	ID   string             `json:"id"`
+	Kind Opt[PrincipalKind] `json:"kind"`
+	// Members 组的成员数（type 是 group 时）
+	Members Opt[int64] `json:"members"`
+	Name    string     `json:"name"`
+	Role    NodeRole   `json:"role"`
+	// Type user（人或 agent）/ group
+	Type string `json:"type"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m GrantView) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 6)
+	o["id"] = m.ID
+	if m.Kind.IsSet() {
+		o["kind"] = m.Kind
+	}
+	if m.Members.IsSet() {
+		o["members"] = m.Members
+	}
+	o["name"] = m.Name
+	o["role"] = m.Role
+	o["type"] = m.Type
+	return json.Marshal(o)
+}
+
+// Group 用户组。
+type Group struct {
+	About     string      `json:"about"`
+	CreatedAt int64       `json:"created_at"`
+	CreatedBy Opt[string] `json:"created_by"`
+	// External OIDC 的组名：登录时按它同步成员；null = 只在这里管
+	External Opt[string] `json:"external"`
+	ID       string      `json:"id"`
+	// Members 成员数（人和 agent）
+	Members     int64  `json:"members"`
+	Name        string `json:"name"`
+	WorkspaceID string `json:"workspace_id"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m Group) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 8)
+	o["about"] = m.About
+	o["created_at"] = m.CreatedAt
+	if m.CreatedBy.IsSet() {
+		o["created_by"] = m.CreatedBy
+	}
+	if m.External.IsSet() {
+		o["external"] = m.External
+	}
+	o["id"] = m.ID
+	o["members"] = m.Members
+	o["name"] = m.Name
+	o["workspace_id"] = m.WorkspaceID
+	return json.Marshal(o)
+}
+
+// GroupDetail 组和组员（`GET /groups/{id}`）：和列表里的一样，只是 members 是组员列表（不是人数）。
+type GroupDetail struct {
+	About     string      `json:"about"`
+	CreatedAt int64       `json:"created_at"`
+	CreatedBy Opt[string] `json:"created_by"`
+	// External OIDC 的组名：登录时按它同步成员；null = 只在这里管
+	External Opt[string] `json:"external"`
+	ID       string      `json:"id"`
+	// Members 组员（人和 agent），按注册的先后排
+	Members     []GroupMember `json:"members"`
+	Name        string        `json:"name"`
+	WorkspaceID string        `json:"workspace_id"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m GroupDetail) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 8)
+	o["about"] = m.About
+	o["created_at"] = m.CreatedAt
+	if m.CreatedBy.IsSet() {
+		o["created_by"] = m.CreatedBy
+	}
+	if m.External.IsSet() {
+		o["external"] = m.External
+	}
+	o["id"] = m.ID
+	o["members"] = nonNilSlice(m.Members)
+	o["name"] = m.Name
+	o["workspace_id"] = m.WorkspaceID
+	return json.Marshal(o)
+}
+
+// GroupList 工作区的组，按名字排；members 是人数。
+type GroupList struct {
+	Groups []Group `json:"groups"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m GroupList) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["groups"] = nonNilSlice(m.Groups)
+	return json.Marshal(o)
+}
+
+// GroupMember 组员（`GET /groups/{id}` 的 members 里一项）。
+type GroupMember struct {
+	Avatar Opt[string] `json:"avatar"`
+	Email  Opt[string] `json:"email"`
+	ID     string      `json:"id"`
+	// Kind user / agent
+	Kind PrincipalKind `json:"kind"`
+	Name string        `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m GroupMember) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 5)
+	if m.Avatar.IsSet() {
+		o["avatar"] = m.Avatar
+	}
+	if m.Email.IsSet() {
+		o["email"] = m.Email
+	}
+	o["id"] = m.ID
+	o["kind"] = m.Kind
+	o["name"] = m.Name
 	return json.Marshal(o)
 }
 
@@ -2210,6 +2443,17 @@ func (m NewToken) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// NodeRole 节点角色。
+type NodeRole string
+
+// NodeRole 的取值。
+const (
+	NodeRoleNone   NodeRole = "none"
+	NodeRoleViewer NodeRole = "viewer"
+	NodeRoleEditor NodeRole = "editor"
+	NodeRoleFull   NodeRole = "full"
+)
+
 // NoteAgent 是接口里的一个模型（docs/openapi.json）。
 type NoteAgent struct {
 	ID   string `json:"id"`
@@ -2278,13 +2522,17 @@ type Notify = any
 
 // Page 是接口里的一个模型（docs/openapi.json）。
 type Page struct {
-	CreatedAt int64       `json:"created_at"`
-	CreatedBy Opt[string] `json:"created_by"`
-	DeletedAt Opt[int64]  `json:"deleted_at"`
-	Icon      Opt[string] `json:"icon"`
-	ID        string      `json:"id"`
+	Access    Opt[General] `json:"access"`
+	CreatedAt int64        `json:"created_at"`
+	CreatedBy Opt[string]  `json:"created_by"`
+	DeletedAt Opt[int64]   `json:"deleted_at"`
+	Icon      Opt[string]  `json:"icon"`
+	ID        string       `json:"id"`
 	// Kind page / database / row / artifact。
-	Kind        Opt[string] `json:"kind"`
+	Kind   Opt[string]   `json:"kind"`
+	MyRole Opt[NodeRole] `json:"my_role"`
+	// Orphan 上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给
+	Orphan      Opt[bool]   `json:"orphan"`
 	ParentID    Opt[string] `json:"parent_id"`
 	Position    string      `json:"position"`
 	Title       string      `json:"title"`
@@ -2294,7 +2542,10 @@ type Page struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m Page) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 11)
+	o := make(map[string]any, 14)
+	if m.Access.IsSet() {
+		o["access"] = m.Access
+	}
 	o["created_at"] = m.CreatedAt
 	if m.CreatedBy.IsSet() {
 		o["created_by"] = m.CreatedBy
@@ -2308,6 +2559,12 @@ func (m Page) MarshalJSON() ([]byte, error) {
 	o["id"] = m.ID
 	if m.Kind.IsSet() {
 		o["kind"] = m.Kind
+	}
+	if m.MyRole.IsSet() {
+		o["my_role"] = m.MyRole
+	}
+	if m.Orphan.IsSet() {
+		o["orphan"] = m.Orphan
 	}
 	if m.ParentID.IsSet() {
 		o["parent_id"] = m.ParentID
@@ -2439,6 +2696,29 @@ func (m PatchAgent) MarshalJSON() ([]byte, error) {
 	}
 	if m.Webhook.IsSet() {
 		o["webhook"] = m.Webhook
+	}
+	return json.Marshal(o)
+}
+
+// PatchGroup 是接口里的一个模型（docs/openapi.json）。
+type PatchGroup struct {
+	About Opt[string] `json:"about"`
+	// External OIDC 的组名；null 清掉，不给不改
+	External Opt[string] `json:"external"`
+	Name     Opt[string] `json:"name"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m PatchGroup) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 3)
+	if m.About.IsSet() {
+		o["about"] = m.About
+	}
+	if m.External.IsSet() {
+		o["external"] = m.External
+	}
+	if m.Name.IsSet() {
+		o["name"] = m.Name
 	}
 	return json.Marshal(o)
 }
@@ -2961,13 +3241,17 @@ func (m Restored) MarshalJSON() ([]byte, error) {
 
 // RestoredPage 放回来的那个页面，加上 `restored`（连同放回来的所有页面 id）。
 type RestoredPage struct {
-	CreatedAt int64       `json:"created_at"`
-	CreatedBy Opt[string] `json:"created_by"`
-	DeletedAt Opt[int64]  `json:"deleted_at"`
-	Icon      Opt[string] `json:"icon"`
-	ID        string      `json:"id"`
+	Access    Opt[General] `json:"access"`
+	CreatedAt int64        `json:"created_at"`
+	CreatedBy Opt[string]  `json:"created_by"`
+	DeletedAt Opt[int64]   `json:"deleted_at"`
+	Icon      Opt[string]  `json:"icon"`
+	ID        string       `json:"id"`
 	// Kind page / database / row / artifact。
-	Kind     Opt[string] `json:"kind"`
+	Kind   Opt[string]   `json:"kind"`
+	MyRole Opt[NodeRole] `json:"my_role"`
+	// Orphan 上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给
+	Orphan   Opt[bool]   `json:"orphan"`
 	ParentID Opt[string] `json:"parent_id"`
 	Position string      `json:"position"`
 	// Restored 放回来的所有页面（这个和一起删的子页面）
@@ -2979,7 +3263,10 @@ type RestoredPage struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m RestoredPage) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 12)
+	o := make(map[string]any, 15)
+	if m.Access.IsSet() {
+		o["access"] = m.Access
+	}
 	o["created_at"] = m.CreatedAt
 	if m.CreatedBy.IsSet() {
 		o["created_by"] = m.CreatedBy
@@ -2993,6 +3280,12 @@ func (m RestoredPage) MarshalJSON() ([]byte, error) {
 	o["id"] = m.ID
 	if m.Kind.IsSet() {
 		o["kind"] = m.Kind
+	}
+	if m.MyRole.IsSet() {
+		o["my_role"] = m.MyRole
+	}
+	if m.Orphan.IsSet() {
+		o["orphan"] = m.Orphan
 	}
 	if m.ParentID.IsSet() {
 		o["parent_id"] = m.ParentID

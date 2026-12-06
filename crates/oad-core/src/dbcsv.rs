@@ -252,7 +252,8 @@ impl Core {
         data: &[u8],
         lang: crate::i18n::Lang,
     ) -> Result<DbInfo> {
-        self.require(workspace_id, who, true).await?;
+        self.check_place(workspace_id, who, parent_id.as_deref())
+            .await?;
         let (header, rows) = parse_csv(data)?;
         let names = column_names(&header);
         let tcol = title_column(&names);
@@ -340,6 +341,9 @@ impl Core {
         lang: crate::i18n::Lang,
     ) -> Result<(String, String)> {
         let (page, meta) = self.db_for(db_id, who, false).await?;
+        let hidden = self
+            .hidden_props(&page, &crate::dbengine::parse_schema(&meta.schema)?, who)
+            .await?;
         let c = self.engine(&page, &meta).await?;
         let cols: Vec<Prop> = c
             .eng
@@ -355,7 +359,13 @@ impl Core {
         for id in &ids {
             out.push(
                 cols.iter()
-                    .map(|p| export_cell(p, &c.eng.value(id, &p.key), &c.eng, lang))
+                    .map(|p| {
+                        // 关联到看不到的库
+                        if hidden.contains(&p.key) {
+                            return crate::access::hidden_text(lang);
+                        }
+                        export_cell(p, &c.eng.value(id, &p.key), &c.eng, lang)
+                    })
                     .collect(),
             );
         }

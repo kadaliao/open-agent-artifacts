@@ -311,3 +311,94 @@ HTTP（新加的都进 OpenAPI）：
 - 错误带上整个 `error` 对象：JS `ApiError.details`、Python `APIError.details`、Go `APIError.Details` + `Detail(key, &v)`、Rust `ApiError.details` + `detail::<T>(key)`（Rust 的是 `Box<Map>`：不然 `Error` 太大，clippy 报 `result_large_err`）。
 - `publish_dir` 四种语言：JS `publishDir(client, dir, o)`（`@open-agent-docs/client` 的 Node 入口）、Python `oad.publish_dir` / `publish_dir_async`、Go `client.PublishDir`、Rust `client.publish_dir(dir, PublishDirOptions)`。按扩展名分文本 / base64（扩展名表四份一样），单个文件默认上限 100 MB（和 `OAD_MAX_UPLOAD_MB` 默认一样），发新版本默认 `mode: replace`；发完再 `GET /artifacts/{id}` 返回作品（`publish` 只回版本）。超限的错误：JS `FileTooLargeError`、Python `oad.FileTooLargeError`、Go `*oad.FileTooLargeError`、Rust `Error::FileTooLarge`（Rust 另加了 `Error::Io`）。
 - 其它：`types.install` 只有 JS 能直接传 zip，Python / Go / Rust 走 `{ url }`（文档里请求体只声明了 JSON）；Python 的 `artifacts.import` 叫 `import_`，`artifacts.rows.insert` 的路径参数叫 `artifact_id`（和请求体的 `id` 撞名）；Go 生成器支持了字符串枚举的查询参数（`pages.export` 的 `format`）；Rust 的请求体类型可以是运行时的字符串（`Spec::raw` 收 `Cow`）。
+
+### A-access
+
+**`.require(` 的 28 处**（M4 结束时）逐个看过的结论：
+
+| # | 位置 | 做什么 | 结论 |
+|---|---|---|---|
+| 1 | `oad-core/agents.rs` `create_agent` | 建 agent | 工作区级，不变 |
+| 2 | `oad-core/agents.rs` `list_agents` | 列 agent | 工作区级，不变 |
+| 3 | `oad-core/artifacts.rs` `list_artifacts` | 列作品 | 工作区级，结果过滤掉看不到的（分批多取，凑够一页） |
+| 4 | `oad-core/artifacts.rs` `create_artifact` | 建作品（含从类型建） | 改成 `check_place`：给了上级时上级要 editor，顶层看工作区角色 |
+| 5 | `oad-core/artifacts.rs` `import_artifact` | 导入作品 | 同 4 |
+| 6 | `oad-core/db.rs` `create_database` | 建库 | 同 4 |
+| 7 | `oad-core/dbcsv.rs` `import_csv` | 导入 CSV 建库 | 同 4 |
+| 8 | `oad-core/lib.rs` `page_for` | 所有节点接口的入口 | 改成 `node_for`：看不到和不存在一样 404，能看不能写 403 |
+| 9 | `oad-core/lib.rs` `list_pages` | 列页面 | 工作区级，过滤；每个页面带 `access`、`my_role`，上级看不到时 `orphan: true` |
+| 10 | `oad-core/lib.rs` `create_page` | 建页面 | 同 4 |
+| 11 | `oad-core/members.rs` `require_manager` | 管成员、邀请 | 工作区级，不变 |
+| 12 | `oad-core/search.rs` `search_index` | 搜索（HTTP 和 MCP） | 工作区级，结果按节点过滤（多取再滤，最多取 2000 条） |
+| 13 | `oad-core/transfer.rs` `import_page` | 导入 Markdown / Word | 同 4 |
+| 14 | `oad-core/trash.rs` `list_trash` | 回收站列表 | 工作区级，过滤；上级看不到时不给上级的标题 |
+| 15 | `oad-core/trash.rs` `trashed` | 放回、彻底删 | 改成 `trashed_for`：回收站里的节点要 editor，看不到 404 |
+| 16–21 | `oad-core/types.rs` 六处 | 列类型、类型详情、类型文件、安装、按网址安装、卸载 | 工作区级（类型不是节点），不变 |
+| 22 | `oad-core/unfurl.rs`（文件） | 链接卡片：本站上传的文件 | 改成 `can_read_file`（见下面“文件”） |
+| 23 | `oad-core/unfurl.rs`（库） | 链接卡片：本站的库嵌成视图 | 改成节点检查；看不到时当普通网址，和不存在一样 |
+| 24 | `oad-mcp/lib.rs` `upload_file` | MCP 上传文件 | 工作区写权限，不变（上传时还不属于任何节点） |
+| 25 | `oad-server/api.rs` `events` | SSE 事件流 | 工作区级；逐条按节点过滤，访问变化时发 `resync`，被移出工作区时结束 |
+| 26 | `oad-server/files.rs` `upload` | 上传文件 | 同 24 |
+| 27 | `oad-server/files.rs` `get_file` | 读文件 | `can_read_file` |
+| 28 | `oad-server/files.rs` `sign_visible` | 批量签名 | `can_read_file`，读不了的不签 |
+
+**实现方式**
+
+- 入口：`Core::node_role(id, who)`、`node_for(id, who, need)`（`page_for` / `doc_for` 走它）、`trashed_for`、`check_place`（建、移动的目标上级）、`node_filter`（列表、搜索、SSE 按节点过滤）、`can_read_file`、`member_can_see`（通知、webhook）。代码在 `oad-core/src/access.rs`，组在 `oad-core/src/groups.rs`，接口在 `oad-server/src/access.rs`，MCP 工具在 `oad-mcp/src/access.rs`。
+- `AccessIndex` 每个工作区一份：上级关系、`node_access`、`node_grants`、组成员、agent 的 scope。两个计数：
+  - **generation**：树、设置、组、成员一变就加一，下次用到时重建索引（建好的新节点直接记进当前索引，不重建）。检查结果按（用户, 访问根）缓存在这一代的索引里。
+  - **epoch**：可能改变“谁能看到什么”的变化才加（访问设置、组和组员、成员角色、移出成员、agent 的 scope 和撤销、跨访问根的移动、从回收站放回到别处）。同步、room、SSE 订阅它（`Core::access_watch`），变了就重新判断；不逐条消息查库。同一个访问根里的移动只加 generation。
+- 行没有放进快照，用到时从库里取它的上级（库）记进索引。
+- 索引只在本进程有效，和同步中心一样，一个库只给一个服务器进程用。
+
+**和约定不一样、或者约定没写到的地方**
+
+1. **工作区角色不进索引**：每次检查照旧从库里取一次工作区角色（M4 的 `require` 也是这一次查询），索引只算节点那部分。成员角色在 JWT 登录、邀请、header 登录自动加入等好几处直接写存储，放进索引容易漏加代次（漏了就是越权）。代价：`node_role` 整体比索引里的单次检查多一次查询，数字见下面“性能”。B 路做 OIDC 时，登录时改了角色或组成员要调 `Core::access_changed(ws)`，长连接才会马上重新判断（现在 JWT 登录改角色不会断开已经连着的同步，下次连接时按新角色）。
+2. **在看不到的上级下建**（页面、库、作品、导入）、**移到看不到的上级下**：返回 400“父页面 X 不存在”，和上级不存在时一模一样（现有的行为是 400，不是 404）。移走时原来的上级只能看：403“没有原来上级的编辑权限，不能移走”。
+3. **作品的 `databases` 能力**：列了看不到的库，和列了不存在的库一样返回 400 `invalid_capabilities`（约定 §1.4 写的 404；现有对不存在的库就是 400，为了“看不到 = 不存在”保持一致）。
+4. **不是工作区成员**访问节点接口：以前 403“不是这个工作区的成员”，现在 404。工作区级接口对非成员照旧 403。
+5. **评论**：节点的 viewer 就能评论（§1.1）。以前文档要写权限，查看者不能评论，现在能了；read 范围的 agent 只能看评论不能写。
+6. **公开链接**：建、改、撤要 full。带子页面时，有自己访问设置的子孙（和它们下面的）不在分享里、不列出来——建分享的人不一定看得到它们，不能借分享公开出去（约定写“照旧”，这里收紧了）。
+7. **文件**：`file_refs` 由搜索索引异步记，刚写进正文的文件在索引跟上之前（通常几百毫秒）只有上传者和管理员能读。成员正在用作头像的文件，同一个工作区的成员都能读。库里“文件”格子用的上传文件以前没记 `file_refs`，现在索引行时一起记，启动时补记一次（设置键 `access:row_file_refs`）。
+8. **关系列**：关联到看不到的库的列，行数据（`GET rows`、`query`）里每项是 `{ id, hidden: true }`，`computed` 里给 null；沿它汇总的列、公式里用到它（按名字或 key 出现在公式里判断）的列也给 null；表格文字、CSV 导出、MCP 的 `db_query` 和行属性写“无权查看”。
+9. **反向链接、最近**：代码里还没有这两个功能，没有要改的。
+10. **通知**：看不到的通知不再给——收件箱里那条标成已读（未读数不算它），agent 自己的标成已处理；一页被滤空时接着往后取，游标不会卡住。webhook 投递前再判断一次，看不到就放弃（错误“已经看不到这个页面”，不再重试）。建议被接受 / 拒绝的通知同样只发给还看得到的 agent。
+11. **`GET /pages/{id}`、`GET /workspaces/{ws}/pages`** 带 `access`、`my_role`（`orphan` 只在是的时候给）；别的返回 `Page` 的接口（建、改、放回）不带，字段是可选的。
+12. **MCP `set_access`**：`general`、`grants` 不给时保持现在的（继承中时以继承来的设置为起点）；HTTP 照约定（`grants` 不给 = 空单子）。
+13. **组的接口**（和 C 路网页对齐过）：`GET /workspaces/{ws}/groups` 回 `{ "groups": [{ id, name, about, external, members: 人数, … }] }`；`GET /groups/{id}` 的 `members` 是组员数组 `[{ id, name, kind: user|agent, email?, avatar? }]`；`POST` 收 `{ name, about?, external? }`（201），`PATCH` 收 `name`、`about`、`external`（`external: null` 清掉，不给不改）；重名 409，code `name_taken`（也加进了 `ErrorCode`）。加组员要是工作区成员（人或 agent）；重复加 200；移出不在组里的人 404；组名必填、最长 100 字，说明最长 2000 字，`external` 最长 200 字。不是成员或组不存在都是 404“组 X 不存在”。加减组员、删组后 SSE 发 `resync`。`external` 只存着，按它同步组员是 B 路的事。
+14. **授权单子**：`type` 收 `user`、`agent`、`group`；agent 用 `user` 或 `agent` 都行（网页发 `user`），存成 user，`GET` 返回 `type: "user", kind: "agent"`。`PUT` 回完整的访问设置，和 `GET` 一样。新错误码 `would_lock_out`（400）加进了 OpenAPI 的 `ErrorCode`。管理员（所有者、管理员）不受锁死保护限制。节点第一次有自己的设置时，单子里没有调用者就把他以 full 加进去（管理员也加），之后整个换掉单子时不再自动加。
+15. **operationId**：`get_page_access`、`set_page_access`、`list_groups`、`create_group`、`get_group`、`update_group`、`delete_group`、`add_group_member`、`remove_group_member`，都在 `sdks/operations.json` 的 skip 里（“M5 合并时登记”）。
+16. **审计**：没写审计代码。`set_access` 里留了注释，B 路接 `access.changed`；`admin.private_access`（管理员只靠管理员规则打开节点）也要 B 路在 `node_for` 里接。
+
+**已知不足**
+
+- 关系列：按看不到的关联列筛选、排序、分组时仍按真实值算（能被拿来试探）；公开分享页里的库表格不做“无权查看”处理。
+- 一个看得到的页面里链到看不到的页面时，公开分享页仍显示链接文字（M4 原样）。
+- 搜索结果先多取再过滤，看不到的很多时一页可能不满（最多取 2000 条）。
+
+**性能**（`cargo test --release -p oad-server --test access_bench -- --ignored --nocapture`，Mac mini，SQLite）
+
+1 万个节点（每层 3 个子节点，8 层，最深一层补齐），查的是工作区的 editor bob：
+
+| | 没有设置 | 200 个节点各自带设置 |
+|---|---|---|
+| 单次检查（索引里算，§1.5 要求中位数 ≤ 5 µs） | 中位数 209 ns，p99 292 ns | 中位数 334 ns，p99 542 ns |
+| `node_role` 整个入口（含取工作区角色的一次查询） | 中位数 15.8 µs | 中位数 15.7 µs |
+| 改了设置以后第一次检查（重建索引） | 3.5 ms | 5.0 ms |
+| `storage.pages`（不过滤，直接读库） | 7.4 ms | 7.2 ms |
+| 有过滤的 `list_pages`（§1.5 要求 ≤ 30 ms） | 11.9 ms | 13.3 ms |
+
+- §1.5 的两条都达标。
+- §8 第 9 条（`list_pages` 比 M4 慢不超过 10%）：在核心这一层，1 万个节点时过滤比直接读库多 4.5–6 ms（多 60%–80%），主要花在逐个节点算角色、给每个页面填 `access`、`my_role`。经 HTTP 时还有 1 万个页面的 JSON 序列化和传输，比例会小一些，但没有单独量。打开文档（`page_for` → `node_for`）多出来的是一次索引里的检查（中位数 0.2–0.3 µs），角色查询 M4 也有；索引过期后的第一次要重建（3.5–5 ms）。
+- 这次基准里 200 个设置一半是 `none` 加上 bob 的授权、一半是 `view`，bob 每个都看得到，量的是逐个算角色的开销，不是“看不到的很多”的情况。
+
+**测试**
+
+- `crates/oad-server/tests/access.rs`：规则和继承、锁死保护、参数检查、行、agent 封顶、组、事件过滤和 resync、同步和 room 的 4404、文件、搜索、回收站、通知、关系列、公开分享、orphan（8 个）。
+- `crates/oad-server/tests/access_matrix.rs`：矩阵（§8 第 1 条）。读 `docs/openapi.json`，HTTP 75 个（方法, 路径）用受限节点的真实编号（页面、块、版本、建议、评论串、评论、回收站里的子页、库、行、视图、作品、作品的集合和行、状态键、文件）都是 404 `not_found`，错误里不带标题和内容；同步、room 的 WebSocket 拒绝原因是 `not_found`；MCP `tools/list` 里每个涉及节点的工具都报“不存在”，列表类工具里看不到受限节点。不涉及节点的接口、工具在白名单里；新加的接口或工具既不在白名单、又填不上参数时测试失败。
+- `crates/oad-core/src/access.rs` 里的单元测试：角色、agent 封顶、索引里没有的节点。
+- 行为改了的旧测试：
+  - `crates/oad-server/tests/artifacts.rs` 的 `migration_backfills_state_creator`：退回到迁移 8 时要连 011 的四张表一起删。
+  - `crates/oad-core/tests/storage_pg.rs` 的 `migrate_users_pages`：迁移版本 10 → 11。
+  - `crates/oad-server/tests/media.rs` 的 `uploads_and_file_serving`：只读成员读别人刚传、还没写进任何页面的文件，以前 200，现在 404；写进页面后（等索引跟上）200。
+  - `crates/oad-server/tests/mcp.rs` 的 `every_tool`、`crates/oad-server/tests/mcp_i18n.rs` 的 `english_agent`：MCP 工具从 31 个变成 34 个（加了 `get_access`、`set_access`、`list_groups`）。

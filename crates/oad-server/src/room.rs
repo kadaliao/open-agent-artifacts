@@ -204,7 +204,7 @@ pub async fn handler(
     .await;
     let access = match who {
         Ok(Some(p)) => match s.core.room_access(&id, &p).await {
-            Ok(_) => Ok(p),
+            Ok(page) => Ok((p, page.workspace_id)),
             // 500 的细节不往外给
             Err(e) if e.code() == "internal" => Err(("internal".into(), "服务器出错了".into())),
             Err(e) => Err((e.code().to_string(), e.to_string())),
@@ -220,10 +220,10 @@ async fn serve(
     mut socket: WebSocket,
     s: AppState,
     artifact: String,
-    access: Result<Principal, (String, String)>,
+    access: Result<(Principal, String), (String, String)>,
     lang: Lang,
 ) {
-    let who = match access {
+    let (who, ws) = match access {
         Ok(p) => p,
         Err((code, message)) => {
             let _ = socket
@@ -233,6 +233,9 @@ async fn serve(
             return;
         }
     };
+    // 权限收回（看不到了）：关闭码 4404，客户端不要重连
+    let mut changes = s.core.access_watch(&ws);
+    changes.borrow_and_update();
     let (tx, mut rx) = mpsc::channel::<Utf8Bytes>(QUEUE);
     let rooms = s.rooms.clone();
     let Ok((room, conn, person)) = rooms.join(&artifact, &who, tx) else {
@@ -250,6 +253,24 @@ async fn serve(
             _ = &mut shutdown => {
                 let _ = sink.send(WsMessage::Close(None)).await;
                 break;
+            }
+            _ = crate::access::next_change(&mut changes) => {
+                match s.core.room_access(&artifact, &who).await {
+                    Ok(_) => {}
+                    Err(e) if e.code() == "internal" => {}
+                    Err(e) if e.code() == "not_found" => {
+                        let _ = sink.send(crate::access::close_not_found()).await;
+                        break;
+                    }
+                    // 还看得到、但不能再参与了（比如 agent 的 scope 降成了 read）
+                    Err(e) => {
+                        let _ = sink
+                            .send(WsMessage::Text(error(lang, e.code(), &e.to_string())))
+                            .await;
+                        let _ = sink.send(WsMessage::Close(None)).await;
+                        break;
+                    }
+                }
             }
             out = rx.recv() => match out {
                 Some(m) => {

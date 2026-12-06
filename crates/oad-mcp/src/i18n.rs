@@ -31,6 +31,7 @@ pub const INSTRUCTIONS: &str = "这是 Open Agent Docs：人和 Agent 一起写�
 - 作品（artifact）是团队作品库里的网页（HTML 等一组文件，每次发布是一个新版本）：第一次写前先读 artifact_guide；publish_artifact 新建或发新版本，edit_artifact 小改，read_artifact 读。改的时候带上 base_version（最新版本号），冲突了就重读再改。\n\
 - 想让人先过目再生效时，edit_page / rewrite_page 带 mode: \"suggest\"：改动变成修订建议（read_page 里是 {++插入++}[^s:编号]、{--删除--}[^s:编号] 这样的 CriticMarkup），人接受了才算数。\n\
 - 写长文档可以先建骨架：每一节先放一行 <?pending 这一节要写什么?>（占位块，别人能看到你要写什么），再用 edit_page 的 replace 逐个换成正文。详见 artifact_guide(topic: \"docs\")。\n\
+- 页面可以各自设访问权限：看不到的页面工具会报“不存在”。别把私密页面里的内容写到别人能看到的地方，详见 artifact_guide(topic: \"docs\")。\n\
 - 写给人看的内容用页面原来的语言。";
 
 const INSTRUCTIONS_EN: &str = "This is Open Agent Docs: documents written together by people and agents.\n\
@@ -44,6 +45,7 @@ const INSTRUCTIONS_EN: &str = "This is Open Agent Docs: documents written togeth
 - Artifacts are web pages in the team's library (a set of files such as HTML; every publish is a new version): read artifact_guide before writing your first one; publish_artifact creates one or publishes a new version, edit_artifact makes small changes, read_artifact reads it. Pass base_version (the latest version number) when changing one; on a conflict, read again and redo the change.\n\
 - When people should review a change before it takes effect, pass mode: \"suggest\" to edit_page / rewrite_page: the change becomes a suggestion (CriticMarkup such as {++inserted++}[^s:id] and {--deleted--}[^s:id] in read_page) and only counts once a person accepts it.\n\
 - For a long document you can lay out a skeleton first: put a line <?pending what this section will say?> for each section (a placeholder block, so others see what you are about to write), then replace them one by one with edit_page. See artifact_guide(topic: \"docs\").\n\
+- Pages can have their own access settings: tools say \"not found\" for pages you cannot see. Do not copy content from private pages to places others can see; see artifact_guide(topic: \"docs\").\n\
 - Write content meant for people in the page's original language.";
 
 pub static MCP: Table = &[
@@ -695,8 +697,8 @@ pub static MCP: Table = &[
     ),
     // 作品：参数说明
     (
-        "pages（默认）：怎么写作品页面；capabilities：能力列表和 oaa.d.ts；docs：文档的修订建议和占位块。",
-        "pages (default): how to write artifact pages; capabilities: the capability list and oaa.d.ts; docs: suggestions and placeholder blocks in documents.",
+        "pages（默认）：怎么写作品页面；capabilities：能力列表和 oaa.d.ts；docs：文档的修订建议、占位块和访问权限。",
+        "pages (default): how to write artifact pages; capabilities: the capability list and oaa.d.ts; docs: suggestions, placeholder blocks and access in documents.",
     ),
     (
         "能力名：user、state、comments、assets、downloads、db、room、databases、agent、sample。",
@@ -998,6 +1000,92 @@ pub static MCP: Table = &[
     ("（作品）", " (artifact)"),
     ("［作品］", "[artifact] "),
     (" · 锚点 {data}", " · anchor {data}"),
+    // M5：访问权限
+    (
+        "看一个页面、库或作品的访问设置：继承上级还是自己设的、一般访问（workspace / view / none）、授权单子（人、agent、组和各自的角色）、你自己的角色。",
+        "Show the access settings of a page, database or artifact: inherited from the parent or its own, the general access (workspace / view / none), the grants (people, agents, groups and their roles), and your own role.",
+    ),
+    (
+        "改一个页面、库或作品的访问设置（要 full）：inherit: true 改回继承上级；否则给 general 和 / 或 grants（不给的保持现在的）。改完后你自己必须还是 full，否则拒绝（would_lock_out）。只在有人明确要求时改。返回改后的设置。",
+        "Change the access settings of a page, database or artifact (needs full): inherit: true goes back to inheriting from the parent; otherwise give general and/or grants (what you leave out stays as it is). You must still be full afterwards, otherwise it is refused (would_lock_out). Only change access when someone explicitly asks. Returns the new settings.",
+    ),
+    (
+        "工作区的用户组：组名、group id、人数、说明。授权给组时用 group id（set_access 的 grants 里 type: group）。",
+        "The workspace's user groups: name, group id, member count and description. Use the group id to grant access to a group (type: group in set_access grants).",
+    ),
+    (
+        "user（人）/ agent / group（组）。",
+        "user (a person) / agent / group.",
+    ),
+    (
+        "人、agent 或组的编号。",
+        "Id of the person, agent or group.",
+    ),
+    (
+        "viewer（能看、能评论）/ editor（能改）/ full（还能改访问设置）。",
+        "viewer (can view and comment) / editor (can edit) / full (can also change access).",
+    ),
+    (
+        "true：删掉自己的设置，改回继承上级（其他参数不用给）。",
+        "true: drop the node's own settings and inherit from the parent again (no other arguments needed).",
+    ),
+    (
+        "一般访问：workspace（成员按各自的工作区角色）/ view（成员最多只能看）/ none（只有授权单子上的人和组）。不给就保持现在的。",
+        "General access: workspace (members get their workspace role) / view (members can at most view) / none (only the people and groups in the grants). Left out = keep the current one.",
+    ),
+    (
+        "授权单子，整个换掉：[{type, id, role}]。不给就保持现在的。",
+        "The grants, replaced as a whole: [{type, id, role}]. Left out = keep the current ones.",
+    ),
+    (
+        "workspace（成员按各自的工作区角色）",
+        "workspace (members get their workspace role)",
+    ),
+    ("view（成员最多只能看）", "view (members can at most view)"),
+    (
+        "none（只有授权单子上的人和组）",
+        "none (only the people and groups in the grants)",
+    ),
+    (
+        "访问设置（page_id: {id}）\n",
+        "Access settings (page_id: {id})\n",
+    ),
+    (
+        "继承上级：设置来自 page_id: {root}\n",
+        "Inherited: the settings come from page_id: {root}\n",
+    ),
+    (
+        "继承上级：一直到顶都没有设置，用默认的\n",
+        "Inherited: no settings all the way up, so the defaults apply\n",
+    ),
+    ("这个节点有自己的设置\n", "This node has its own settings\n"),
+    ("一般访问：{general}\n", "General access: {general}\n"),
+    ("授权单子：空\n", "Grants: none\n"),
+    ("授权单子：\n", "Grants:\n"),
+    (
+        "- 组《{name}》（id: {id}，{n} 人）：{role}\n",
+        "- group \"{name}\" (id: {id}, {n} members): {role}\n",
+    ),
+    (
+        "- agent {name}（id: {id}）：{role}\n",
+        "- agent {name} (id: {id}): {role}\n",
+    ),
+    (
+        "- {name}（id: {id}）：{role}\n",
+        "- {name} (id: {id}): {role}\n",
+    ),
+    ("你的角色：{role}{manage}", "Your role: {role}{manage}"),
+    ("（能改访问设置）", " (can change access)"),
+    ("已改访问设置。", "Access settings changed."),
+    (
+        "工作区里还没有用户组。",
+        "The workspace has no user groups yet.",
+    ),
+    (
+        "- {name}（group id: {id}，{n} 人）",
+        "- {name} (group id: {id}, {n} members)",
+    ),
+    ("：{about}", ": {about}"),
 ];
 
 /// 包一层引号（不进表：这种只有变量的模板反查时会误认别的句子）。

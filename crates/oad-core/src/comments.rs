@@ -284,19 +284,13 @@ impl Core {
         Ok((t, page))
     }
 
-    /// 评论用的页面权限：文档要写权限才能写评论；作品上能看的成员都能写（投票、报名这类页面所有人都要能参与），
-    /// read 范围的 agent 不行。
+    /// 评论用的页面权限（docs/m5-contract.md §1.1）：节点的 viewer 就能看、能评论；read 范围的 agent 只能看。
     async fn comment_page(&self, page_id: &str, who: &Principal, write: bool) -> Result<Page> {
-        let (page, role) = self.page_for(page_id, who, false).await?;
-        if write {
-            let ok = if page.kind == crate::artifacts::KIND {
-                who.kind != PrincipalKind::Agent || role.can_write()
-            } else {
-                role.can_write()
-            };
-            if !ok {
-                return Err(Error::Forbidden("只读权限".into()));
-            }
+        let (page, role) = self
+            .node_for(page_id, who, crate::access::NodeRole::Viewer)
+            .await?;
+        if write && who.kind == PrincipalKind::Agent && !role.can_edit() {
+            return Err(Error::Forbidden("只读权限".into()));
         }
         Ok(page)
     }
@@ -312,7 +306,7 @@ impl Core {
             workspace_id: page.workspace_id.clone(),
             name,
             data: json!({ "page_id": page.id, "thread_id": view.id, "comment_id": comment_id, "thread": view }),
-            to: crate::events::Audience::All,
+            to: crate::events::Audience::Node(page.id.clone()),
         });
     }
 
@@ -465,6 +459,7 @@ impl Core {
         if resolved {
             let comments = self.storage.thread_comments(thread_id).await?;
             let people = self.participants(&t, &comments, who).await?;
+            let people = self.who_can_see(&page, people, PrincipalKind::User).await?;
             let data = json!({
                 "page": { "id": page.id, "title": page.title },
                 "thread_id": t.id,
@@ -488,6 +483,25 @@ impl Core {
                 .await?;
         }
         Ok(view)
+    }
+
+    /// 只留下看得到这一页的人。
+    async fn who_can_see(
+        &self,
+        page: &Page,
+        ids: Vec<String>,
+        kind: PrincipalKind,
+    ) -> Result<Vec<String>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if self
+                .member_can_see(&page.workspace_id, &id, kind, &page.id)
+                .await?
+            {
+                out.push(id);
+            }
+        }
+        Ok(out)
     }
 
     /// 这串里说过话的人（不含 Agent、不含 except）。
@@ -662,6 +676,17 @@ impl Core {
                     .await?
             }
         };
+        // 看不到这一页的 agent 不叫（提到了照常记在评论里）
+        let mut seen = Vec::with_capacity(agents.len());
+        for a in agents {
+            if self
+                .member_can_see(&page.workspace_id, &a.id, PrincipalKind::Agent, &page.id)
+                .await?
+            {
+                seen.push(a);
+            }
+        }
+        let agents = seen;
         let url = self.notes.page_url(&page.id);
         let artifact = if page.kind == crate::artifacts::KIND {
             self.storage.artifact(&page.id).await?
@@ -725,11 +750,15 @@ impl Core {
         let mut notified: HashSet<String> = HashSet::from([who.user_id.clone()]);
         let mut rows = Vec::new();
         for (k, id) in &mentioned {
+            // 提到了看不到这一页的人：照常记在评论里，不发通知
             if *k == PrincipalKind::User
                 && members
                     .iter()
                     .any(|m| m.0 == PrincipalKind::User && &m.1 == id)
                 && notified.insert(id.clone())
+                && self
+                    .member_can_see(&page.workspace_id, id, PrincipalKind::User, &page.id)
+                    .await?
             {
                 rows.push(NewNotification {
                     workspace_id: page.workspace_id.clone(),
@@ -743,6 +772,12 @@ impl Core {
         if !prior.is_empty() {
             for u in self.participants(t, prior, who).await? {
                 if notified.insert(u.clone()) {
+                    if !self
+                        .member_can_see(&page.workspace_id, &u, PrincipalKind::User, &page.id)
+                        .await?
+                    {
+                        continue;
+                    }
                     rows.push(NewNotification {
                         workspace_id: page.workspace_id.clone(),
                         owner_id: u,

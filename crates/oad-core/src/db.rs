@@ -77,12 +77,14 @@ pub struct RowInput {
 }
 
 impl Core {
+    /// 库的事件（data 里都有 db_id）：只发给能看到这个库的人。
     pub(crate) fn emit_db(&self, workspace_id: &str, name: &'static str, data: Value) {
+        let db = data["db_id"].as_str().unwrap_or_default().to_string();
         self.events.emit(Event {
             workspace_id: workspace_id.to_string(),
             name,
             data,
-            to: crate::events::Audience::All,
+            to: crate::events::Audience::Node(db),
         });
     }
 
@@ -120,7 +122,8 @@ impl Core {
             views,
             lang,
         } = d;
-        self.require(workspace_id, who, true).await?;
+        self.check_place(workspace_id, who, parent_id.as_deref())
+            .await?;
         let schema = match schema {
             Some(s) => eng::check_schema(s, lang)?,
             None => default_schema(lang),
@@ -149,6 +152,7 @@ impl Core {
                 views.clone(),
             )
             .await?;
+        self.access.note_page(&page);
         self.events.page(crate::EventKind::Created, page.clone());
         Ok(DbInfo {
             page,
@@ -175,8 +179,17 @@ impl Core {
         who: &Principal,
         since: Option<i64>,
     ) -> Result<RowsDelta> {
-        self.db_for(db_id, who, false).await?;
-        let (seq, rows, deleted) = self.storage.db_rows(db_id, since).await?;
+        let (page, meta) = self.db_for(db_id, who, false).await?;
+        let (seq, mut rows, deleted) = self.storage.db_rows(db_id, since).await?;
+        // 关联到看不到的库：只给 { id, hidden: true }
+        let hidden = self
+            .hidden_props(&page, &eng::parse_schema(&meta.schema)?, who)
+            .await?;
+        if !hidden.is_empty() {
+            for r in &mut rows {
+                crate::access::mask_props(&mut r.props, &hidden);
+            }
+        }
         Ok(RowsDelta { seq, rows, deleted })
     }
 
@@ -359,6 +372,9 @@ impl Core {
     pub async fn query_db(&self, db_id: &str, who: &Principal, q: QueryReq) -> Result<Value> {
         let (page, meta) = self.db_for(db_id, who, false).await?;
         let view = build_view(&meta.views, &q)?;
+        let hidden = self
+            .hidden_props(&page, &eng::parse_schema(&meta.schema)?, who)
+            .await?;
         let c = self.engine(&page, &meta).await?;
         let r = c.eng.query(&view).map_err(|e| Error::BadRequest(e.msg))?;
         let rows: Vec<Value> = r
@@ -367,7 +383,19 @@ impl Core {
             .filter_map(|id| {
                 let d = c.eng.row(id)?;
                 let mut v = serde_json::to_value(d).ok()?;
-                v["computed"] = Value::Object(c.eng.computed(id));
+                let mut computed = c.eng.computed(id);
+                // 关联到看不到的库：只给 { id, hidden: true }，算出来的不给
+                if !hidden.is_empty() {
+                    if let Some(Value::Object(props)) = v.get_mut("props") {
+                        crate::access::mask_props(props, &hidden);
+                    }
+                    for k in &hidden {
+                        if computed.contains_key(k) {
+                            computed.insert(k.clone(), Value::Null);
+                        }
+                    }
+                }
+                v["computed"] = Value::Object(computed);
                 Some(v)
             })
             .collect();
@@ -388,6 +416,9 @@ impl Core {
         let lang = self.lang_of(&who.user_id).await;
         let offset = q.offset.unwrap_or(0);
         let view = build_view(&meta.views, &q)?;
+        let masked = self
+            .hidden_props(&page, &eng::parse_schema(&meta.schema)?, who)
+            .await?;
         let c = self.engine(&page, &meta).await?;
         let r = c.eng.query(&view).map_err(|e| Error::BadRequest(e.msg))?;
         // 视图里隐藏的列不列；按钮不列
@@ -418,6 +449,9 @@ impl Core {
                 cells: cols
                     .iter()
                     .map(|p| {
+                        if masked.contains(&p.key) {
+                            return crate::access::hidden_text(lang);
+                        }
                         eng::localize_display(
                             &c.eng.display(&p.key, &c.eng.value(id, &p.key)),
                             lang,
@@ -450,10 +484,17 @@ impl Core {
             return Ok(None);
         };
         let (dbp, meta) = self.db_for(&db, who, false).await?;
+        let hidden = self
+            .hidden_props(&dbp, &eng::parse_schema(&meta.schema)?, who)
+            .await?;
         let c = self.engine(&dbp, &meta).await?;
         let mut out = Vec::new();
         for p in &c.eng.schema().props {
             if matches!(p.kind, PropType::Title | PropType::Button) {
+                continue;
+            }
+            if hidden.contains(&p.key) {
+                out.push((p.name.clone(), crate::access::hidden_text(lang)));
                 continue;
             }
             let t =

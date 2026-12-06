@@ -316,7 +316,8 @@ impl Core {
         data: Vec<u8>,
         filename: Option<&str>,
     ) -> Result<Page> {
-        self.require(workspace_id, who, true).await?;
+        self.check_place(workspace_id, who, parent_id.as_deref())
+            .await?;
         if data.len() > MAX_IMPORT {
             return Err(Error::coded(
                 413,

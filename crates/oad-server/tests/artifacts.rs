@@ -1245,6 +1245,7 @@ async fn migration_backfills_state_creator() {
                  DROP TABLE type_blobs; DROP TABLE artifact_types; DROP INDEX artifacts_type;
                  ALTER TABLE artifacts DROP COLUMN type_major;
                  ALTER TABLE artifact_versions DROP COLUMN type_version;
+                 DROP TABLE group_members; DROP TABLE groups; DROP TABLE node_grants; DROP TABLE node_access;
                  PRAGMA user_version = 8;",
             )
             .unwrap();
@@ -1258,6 +1259,8 @@ async fn migration_backfills_state_creator() {
                  DROP INDEX {schema}.artifacts_type;
                  ALTER TABLE {schema}.artifacts DROP COLUMN type_major;
                  ALTER TABLE {schema}.artifact_versions DROP COLUMN type_version;
+                 DROP TABLE {schema}.group_members; DROP TABLE {schema}.groups;
+                 DROP TABLE {schema}.node_grants; DROP TABLE {schema}.node_access;
                  DELETE FROM {schema}.oad_migrations WHERE version >= 9;"
             );
             std::thread::spawn(move || {

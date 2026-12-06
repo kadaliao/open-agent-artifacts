@@ -325,7 +325,7 @@ impl Core {
             workspace_id: page.workspace_id.clone(),
             name: "page.suggestions",
             data: json!({ "page_id": page.id, "ids": ids, "action": action.as_str(), "by": by }),
-            to: crate::events::Audience::All,
+            to: crate::events::Audience::Node(page.id.clone()),
         });
         // 每个 agent 一条：它提的、这次被处理的那些编号
         let mut per_agent: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -347,6 +347,13 @@ impl Core {
                 continue;
             };
             if a.revoked_at.is_some() || a.workspace_id != page.workspace_id {
+                continue;
+            }
+            // 已经看不到这一页了：不通知
+            if !self
+                .member_can_see(&page.workspace_id, &a.id, PrincipalKind::Agent, &page.id)
+                .await?
+            {
                 continue;
             }
             let lang = self.lang_of(&a.id).await;

@@ -1176,7 +1176,11 @@ impl Core {
             }
             match self.page_for(id, who, write).await {
                 Ok(_) => {}
-                Err(Error::Forbidden(_) | Error::NotFound(_) | Error::Unauthorized(_)) => {
+                // 看不到的库和不存在的一样（不透露有没有）
+                Err(Error::NotFound(_)) => {
+                    return Err(bad("找不到这个库，或者它不在作品所在的工作区".into()));
+                }
+                Err(Error::Forbidden(_) | Error::Unauthorized(_)) => {
                     return Err(bad(if write {
                         "你没有这个库的写权限".into()
                     } else {
@@ -1204,7 +1208,7 @@ impl Core {
         Ok(self.artifact_view(&page, &row, &live).await)
     }
 
-    /// 工作区里的作品（不含回收站里的），按更新时间倒序；能看工作区就能列。
+    /// 工作区里的作品（不含回收站里的），按更新时间倒序；只列调用者看得到的。
     pub async fn list_artifacts(
         &self,
         workspace_id: &str,
@@ -1244,18 +1248,34 @@ impl Core {
                 .map(str::trim)
                 .filter(|q| !q.is_empty())
                 .map(str::to_string);
-        let mut rows = self
-            .storage
-            .artifact_list(
-                workspace_id,
-                ArtifactScan {
-                    type_id,
-                    q,
-                    after,
-                    limit: limit + 1,
-                },
-            )
-            .await?;
+        // 看不到的跳过：不够一页就接着往后取
+        let filter = self.node_filter(workspace_id, who).await?;
+        let mut rows = Vec::new();
+        let mut after = after;
+        loop {
+            let batch = self
+                .storage
+                .artifact_list(
+                    workspace_id,
+                    ArtifactScan {
+                        type_id: type_id.clone(),
+                        q: q.clone(),
+                        after: after.clone(),
+                        limit: limit + 1,
+                    },
+                )
+                .await?;
+            let full = batch.len() as i64 > limit;
+            for (p, r) in batch {
+                after = Some((p.updated_at, p.id.clone()));
+                if filter.can_see(self, &p.id).await? {
+                    rows.push((p, r));
+                }
+            }
+            if !full || rows.len() as i64 > limit {
+                break;
+            }
+        }
         let more = rows.len() as i64 > limit;
         rows.truncate(limit as usize);
         let cursor = if more {
@@ -1464,7 +1484,7 @@ impl Core {
                 "seq": ver.seq,
                 "author": { "id": who.user_id, "name": who.name, "kind": who.kind },
             }),
-            to: crate::events::Audience::All,
+            to: crate::events::Audience::Node(page.id.clone()),
         });
         if let Ok(Some(p)) = self.storage.page(&page.id).await {
             self.events.page(EventKind::Updated, p);
@@ -1478,7 +1498,8 @@ impl Core {
         who: &Principal,
         a: NewArtifact,
     ) -> Result<ArtifactView> {
-        self.require(workspace_id, who, true).await?;
+        self.check_place(workspace_id, who, a.parent_id.as_deref())
+            .await?;
         let caps = match &a.capabilities {
             Some(c) => Some(normalize_capabilities(c)?),
             None => None,
@@ -1578,6 +1599,7 @@ impl Core {
                 },
             )
             .await?;
+        self.access.note_page(&page);
         self.events.page(EventKind::Created, page.clone());
         self.after_publish(&page, &ver, who).await;
         Ok(self.artifact_view(&page, &row, &ver).await)
@@ -1597,7 +1619,8 @@ impl Core {
         is_zip: bool,
         type_id: Option<&str>,
     ) -> Result<ArtifactView> {
-        self.require(workspace_id, who, true).await?;
+        self.check_place(workspace_id, who, parent_id.as_deref())
+            .await?;
         let pkg = self.type_for_new(workspace_id, type_id).await?;
         if let Some(p) = &pkg {
             self.check_caps_for(workspace_id, who, Some(p), &json!({}))
@@ -2299,7 +2322,7 @@ impl Core {
             workspace_id: page.workspace_id.clone(),
             name: "artifact.state",
             data,
-            to: crate::events::Audience::All,
+            to: crate::events::Audience::Node(page.id.clone()),
         });
     }
 

@@ -1239,6 +1239,70 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
     ("docx 读不了", "Can't read the docx"),
     ("docx 读不了：{e}", "Can't read the docx: {e}"),
     ("生成 docx 失败：{e}", "Failed to build the docx: {e}"),
+    // M5：访问控制、用户组
+    ("要有完全权限（full）", "Full access is required"),
+    (
+        "没有原来上级的编辑权限，不能移走",
+        "You can't move it out: you can't edit its current parent",
+    ),
+    (
+        "行跟着所在的数据库，不能单独设访问权限",
+        "A row follows its database; it can't have its own access settings",
+    ),
+    (
+        "general 只能是 workspace、view、none，不是 {g}",
+        "general must be workspace, view or none, not {g}",
+    ),
+    (
+        "不继承时要给 general（workspace、view、none）",
+        "Give general (workspace, view or none) when not inheriting",
+    ),
+    (
+        "改完以后你自己就没有完全权限了：先把自己加进单子（full）",
+        "You would no longer have full access afterwards: add yourself to the grants (full) first",
+    ),
+    ("单子太长了（最多 500 项）", "Too many grants (at most 500)"),
+    (
+        "role 只能是 viewer、editor、full，不是 {r}",
+        "role must be viewer, editor or full, not {r}",
+    ),
+    (
+        "{id} 不是这个工作区的成员",
+        "{id} is not a member of this workspace",
+    ),
+    (
+        "type 只能是 user、agent、group，不是 {t}",
+        "type must be user, agent or group, not {t}",
+    ),
+    (
+        "{id} 在单子里出现了两次",
+        "{id} appears twice in the grants",
+    ),
+    ("组 {id} 不存在", "Group {id} not found"),
+    ("组名不能是空的", "The group name can't be empty"),
+    (
+        "组名最多 100 个字",
+        "The group name can be at most 100 characters",
+    ),
+    (
+        "说明最多 2000 个字",
+        "The description can be at most 2000 characters",
+    ),
+    (
+        "已经有叫 {name} 的组了",
+        "A group named {name} already exists",
+    ),
+    (
+        "external 最多 200 个字",
+        "external can be at most 200 characters",
+    ),
+    ("只有管理员能管用户组", "Only admins can manage user groups"),
+    ("成员 {user_id} 不存在", "Member {user_id} not found"),
+    (
+        "成员 {user_id} 不在这个组里",
+        "Member {user_id} is not in this group",
+    ),
+    ("无权查看", "No access"),
 ];
 
 /// oad-db 的话的英文（DbError、公式错误）：oad-db 只出中文，用到它的地方带上这张表翻。

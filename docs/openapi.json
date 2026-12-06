@@ -1,6 +1,76 @@
 {
   "components": {
     "schemas": {
+      "AccessInput": {
+        "description": "改访问设置：`{ \"inherit\": true }`，或者 `{ \"inherit\": false, \"general\": \"none\", \"grants\": [...] }`。",
+        "properties": {
+          "general": {
+            "description": "workspace / view / none；inherit 是 false 时要给",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grants": {
+            "description": "整个换掉；inherit 是 false 时不给 = 空单子（再加上自己，见约定 §1.1）",
+            "items": {
+              "$ref": "#/components/schemas/GrantInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "inherit": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "inherit"
+        ],
+        "type": "object"
+      },
+      "AccessView": {
+        "description": "节点的访问设置（`GET /pages/{id}/access`）。继承时 general、grants 是访问根的。",
+        "properties": {
+          "can_manage": {
+            "description": "调用者能不能改访问设置（full）",
+            "type": "boolean"
+          },
+          "general": {
+            "$ref": "#/components/schemas/General"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/GrantView"
+            },
+            "type": "array"
+          },
+          "inherit": {
+            "description": "继承上级（没有自己的设置）",
+            "type": "boolean"
+          },
+          "my_role": {
+            "$ref": "#/components/schemas/NodeRole",
+            "description": "调用者在这个节点上的角色"
+          },
+          "root": {
+            "description": "访问根：设置从哪个节点来（自己有设置时是自己）；null = 一直到顶都没有设置",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "inherit",
+          "general",
+          "grants",
+          "my_role",
+          "can_manage"
+        ],
+        "type": "object"
+      },
       "Ack": {
         "description": "处理完了：给 ids，或者 upto（编号 ≤ upto 的都算），至少给一个。",
         "properties": {
@@ -1081,6 +1151,32 @@
         },
         "type": "object"
       },
+      "CreateGroup": {
+        "properties": {
+          "about": {
+            "description": "说明",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external": {
+            "description": "OIDC 的组名：登录时按它同步成员",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "组名，工作区里不能重复",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "CreatePage": {
         "properties": {
           "after": {
@@ -1709,7 +1805,7 @@
         "type": "object"
       },
       "ErrorCode": {
-        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；\n作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、\ncapability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、\nforbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；\nM2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、\nno_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、\nupstream_error 502（模型服务出错）；\nM3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400\n（主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、\ntype_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、\ntype_unavailable 409（作品的类型被卸载了，发布时）。",
+        "description": "错误码：not_found 404、bad_request 400、unauthorized 401、forbidden 403、conflict 409、gone 410（邀请过期之类）、\ntoo_large 413、too_many_requests 429（带 Retry-After）、bad_gateway 502（去外部网站取东西失败）、internal 500；\n作品：version_conflict 409（base_version 不是最新版）、edit_not_applied 422（替换对不上）、rev_conflict 409（状态的修订号对不上）、\ncapability_not_declared 403（作品没声明这个能力）、not_a_document 409（对作品调了文档的接口）、\nforbidden_origin 403（沙箱里的页面，Origin: null，不能调接口）；\nM2：row_exists 409（db 新建时 id 已经有了）、limit_reached 409（db 的集合数、行数到上限）、invalid_capabilities 400（声明的库越权）、\nno_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 次数到上限）、not_configured 503（服务器没配模型）、\nupstream_error 502（模型服务出错）；\nM3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400\n（主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、\ntype_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、\ntype_unavailable 409（作品的类型被卸载了，发布时）；\nM5：would_lock_out 400（改访问设置后自己就不是 full 了）、name_taken 409（组名重复）。",
         "enum": [
           "not_found",
           "bad_request",
@@ -1740,7 +1836,9 @@
           "no_agent",
           "rate_limited",
           "not_configured",
-          "upstream_error"
+          "upstream_error",
+          "would_lock_out",
+          "name_taken"
         ],
         "type": "string"
       },
@@ -1806,6 +1904,227 @@
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      },
+      "General": {
+        "description": "一般访问：工作区成员凭工作区角色能拿到什么。",
+        "enum": [
+          "workspace",
+          "view",
+          "none"
+        ],
+        "type": "string"
+      },
+      "GrantInput": {
+        "description": "一条授权（`PUT /pages/{id}/access` 的请求体里）。",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "description": "viewer / editor / full",
+            "type": "string"
+          },
+          "type": {
+            "description": "user / agent / group",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "role"
+        ],
+        "type": "object"
+      },
+      "GrantView": {
+        "description": "`GET /pages/{id}/access` 里单子上的一项。",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalKind",
+                "description": "人或 agent（type 是 user 时）：user / agent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "members": {
+            "description": "组的成员数（type 是 group 时）",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/NodeRole"
+          },
+          "type": {
+            "description": "user（人或 agent）/ group",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "name",
+          "role"
+        ],
+        "type": "object"
+      },
+      "Group": {
+        "description": "用户组。",
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external": {
+            "description": "OIDC 的组名：登录时按它同步成员；null = 只在这里管",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "members": {
+            "description": "成员数（人和 agent）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "name",
+          "about",
+          "created_at",
+          "members"
+        ],
+        "type": "object"
+      },
+      "GroupDetail": {
+        "description": "组和组员（`GET /groups/{id}`）：和列表里的一样，只是 members 是组员列表（不是人数）。",
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external": {
+            "description": "OIDC 的组名：登录时按它同步成员；null = 只在这里管",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "members": {
+            "description": "组员（人和 agent），按注册的先后排",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "name",
+          "about",
+          "created_at",
+          "members"
+        ],
+        "type": "object"
+      },
+      "GroupList": {
+        "description": "工作区的组，按名字排；members 是人数。",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "type": "object"
+      },
+      "GroupMember": {
+        "description": "组员（`GET /groups/{id}` 的 members 里一项）。",
+        "properties": {
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PrincipalKind",
+            "description": "user / agent"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
         ],
         "type": "object"
       },
@@ -2431,6 +2750,16 @@
         ],
         "type": "object"
       },
+      "NodeRole": {
+        "description": "节点角色。",
+        "enum": [
+          "none",
+          "viewer",
+          "editor",
+          "full"
+        ],
+        "type": "string"
+      },
       "NoteAgent": {
         "properties": {
           "id": {
@@ -2517,6 +2846,17 @@
       },
       "Page": {
         "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/General",
+                "description": "访问根的一般访问（workspace / view / none）：页面列表和详情里按看的人给，别处（事件等）没有"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "format": "int64",
             "type": "integer"
@@ -2546,6 +2886,24 @@
           "kind": {
             "description": "page / database / row / artifact。",
             "type": "string"
+          },
+          "my_role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeRole",
+                "description": "看的人在这个节点上的角色（viewer / editor / full）：页面列表和详情里给"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orphan": {
+            "description": "上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "parent_id": {
             "type": [
@@ -2639,6 +2997,30 @@
           },
           "webhook": {
             "description": "null = 不用 webhook",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchGroup": {
+        "properties": {
+          "about": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external": {
+            "description": "OIDC 的组名；null 清掉，不给不改",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
             "type": [
               "string",
               "null"
@@ -9470,6 +9852,341 @@
         ]
       }
     },
+    "/groups/{id}": {
+      "delete": {
+        "operationId": "delete_group",
+        "parameters": [
+          {
+            "description": "组",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "删了"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "删组（管理员），授权单子里给这个组的一起删。",
+        "tags": [
+          "groups"
+        ]
+      },
+      "get": {
+        "operationId": "get_group",
+        "parameters": [
+          {
+            "description": "组",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDetail"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "组和组员（工作区成员都能看）：members 是组员列表。",
+        "tags": [
+          "groups"
+        ]
+      },
+      "patch": {
+        "operationId": "update_group",
+        "parameters": [
+          {
+            "description": "组",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          }
+        },
+        "summary": "改组名、说明、OIDC 组名（管理员）。名字重复 409 `name_taken`。",
+        "tags": [
+          "groups"
+        ]
+      }
+    },
+    "/groups/{id}/members/{user_id}": {
+      "delete": {
+        "operationId": "remove_group_member",
+        "parameters": [
+          {
+            "description": "组",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "成员（人或 agent）",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "移出组（管理员）。不在组里 404。",
+        "tags": [
+          "groups"
+        ]
+      },
+      "put": {
+        "operationId": "add_group_member",
+        "parameters": [
+          {
+            "description": "组",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "成员（人或 agent）",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "加进组（管理员）。要是这个工作区的成员（人或 agent）；已经在组里也是 200。",
+        "tags": [
+          "groups"
+        ]
+      }
+    },
     "/invites/{token}": {
       "get": {
         "description": "打开邀请链接时看的：哪个工作区、什么角色、谁邀请的。不用登录。",
@@ -10186,6 +10903,138 @@
         "summary": "PATCH /pages/{id}",
         "tags": [
           "pages"
+        ]
+      }
+    },
+    "/pages/{id}/access": {
+      "get": {
+        "operationId": "get_page_access",
+        "parameters": [
+          {
+            "description": "页面、库、作品或行（行给出所在库的设置）",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "GET /pages/{id}/access",
+        "tags": [
+          "access"
+        ]
+      },
+      "put": {
+        "operationId": "set_page_access",
+        "parameters": [
+          {
+            "description": "页面、库或作品",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "改访问设置：要有这个节点的完全权限（full）。改完后自己不再是 full 时拒绝（`400 would_lock_out`，管理员不受限制）；\n从继承改成自己设置时，单子自动加上自己（full）。行不能单独设。",
+        "tags": [
+          "access"
         ]
       }
     },
@@ -13274,6 +14123,158 @@
         "summary": "上传：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头。边读边数，超过上限就停。",
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/workspaces/{ws}/groups": {
+      "get": {
+        "operationId": "list_groups",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupList"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          }
+        },
+        "summary": "GET /workspaces/{ws}/groups",
+        "tags": [
+          "groups"
+        ]
+      },
+      "post": {
+        "operationId": "create_group",
+        "parameters": [
+          {
+            "description": "工作区",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            },
+            "description": "建好了"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "参数不对"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "冲突"
+          }
+        },
+        "summary": "建组（管理员）。名字重复 409 `name_taken`。",
+        "tags": [
+          "groups"
         ]
       }
     },

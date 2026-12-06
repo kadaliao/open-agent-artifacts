@@ -814,6 +814,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 组和组员（工作区成员都能看）：members 是组员列表。 */
+        get: operations["get_group"];
+        put?: never;
+        post?: never;
+        /** 删组（管理员），授权单子里给这个组的一起删。 */
+        delete: operations["delete_group"];
+        options?: never;
+        head?: never;
+        /** 改组名、说明、OIDC 组名（管理员）。名字重复 409 `name_taken`。 */
+        patch: operations["update_group"];
+        trace?: never;
+    };
+    "/groups/{id}/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 加进组（管理员）。要是这个工作区的成员（人或 agent）；已经在组里也是 200。 */
+        put: operations["add_group_member"];
+        post?: never;
+        /** 移出组（管理员）。不在组里 404。 */
+        delete: operations["remove_group_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/invites/{token}": {
         parameters: {
             query?: never;
@@ -963,6 +1000,27 @@ export interface paths {
         head?: never;
         /** PATCH /pages/{id} */
         patch: operations["patch_page"];
+        trace?: never;
+    };
+    "/pages/{id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /pages/{id}/access */
+        get: operations["get_page_access"];
+        /**
+         * 改访问设置：要有这个节点的完全权限（full）。改完后自己不再是 full 时拒绝（`400 would_lock_out`，管理员不受限制）；
+         *     从继承改成自己设置时，单子自动加上自己（full）。行不能单独设。
+         */
+        put: operations["set_page_access"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/pages/{id}/authors": {
@@ -1497,6 +1555,24 @@ export interface paths {
          * @description 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
          */
         post: operations["upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{ws}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /workspaces/{ws}/groups */
+        get: operations["list_groups"];
+        put?: never;
+        /** 建组（管理员）。名字重复 409 `name_taken`。 */
+        post: operations["create_group"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2039,6 +2115,27 @@ export interface webhooks {
 }
 export interface components {
     schemas: {
+        /** @description 改访问设置：`{ "inherit": true }`，或者 `{ "inherit": false, "general": "none", "grants": [...] }`。 */
+        AccessInput: {
+            /** @description workspace / view / none；inherit 是 false 时要给 */
+            general?: string | null;
+            /** @description 整个换掉；inherit 是 false 时不给 = 空单子（再加上自己，见约定 §1.1） */
+            grants?: components["schemas"]["GrantInput"][] | null;
+            inherit: boolean;
+        };
+        /** @description 节点的访问设置（`GET /pages/{id}/access`）。继承时 general、grants 是访问根的。 */
+        AccessView: {
+            /** @description 调用者能不能改访问设置（full） */
+            can_manage: boolean;
+            general: components["schemas"]["General"];
+            grants: components["schemas"]["GrantView"][];
+            /** @description 继承上级（没有自己的设置） */
+            inherit: boolean;
+            /** @description 调用者在这个节点上的角色 */
+            my_role: components["schemas"]["NodeRole"];
+            /** @description 访问根：设置从哪个节点来（自己有设置时是自己）；null = 一直到顶都没有设置 */
+            root?: string | null;
+        };
         /** @description 处理完了：给 ids，或者 upto（编号 ≤ upto 的都算），至少给一个。 */
         Ack: {
             /** @description 这些编号 */
@@ -2379,6 +2476,14 @@ export interface components {
             /** @description 从这个类型建（类型的 id，用它最新的版本）；不给是自由 HTML 作品 */
             type?: string | null;
         };
+        CreateGroup: {
+            /** @description 说明 */
+            about?: string | null;
+            /** @description OIDC 的组名：登录时按它同步成员 */
+            external?: string | null;
+            /** @description 组名，工作区里不能重复 */
+            name: string;
+        };
         CreatePage: {
             after?: string | null;
             icon?: string | null;
@@ -2599,10 +2704,11 @@ export interface components {
          *     M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
          *     （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
          *     type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
-         *     type_unavailable 409（作品的类型被卸载了，发布时）。
+         *     type_unavailable 409（作品的类型被卸载了，发布时）；
+         *     M5：would_lock_out 400（改访问设置后自己就不是 full 了）、name_taken 409（组名重复）。
          * @enum {string}
          */
-        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin" | "row_exists" | "limit_reached" | "invalid_capabilities" | "invalid_type" | "unsupported_runtime" | "invalid_content" | "path_reserved_by_type" | "type_exists" | "type_in_use" | "type_unavailable" | "no_agent" | "rate_limited" | "not_configured" | "upstream_error";
+        ErrorCode: "not_found" | "bad_request" | "unauthorized" | "forbidden" | "conflict" | "gone" | "too_large" | "too_many_requests" | "bad_gateway" | "internal" | "version_conflict" | "edit_not_applied" | "rev_conflict" | "capability_not_declared" | "not_a_document" | "forbidden_origin" | "row_exists" | "limit_reached" | "invalid_capabilities" | "invalid_type" | "unsupported_runtime" | "invalid_content" | "path_reserved_by_type" | "type_exists" | "type_in_use" | "type_unavailable" | "no_agent" | "rate_limited" | "not_configured" | "upstream_error" | "would_lock_out" | "name_taken";
         ErrorInfo: {
             code: components["schemas"]["ErrorCode"];
             /** @description 给人看的原因 */
@@ -2626,6 +2732,77 @@ export interface components {
             content_base64?: string | null;
             /** @description 作品里的路径，如 `index.html`、`js/app.js` */
             path: string;
+        };
+        /**
+         * @description 一般访问：工作区成员凭工作区角色能拿到什么。
+         * @enum {string}
+         */
+        General: "workspace" | "view" | "none";
+        /** @description 一条授权（`PUT /pages/{id}/access` 的请求体里）。 */
+        GrantInput: {
+            id: string;
+            /** @description viewer / editor / full */
+            role: string;
+            /** @description user / agent / group */
+            type: string;
+        };
+        /** @description `GET /pages/{id}/access` 里单子上的一项。 */
+        GrantView: {
+            id: string;
+            kind?: components["schemas"]["PrincipalKind"] | null;
+            /**
+             * Format: int64
+             * @description 组的成员数（type 是 group 时）
+             */
+            members?: number | null;
+            name: string;
+            role: components["schemas"]["NodeRole"];
+            /** @description user（人或 agent）/ group */
+            type: string;
+        };
+        /** @description 用户组。 */
+        Group: {
+            about: string;
+            /** Format: int64 */
+            created_at: number;
+            created_by?: string | null;
+            /** @description OIDC 的组名：登录时按它同步成员；null = 只在这里管 */
+            external?: string | null;
+            id: string;
+            /**
+             * Format: int64
+             * @description 成员数（人和 agent）
+             */
+            members: number;
+            name: string;
+            workspace_id: string;
+        };
+        /** @description 组和组员（`GET /groups/{id}`）：和列表里的一样，只是 members 是组员列表（不是人数）。 */
+        GroupDetail: {
+            about: string;
+            /** Format: int64 */
+            created_at: number;
+            created_by?: string | null;
+            /** @description OIDC 的组名：登录时按它同步成员；null = 只在这里管 */
+            external?: string | null;
+            id: string;
+            /** @description 组员（人和 agent），按注册的先后排 */
+            members: components["schemas"]["GroupMember"][];
+            name: string;
+            workspace_id: string;
+        };
+        /** @description 工作区的组，按名字排；members 是人数。 */
+        GroupList: {
+            groups: components["schemas"]["Group"][];
+        };
+        /** @description 组员（`GET /groups/{id}` 的 members 里一项）。 */
+        GroupMember: {
+            avatar?: string | null;
+            email?: string | null;
+            id: string;
+            /** @description user / agent */
+            kind: components["schemas"]["PrincipalKind"];
+            name: string;
         };
         /** @description 中英两种语言的一句话（type.json 里可以只写一种，另一种用同一句）。 */
         I18nText: {
@@ -2818,6 +2995,11 @@ export interface components {
             /** @description 新 token（旧的马上失效） */
             token: string;
         };
+        /**
+         * @description 节点角色。
+         * @enum {string}
+         */
+        NodeRole: "none" | "viewer" | "editor" | "full";
         NoteAgent: {
             id: string;
             name: string;
@@ -2841,6 +3023,7 @@ export interface components {
         /** @description 评论时叫谁：false = 谁也不叫，`["agent:<id>", ...]` = 只叫这些（不给 / null = 按规则）。 */
         Notify: boolean | string[];
         Page: {
+            access?: components["schemas"]["General"] | null;
             /** Format: int64 */
             created_at: number;
             created_by?: string | null;
@@ -2850,6 +3033,9 @@ export interface components {
             id: string;
             /** @description page / database / row / artifact。 */
             kind?: string;
+            my_role?: components["schemas"]["NodeRole"] | null;
+            /** @description 上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给 */
+            orphan?: boolean | null;
             parent_id?: string | null;
             position: string;
             title: string;
@@ -2876,6 +3062,12 @@ export interface components {
             scope?: string | null;
             /** @description null = 不用 webhook */
             webhook?: string | null;
+        };
+        PatchGroup: {
+            about?: string | null;
+            /** @description OIDC 的组名；null 清掉，不给不改 */
+            external?: string | null;
+            name?: string | null;
         };
         PatchPage: {
             after?: string | null;
@@ -7043,6 +7235,271 @@ export interface operations {
             };
         };
     };
+    get_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDetail"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删了 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchGroup"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_group_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+                /** @description 成员（人或 agent） */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_group_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 组 */
+                id: string;
+                /** @description 成员（人或 agent） */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     invite_info: {
         parameters: {
             query?: never;
@@ -7571,6 +8028,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_page_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 页面、库、作品或行（行给出所在库的设置） */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_page_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 页面、库或作品 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessInput"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
                 };
             };
             /** @description 参数不对 */
@@ -9901,6 +10462,128 @@ export interface operations {
             };
             /** @description 太大 */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_groups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupList"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 工作区 */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGroup"];
+            };
+        };
+        responses: {
+            /** @description 建好了 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description 参数不对 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 没有权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 找不到 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description 冲突 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

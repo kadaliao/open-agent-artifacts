@@ -1,6 +1,7 @@
 //! 领域逻辑：页面树、正文（CRDT）、登录、事件。不含 HTTP，HTTP 在 oad-server。
 //!
 //! 可替换的部分是 trait：[`Storage`]（首版 SQLite）、[`AuthProvider`]（内置账号 / 可信请求头 / 不登录）。
+pub mod access;
 pub mod agents;
 pub mod artifact_db;
 pub mod artifacts;
@@ -15,6 +16,7 @@ pub mod dbschema;
 pub mod docx;
 mod error;
 pub mod events;
+pub mod groups;
 pub mod history;
 pub mod hub;
 pub mod i18n;
@@ -178,6 +180,8 @@ pub struct Core {
     pub artifacts: artifacts::Artifacts,
     /// 内置的作品类型（服务器启动时设），见 [`types`]。
     pub types: types::Types,
+    /// 访问控制的索引和代次，见 [`access`]。
+    pub access: access::AccessHub,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -313,9 +317,19 @@ impl Core {
             signer,
             artifacts: Default::default(),
             types: Default::default(),
+            access: Default::default(),
         });
+        notes.attach(&core);
         tokio::spawn(notes.run(Box::pin(core.on_shutdown())));
         core.spawn_trash_purger();
+        {
+            let c = core.clone();
+            tokio::spawn(async move {
+                if let Err(e) = c.backfill_row_file_refs().await {
+                    tracing::warn!("补记库里文件格子的引用失败：{e}");
+                }
+            });
+        }
         Ok(core)
     }
 
@@ -402,14 +416,18 @@ impl Core {
         Ok(role)
     }
 
-    /// 页面（不含回收站里的）和调用者在那个工作区的角色。
+    /// 页面（不含回收站里的）和调用者的角色。
+    ///
+    /// 按节点的访问设置检查（见 [`access`]）：看不到和不存在一样报 404；能看不能写报 403。
+    /// 返回的角色是调用者在这个节点上的角色，用工作区角色的样子表示（[`access::NodeRole::as_role`]）。
     pub async fn page_for(&self, id: &str, who: &Principal, write: bool) -> Result<(Page, Role)> {
-        let page = match self.storage.page(id).await? {
-            Some(p) if p.deleted_at.is_none() => p,
-            _ => return Err(Error::NotFound(format!("页面 {id} 不存在"))),
+        let need = if write {
+            access::NodeRole::Editor
+        } else {
+            access::NodeRole::Viewer
         };
-        let role = self.require(&page.workspace_id, who, write).await?;
-        Ok((page, role))
+        let (page, role) = self.node_for(id, who, need).await?;
+        Ok((page, role.as_role()))
     }
 
     /// 文档页面（作品不是：409 `not_a_document`，作品用 `/artifacts/{id}`）。
@@ -421,9 +439,11 @@ impl Core {
         Ok((page, role))
     }
 
+    /// 侧栏的页面：只给看得到的，带上 access、my_role、orphan（见 [`Core::visible_pages`]）。
     pub async fn list_pages(&self, workspace_id: &str, who: &Principal) -> Result<Vec<Page>> {
         self.require(workspace_id, who, false).await?;
-        self.storage.pages(workspace_id).await
+        let pages = self.storage.pages(workspace_id).await?;
+        self.visible_pages(workspace_id, who, pages).await
     }
 
     pub async fn create_page(
@@ -435,7 +455,8 @@ impl Core {
         title: Option<String>,
         icon: Option<String>,
     ) -> Result<Page> {
-        self.require(workspace_id, who, true).await?;
+        self.check_place(workspace_id, who, parent_id.as_deref())
+            .await?;
         let title = title.unwrap_or_default();
         // 正文的初始状态：标题写进 Y.Text "title"，和 pages.title 一致
         let doc = PageDoc::new(oad_doc::server_client_id());
@@ -453,6 +474,7 @@ impl Core {
                 kind: "page".into(),
             })
             .await?;
+        self.access.note_page(&page);
         self.events.page(EventKind::Created, page.clone());
         Ok(page)
     }
@@ -474,7 +496,29 @@ impl Core {
                 Some(None) => Placement::First,
                 Some(Some(a)) => Placement::After(a),
             };
+            // 换了上级：新上级要 editor（顶层看工作区角色），原来的上级也要 editor
+            let reparent = parent != page.parent_id;
+            if reparent {
+                self.check_place(&page.workspace_id, who, parent.as_deref())
+                    .await?;
+                if let Some(old) = &page.parent_id {
+                    self.node_for(old, who, access::NodeRole::Editor)
+                        .await
+                        .map_err(|e| match e {
+                            Error::NotFound(_) => {
+                                Error::Forbidden("没有原来上级的编辑权限，不能移走".into())
+                            }
+                            e => e,
+                        })?;
+                } else {
+                    self.require(&page.workspace_id, who, true).await?;
+                }
+            }
+            let visibility = self.moving(&page, parent.as_deref()).await?;
             page = self.storage.move_page(id, parent, place).await?;
+            if reparent {
+                self.access.bump(&page.workspace_id, visibility);
+            }
             self.events.page(EventKind::Moved, page.clone());
         }
         match self.storage.page(id).await? {
@@ -501,7 +545,7 @@ impl Core {
                 workspace_id: page.workspace_id.clone(),
                 name: "db.changed",
                 data: serde_json::json!({ "db_id": db, "seq": m.seq }),
-                to: crate::events::Audience::All,
+                to: crate::events::Audience::Node(db.clone()),
             });
         }
         Ok(gone)
