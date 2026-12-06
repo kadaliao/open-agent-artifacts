@@ -1,0 +1,11 @@
+{
+  "id": "whiteboard",
+  "version": "1.0.0",
+  "name": { "zh": "白板", "en": "Whiteboard" },
+  "description": { "zh": "无限画布：便签、形状、连线、分组框，大家一起改", "en": "An infinite canvas of sticky notes, shapes, arrows and frames, edited together" },
+  "icon": "whiteboard",
+  "entry": "index.html",
+  "content": { "root": "content/", "index": "content/board.json", "template": "template/", "schema": "schema.json" },
+  "capabilities": { "content": {}, "room": {}, "assets": {}, "downloads": {}, "user": {} },
+  "runtime": "1"
+}

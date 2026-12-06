@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Whiteboard</title>
+  <!-- 白板类型的页面：不引用任何外部资源（离线可用），系统字体。脚本见 app.js（ES 模块），共用的部分在 kit.js / kit.css。 -->
+  <link rel="stylesheet" href="kit.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" class="wb" aria-busy="true">
+    <div id="stage" class="wb-stage" tabindex="0" role="application" aria-roledescription="whiteboard" aria-label="Whiteboard">
+      <svg id="svg" class="wb-svg" xmlns="http://www.w3.org/2000/svg">
+        <g id="world"><g id="layer-frames"></g><g id="layer-els"></g></g>
+        <g id="ui"></g>
+      </svg>
+      <div id="labels" class="wb-labels"></div>
+      <div id="cursors" class="wb-cursors" aria-hidden="true"></div>
+      <div id="editor-layer" class="wb-editor-layer"></div>
+    </div>
+  </div>
+  <p id="status" class="wb-sr" role="status" aria-live="polite"></p>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
