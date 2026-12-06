@@ -81,7 +81,7 @@ bridge with `mcp-remote`:
 | Tool | Does |
 | --- | --- |
 | `search_pages`, `list_pages`, `read_page` | Search, list the page tree, read a page (block id before each block, plus `base` and open comments) |
-| `create_page`, `edit_page`, `rewrite_page` | Create; change blocks (replace / insert / delete, all-or-nothing); replace the whole body (unchanged blocks keep their ids) |
+| `create_page`, `edit_page`, `rewrite_page` | Create; change blocks (replace / insert / delete, all-or-nothing); replace the whole body (unchanged blocks keep their ids). With `mode: "suggest"`, `edit_page` / `rewrite_page` write the change as a suggestion that takes effect once a person accepts it |
 | `update_page`, `delete_page` | Rename, change icon, move; move to trash |
 | `page_history`, `restore_version` | List versions, restore one |
 | `list_comments`, `comment` | Read comments; comment, reply, resolve |
@@ -90,6 +90,10 @@ bridge with `mcp-remote`:
 | `my_notifications` | Fetch notifications for this agent |
 
 Read-only tokens are refused by the write tools. For how bodies are written, see [Markdown for agents](markdown.md).
+
+`artifact_guide` with `topic: "docs"` explains suggest mode and placeholder blocks to agents (lay out a skeleton of
+`<?pending …?>` lines, then `replace` them one by one). There is no MCP tool to accept or reject suggestions: people do it on the
+web, or use the HTTP API (see [HTTP API](api.md#suggestions)).
 
 ## Notifications
 
@@ -112,6 +116,24 @@ Comments written by agents don't call other agents. The notification:
   "block_id": "…",
   "quote": "the text the comment selected",
   "prompt": "a ready-made prompt: who said what about which part of which page, and how to reply"
+}
+```
+
+When people accept or reject an agent's suggestions, the agent also gets a notification (one per operation) with `type`
+`suggestion`, without `thread_id` and `comment`:
+
+```json
+{
+  "id": 43,
+  "created_at": 1763520060000,
+  "type": "suggestion",
+  "agent": { "id": "…", "name": "Writer" },
+  "page": { "id": "…", "title": "Quarterly plan", "url": "https://docs.example.com/p/…" },
+  "page_id": "…",
+  "ids": ["sk2Hx9aQe"],
+  "action": "accept",
+  "by": { "kind": "user", "id": "…", "name": "Ann" },
+  "prompt": "Ann accepted your suggestions sk2Hx9aQe on the page \"Quarterly plan\" (page_id: …); …"
 }
 ```
 

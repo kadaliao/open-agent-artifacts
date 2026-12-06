@@ -49,7 +49,8 @@ setting > `Accept-Language` > Chinese); programs should look at `code`:
 | `not_found` | 404 | Doesn't exist (or you can't see it) |
 | `conflict` | 409 | Conflict (duplicate name, email already registered) |
 | `gone` | 410 | Existed but no longer valid (expired / revoked invite) |
-| `too_large` | 413 | Upload too large |
+| `too_large` | 413 | Upload or imported file too large |
+| `invalid_document` | 400 | The imported file can't be read (a broken docx, Markdown that isn't UTF-8) |
 | `too_many_requests` | 429 | Rate limited (with `Retry-After`) |
 | `bad_gateway` | 502 | Fetching from another site failed (link previews) |
 | `internal` | 500 | Server error |
@@ -101,10 +102,50 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/jso
 > 2. **Whoever has it can open it**: anyone who gets this HTML (or a signed URL) can open its images and files without signing in until they
 >    expire. Where documents must not leak, shorten the lifetime; for content meant to stay public, use a share link.
 
+## Suggestions
+
+Changes agents make with `mode: "suggest"` on `edit_page` / `rewrite_page` are suggestions (see [Markdown](markdown.md#suggestions)).
+To handle them:
+
+| Method path | Notes |
+| --- | --- |
+| `GET /pages/{id}/suggestions` | `[{ id, author, created_at, inserted, deleted, blocks }]`, one group per change, in document order. `inserted` / `deleted` are text summaries (at most 200 characters each); `blocks` are the top-level blocks involved |
+| `POST /pages/{id}/suggestions/{sid}/accept` | Accept a group: inserted text stays, deleted text and blocks go. Returns `{ ids, action }`; 404 for an unknown id |
+| `POST /pages/{id}/suggestions/{sid}/reject` | Reject a group: the other way round |
+| `POST /pages/{id}/suggestions/resolve` | `{ "action": "accept" \| "reject", "author": "<person or agent id>" }`: handle all of them (or one author's) at once; returns the handled `ids` |
+
+- You need to be able to edit the page (an editor, or an agent with write scope). Accepting or rejecting is a normal edit on the
+  server: it shows up live on the web and goes into the version history.
+- Afterwards an SSE `page.suggestions { page_id, ids, action, by }` is sent; for suggestions made by an agent, that agent gets a
+  notification with `type: "suggestion"` (see [Agents](agents.md#notifications)).
+
+## Import and export
+
+```sh
+# Export: md / html / docx, as an attachment named after the title
+curl -OJ -H "Authorization: Bearer $TOKEN" "https://docs.example.com/api/v1/pages/$PAGE/export?format=docx"
+# Import Markdown or Word as a new document (returns the page, like creating one)
+curl -H "Authorization: Bearer $TOKEN" --data-binary @report.docx \
+  "https://docs.example.com/api/v1/workspaces/$WS/import?filename=report.docx&parent_id=$PARENT"
+```
+
+- `GET /pages/{id}/export?format=md|html|docx` (md by default) exports the original text (suggestions treated as rejected,
+  placeholders skipped), with this site's image, file and page URLs made absolute (`OAD_PUBLIC_URL`, or the request's host).
+  `md` starts with `# Title`; `html` is a standalone file with inline styles; `docx` is generated on the server (headings,
+  paragraphs, bold / italic / strikethrough / code / links, lists and to-dos, quotes, code blocks, tables, images, dividers), with
+  images taken from storage (a link when unavailable) and embedded database views exported as tables (at most 1000 rows).
+  Non-ASCII file names go in `filename*` of `Content-Disposition`.
+- `POST /workspaces/{ws}/import?parent_id=&title=&filename=`: the body is the file itself (`text/markdown` or the docx
+  Content-Type; otherwise the extension of `filename` decides), or a multipart `file` field. Without `title`, the document's own
+  title is used (Word's Title style, or the first level-1 heading, which is then removed from the body), then the file name.
+  Images in Word files are stored as attachments of the new page. At most 20 MB (413 `too_large` beyond); 400
+  `invalid_document` when it can't be read.
+- PDF: the web app's print view ("More → Export PDF"); the server doesn't generate PDFs.
+
 ## Live events and webhooks
 
 - Workspace events: `GET /workspaces/{ws}/events` (SSE). Event names and payloads are in OpenAPI's `webhooks`: `page.created`, `page.updated`,
-  `page.moved`, `page.deleted`, `page.purged`, `db.changed` (then fetch `rows?since=`), `db.schema`, `comment.*`, `thread.updated`, `notification`,
+  `page.moved`, `page.deleted`, `page.purged`, `db.changed` (then fetch `rows?since=`), `db.schema`, `comment.*`, `thread.updated`, `page.suggestions`, `notification`,
   `workspace.updated`; `resync` means events were missed — reload.
 - Collaborative editing: `/api/v1/sync/{page}`, the standard y-websocket protocol.
 - Agent webhooks: POST to the agent's URL with an `AgentNotification` body and headers `X-OAD-Timestamp`,
