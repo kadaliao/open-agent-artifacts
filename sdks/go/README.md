@@ -73,6 +73,8 @@ if errors.Is(err, oad.ErrNotFound) { … }
 var ae *oad.APIError
 if errors.As(err, &ae) {
 	log.Println(ae.StatusCode, ae.Code, ae.Message, ae.RetryAfter)
+	var live int64
+	ae.Detail("live_version", &live)   // other fields of the `error` object (ae.Details holds them all as raw JSON)
 }
 ```
 
@@ -109,7 +111,7 @@ gzip is handled by Go's HTTP stack (br is not advertised: the standard library c
 
 ## Pagination
 
-Lists with `next_cursor` (versions, database history, trash, inbox, agent notifications): `List` returns one page, `ListAll` iterates every item across pages:
+Lists with a cursor (versions, database history, trash, inbox, agent notifications, artifacts, artifact rows): `List` returns one page, `ListAll` iterates every item across pages:
 
 ```go
 for v, err := range client.Pages.Versions.ListAll(ctx, pageID, oad.PagesVersionsListParams{Limit: 50}) {
@@ -119,6 +121,51 @@ for v, err := range client.Pages.Versions.ListAll(ctx, pageID, oad.PagesVersions
 ```
 
 Breaking out of the loop stops fetching. Iteration stops when `next_cursor` is empty, a page is empty, or the cursor does not advance.
+
+## Artifacts
+
+An artifact is a set of files (HTML, JS, images…) with versions; pages inside it use `window.oaa` for shared state,
+data rows, the viewer and so on (see docs/en/artifacts.md).
+
+```go
+a, err := client.Artifacts.Create(ctx, ws, oad.ArtifactsCreateParams{
+	Title:        oad.Some("Lunch vote"),
+	Files:        oad.Some([]oad.FileInput{{Path: "index.html", Content: oad.Some("<h1>Vote</h1>")}}),
+	Capabilities: oad.Some(map[string]any{"state": map[string]any{}}),
+})
+_, err = client.Artifacts.Edit(ctx, a.ID, oad.ArtifactsEditParams{
+	BaseVersion: a.LiveVersion,
+	Edits:       []oad.TextEdit{{OldText: "Vote", NewText: "Lunch vote"}},
+})
+rc, err := client.Artifacts.Files.Get(ctx, a.ID, "index.html", oad.ArtifactsFilesGetParams{})   // close rc when done
+
+// shared state: IfRev 0 means "must not exist yet"; a stale rev is 409 rev_conflict with the current entry
+_, err = client.Artifacts.State.Set(ctx, a.ID, "votes/alice", oad.ArtifactsStateSetParams{Value: map[string]any{"choice": "noodles"}, IfRev: oad.Some[int64](0)})
+var ae *oad.APIError
+if errors.As(err, &ae) && ae.Code == "rev_conflict" {
+	var cur oad.StateEntry
+	ae.Detail("current", &cur)
+}
+entry, err := client.Artifacts.State.Get(ctx, a.ID, "nope")                 // nil, nil when the key doesn't exist
+
+// from a type: the type's template plus your content
+c, err := client.Artifacts.Create(ctx, ws, oad.ArtifactsCreateParams{Type: oad.Some("checklist"), Title: oad.Some("Release")})
+f, _ := os.Open("site.zip")
+imp, err := client.Artifacts.Import(ctx, ws, f, "application/zip", oad.ArtifactsImportParams{})   // a zip, or a single HTML file
+```
+
+### Publish a directory (CI)
+
+```go
+art, err := client.PublishDir(ctx, "dist", oad.PublishDirParams{Title: "Weekly report"})   // new artifact (also Type, ParentID, Workspace)
+art, err = client.PublishDir(ctx, "dist", oad.PublishDirParams{ArtifactID: art.ID, BaseVersion: art.LiveVersion, Label: os.Getenv("GIT_SHA")})
+```
+
+- Files and directories starting with `.` (`.git`, `.env`…) and symlinks are skipped.
+- html, css, js, json, svg, md… are sent as UTF-8 text, everything else as base64.
+- A file larger than `MaxFileSize` (default 100 MB) returns `*oad.FileTooLargeError{Path, Size, Limit}` before anything is sent.
+- Updating needs `BaseVersion`; if someone published in between you get 409 `version_conflict`, and `ae.Detail("live_version", &v)` gives the latest version.
+- `Mode` defaults to `oad.PublishModeReplace` (the directory is the whole artifact); `oad.PublishModePatch` only adds and replaces files.
 
 ## Events
 
@@ -206,7 +253,7 @@ client := oad.NewClient(oad.WithBaseURL(srv.URL), oad.WithHeaderSecret("dev"))
 cd sdks/go
 go generate ./...   # regenerate zz_generated_*.go after openapi.json / operations.json change (commit the output)
 go test ./...       # unit tests; TestGeneratedUpToDate checks the generated code is current
-OAD_BINARY=../../target/debug/open-agent-docs go test ./... -run Conformance   # conformance scenarios S1–S15
+OAD_BINARY=../../target/debug/open-agent-docs go test ./... -run Conformance   # conformance scenarios S1–S19
 ```
 
 The generator is in `internal/codegen`; the hand-written runtime (client, retries, event streams, webhooks, launcher) is kept separate from generated code.

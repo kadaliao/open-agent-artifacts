@@ -2665,7 +2665,7 @@ type PutStateBody struct {
 	// IfRev 要对上的修订号；0 = 必须还不存在
 	IfRev Opt[int64] `json:"if_rev"`
 	// Value 任意 JSON（序列化后 ≤ 256 KB）
-	Value map[string]any `json:"value"`
+	Value any `json:"value"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
@@ -2674,7 +2674,7 @@ func (m PutStateBody) MarshalJSON() ([]byte, error) {
 	if m.IfRev.IsSet() {
 		o["if_rev"] = m.IfRev
 	}
-	o["value"] = nonNilMap(m.Value)
+	o["value"] = m.Value
 	return json.Marshal(o)
 }
 
@@ -3432,7 +3432,7 @@ type StateEntry struct {
 	UpdatedAt int64          `json:"updated_at"`
 	UpdatedBy Opt[AuthorRef] `json:"updated_by"`
 	// Value 任意 JSON
-	Value map[string]any `json:"value"`
+	Value any `json:"value"`
 }
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
@@ -3447,7 +3447,7 @@ func (m StateEntry) MarshalJSON() ([]byte, error) {
 	if m.UpdatedBy.IsSet() {
 		o["updated_by"] = m.UpdatedBy
 	}
-	o["value"] = nonNilMap(m.Value)
+	o["value"] = m.Value
 	return json.Marshal(o)
 }
 

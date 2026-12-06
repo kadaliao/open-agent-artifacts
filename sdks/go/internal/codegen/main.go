@@ -16,6 +16,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -147,11 +148,17 @@ type Hint struct {
 	Upload    string `json:"upload"`
 	Download  bool   `json:"download"`
 	JS        string `json:"js"`
+	// 翻页时下一页游标的字段名（默认 next_cursor）
+	NextCursor string `json:"next_cursor"`
 }
 
 type OpsTable struct {
 	Operations map[string]Hint   `json:"operations"`
 	Skip       map[string]string `json:"skip"`
+	// 文档写成 object、其实是任意 JSON 的字段（模型.字段）：生成 any
+	AnyJSON struct {
+		Fields []string `json:"fields"`
+	} `json:"any_json"`
 }
 
 // 手写的补充：生成的参数多几个字段，调完再走一个手写的函数。
@@ -246,6 +253,8 @@ type gen struct {
 	decls map[string]string
 	// 正在生成的（防递归）
 	pending map[string]bool
+	// operations.json 的 any_json：Go 类型名.字段名
+	anyJSON map[string]bool
 }
 
 func generate(specRaw, opsRaw []byte) (map[string][]byte, error) {
@@ -257,7 +266,11 @@ func generate(specRaw, opsRaw []byte) (map[string][]byte, error) {
 	if err := json.Unmarshal(opsRaw, &table); err != nil {
 		return nil, fmt.Errorf("operations.json: %w", err)
 	}
-	g := &gen{spec: &spec, schemas: spec.Components.Schemas, decls: map[string]string{}, pending: map[string]bool{}}
+	g := &gen{spec: &spec, schemas: spec.Components.Schemas, decls: map[string]string{}, pending: map[string]bool{}, anyJSON: map[string]bool{}}
+	for _, f := range table.AnyJSON.Fields {
+		m, k, _ := strings.Cut(f, ".")
+		g.anyJSON[typeName(m)+"."+k] = true
+	}
 
 	// 模型
 	names := sortedKeys(g.schemas)
@@ -454,6 +467,9 @@ func (g *gen) fields(owner string, s *Schema) ([]field, error) {
 		t, nullable, err := g.goType(p, owner+camel(k))
 		if err != nil {
 			return nil, fmt.Errorf("%s.%s: %w", owner, k, err)
+		}
+		if g.anyJSON[owner+"."+k] {
+			t = "any"
 		}
 		f := field{json: k, goName: camel(k), doc: p.Description, required: req[k]}
 		if o, dup := seen[f.goName]; dup {
@@ -838,10 +854,21 @@ func (g *gen) method(b *bytes.Buffer, recv, coreExpr, display string, o *op) err
 	}
 
 	// 参数结构体
+	inPath := map[string]bool{}
+	for _, a := range pathArgs {
+		inPath[a.name] = true
+	}
 	var pf []pfield
 	for _, p := range o.o.Parameters {
+		in, required := p.In, p.Required
 		switch p.In {
 		case "query":
+		case "path":
+			if inPath[p.Name] {
+				continue
+			}
+			// 文档把查询参数标成了 path（服务器那边 IntoParams 没写 parameter_in = Query）：按可选的查询参数处理
+			in, required = "query", false
 		case "header":
 			if strings.EqualFold(p.Name, "Last-Event-ID") || strings.EqualFold(p.Name, "X-Filename") {
 				continue
@@ -856,7 +883,7 @@ func (g *gen) method(b *bytes.Buffer, recv, coreExpr, display string, o *op) err
 		if p.In == "header" {
 			t = "string"
 		}
-		pf = append(pf, pfield{goName: camel(p.Name), typ: t, doc: p.Description, in: p.In, wire: p.Name, required: p.Required})
+		pf = append(pf, pfield{goName: camel(p.Name), typ: t, doc: p.Description, in: in, wire: p.Name, required: required})
 	}
 	sort.SliceStable(pf, func(i, j int) bool { return pf[i].goName < pf[j].goName })
 
@@ -970,6 +997,8 @@ func (g *gen) method(b *bytes.Buffer, recv, coreExpr, display string, o *op) err
 		args = append(args, "name string", "file io.Reader")
 	case "csv":
 		args = append(args, "csv io.Reader")
+	case "body":
+		args = append(args, "body io.Reader", "contentType string")
 	}
 	if hasParams {
 		args = append(args, "params "+paramsType)
@@ -1056,6 +1085,9 @@ func (g *gen) method(b *bytes.Buffer, recv, coreExpr, display string, o *op) err
 	case kind == "sse":
 		doc += "\n逐条给出通知；断了自动重连，带上收到的最后一个编号接着收。ctx 取消就停；401、403、404 给一个错误后停。"
 	}
+	if h.Upload == "body" {
+		doc += "\n请求体是 body 的全部内容，类型是 contentType（空字符串是 application/octet-stream）。"
+	}
 	if hasHook && h.Name == "pages.create" {
 		doc += "\n给了 params.Markdown 就再把它写成正文；建好了但写正文失败时，页面和错误一起返回。"
 	}
@@ -1100,7 +1132,10 @@ func (g *gen) method(b *bytes.Buffer, recv, coreExpr, display string, o *op) err
 			case "float64":
 				conv, zero = "strconv.FormatFloat("+val+", 'f', -1, 64)", "0"
 			default:
-				return fmt.Errorf("查询参数 %s 的类型 %s 不支持", f.wire, f.typ)
+				if !g.stringEnum(f.typ) {
+					return fmt.Errorf("查询参数 %s 的类型 %s 不支持", f.wire, f.typ)
+				}
+				conv, zero = "string("+val+")", `""`
 			}
 			if f.required {
 				fmt.Fprintf(b, "\tq.Set(%q, %s)\n", f.wire, conv)
@@ -1120,6 +1155,8 @@ func (g *gen) method(b *bytes.Buffer, recv, coreExpr, display string, o *op) err
 		b.WriteString("\treq.setHeader(\"X-Filename\", encodeURIComponent(name))\n\treq.setReader(file, \"application/octet-stream\")\n")
 	case "csv":
 		b.WriteString("\treq.setReader(csv, \"text/csv; charset=utf-8\")\n")
+	case "body":
+		b.WriteString("\tif contentType == \"\" {\n\t\tcontentType = \"application/octet-stream\"\n\t}\n\treq.setReader(body, contentType)\n")
 	}
 	if bodyType != "" {
 		var parts []string
@@ -1179,18 +1216,49 @@ func (g *gen) method(b *bytes.Buffer, recv, coreExpr, display string, o *op) err
 		if unwrapOpt {
 			items += ".Value()"
 		}
+		nk := h.NextCursor
+		if nk == "" {
+			nk = "next_cursor"
+		}
+		rs := g.resolve(resp.Content["application/json"].Schema)
+		ns := rs.Properties[nk]
+		if ns == nil {
+			return fmt.Errorf("响应里没有 %s", nk)
+		}
+		nt, nnull, err := g.goType(ns, "")
+		if err != nil {
+			return err
+		}
+		if nt != "string" {
+			return fmt.Errorf("%s 不是字符串", nk)
+		}
+		next := "page." + camel(nk)
+		if nnull || !slices.Contains(rs.Required, nk) {
+			next += ".Value()"
+		}
 		fmt.Fprintf(b, "// %sAll 逐条取完 %s 的所有页（自动带上 cursor 取下一页）。break 出循环就不再取了；出错时给一次错误后停。\n", name, name)
 		fmt.Fprintf(b, "func (%s) %sAll(%s) iter.Seq2[%s, error] {\n", recv, name, strings.Join(args, ", "), itemType)
 		fmt.Fprintf(b, "\treturn paginate(params.Cursor, func(cursor string) ([]%s, string, error) {\n", itemType)
 		b.WriteString("\t\tp := params\n\t\tp.Cursor = cursor\n")
 		fmt.Fprintf(b, "\t\tpage, err := %s.%s(%s)\n", recvVar(recv), name, strings.Join(callArgs, ", "))
 		b.WriteString("\t\tif err != nil {\n\t\t\treturn nil, \"\", err\n\t\t}\n")
-		fmt.Fprintf(b, "\t\treturn %s, page.NextCursor.Value(), nil\n\t})\n}\n\n", items)
+		fmt.Fprintf(b, "\t\treturn %s, %s, nil\n\t})\n}\n\n", items, next)
 	}
 	return nil
 }
 
 func recvVar(recv string) string { return recv[:strings.Index(recv, " ")] }
+
+// stringEnum：Go 类型名是不是生成的字符串枚举（type X string）。
+func (g *gen) stringEnum(goName string) bool {
+	for name, s := range g.schemas {
+		if typeName(name) == goName {
+			ts := s.types()
+			return len(s.Enum) > 0 && len(ts) == 1 && ts[0] == "string"
+		}
+	}
+	return false
+}
 
 func anyRequired(pf []pfield) bool {
 	for _, f := range pf {
