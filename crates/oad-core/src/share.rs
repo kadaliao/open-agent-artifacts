@@ -147,4 +147,28 @@ impl Core {
         }
         Ok(true)
     }
+
+    /// 公开分享里看一个库时不给看的关联库：不在分享范围里的。关联到它们的列（和因此算出来的）在分享页上写“无权查看”，
+    /// 筛选、排序也拿不到它们（[`Core::db_public_table`] 的 `hide`）。
+    pub async fn share_hidden_dbs(
+        &self,
+        share: &Share,
+        root: &Page,
+        db_id: &str,
+    ) -> Result<std::collections::BTreeSet<String>> {
+        let mut out = std::collections::BTreeSet::new();
+        let (Some(page), Some(meta)) = (
+            self.storage.page(db_id).await?,
+            self.storage.database(db_id).await?,
+        ) else {
+            return Ok(out);
+        };
+        let schema = crate::dbengine::parse_schema(&meta.schema)?;
+        for id in crate::access::related_dbs(&page, &schema) {
+            if !self.in_scope(share, root, &id).await? {
+                out.insert(id);
+            }
+        }
+        Ok(out)
+    }
 }

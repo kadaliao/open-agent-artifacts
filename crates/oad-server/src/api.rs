@@ -1,7 +1,7 @@
 //! `/api/v1` 下的 JSON 接口。
 use crate::openapi::{DocNode, ErrorBody};
 use crate::{ApiError, AppState, sync};
-use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -19,7 +19,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::net::SocketAddr;
 use tokio::sync::broadcast::error::RecvError;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
@@ -255,11 +254,7 @@ pub(crate) async fn login(
     parts: Parts,
     Body(b): Body<LoginBody>,
 ) -> ApiResult<Response> {
-    let ip = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip().to_string())
-        .unwrap_or_default();
+    let ip = crate::client_ip::of(&parts.extensions);
     let key = format!("{ip}|{}", b.email.trim().to_lowercase());
     if let Some(wait) = s.login_limit.check(&key) {
         let mut res = ApiError::new(

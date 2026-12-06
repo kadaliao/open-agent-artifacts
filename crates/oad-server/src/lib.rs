@@ -4,6 +4,7 @@ mod api;
 mod artifact_db;
 mod artifacts;
 mod audit;
+pub mod client_ip;
 mod collab;
 mod content;
 mod dbs;
@@ -64,6 +65,9 @@ pub struct ServerConfig {
     pub content_csp_sources: Vec<String>,
     /// 内置作品类型的目录（`OAD_TYPES_DIR`）：下面每个子目录是一个类型，和打进二进制的 `types/` 一起用，同一个 id 用这里的。
     pub types_dir: Option<PathBuf>,
+    /// 信得过的反向代理（`OAD_TRUSTED_PROXIES`）：对端是它们时才看 `X-Forwarded-For`（审计、登录限流、请求限流的 IP）。
+    /// 默认空：谁都不信，只用 TCP 对端地址。
+    pub trusted_proxies: client_ip::TrustedProxies,
 }
 
 impl Default for ServerConfig {
@@ -81,6 +85,7 @@ impl Default for ServerConfig {
             content_url: None,
             content_csp_sources: content::DEFAULT_CDN.iter().map(|s| s.to_string()).collect(),
             types_dir: None,
+            trusted_proxies: client_ip::TrustedProxies::default(),
         }
     }
 }
@@ -130,6 +135,11 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             guard::check,
         ))
+        // 最外层：先算出请求方的 IP（信得过的代理后面按 X-Forwarded-For），限流、审计、登录都用它
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            client_ip::resolve,
+        ))
         .with_state(state)
 }
 
@@ -161,6 +171,11 @@ pub fn api_router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             guard::check,
+        ))
+        // 最外层：先算出请求方的 IP（信得过的代理后面按 X-Forwarded-For），限流、审计、登录都用它
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            client_ip::resolve,
         ))
         .with_state(state)
 }
@@ -217,11 +232,7 @@ async fn rate_limit(
         .map(|s| format!("sig:{s}"));
     let key = match token.or(sig) {
         Some(t) => oad_core::ids::hash_token(&t),
-        None => req
-            .extensions()
-            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-            .map(|c| c.0.ip().to_string())
-            .unwrap_or_default(),
+        None => client_ip::of(req.extensions()),
     };
     let q = s.rate.hit(&key);
     let mut res = if q.ok {

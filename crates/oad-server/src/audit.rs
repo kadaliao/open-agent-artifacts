@@ -5,7 +5,7 @@ use crate::AppState;
 use crate::api::{ApiResult, Auth};
 use crate::openapi::ErrorBody;
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Path, Query, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -13,7 +13,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use oad_core::audit::{AuditQuery, AuditRow, RequestMeta};
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
 pub fn routes() -> Router<AppState> {
@@ -22,12 +21,13 @@ pub fn routes() -> Router<AppState> {
         .route("/workspaces/{ws}/audit.csv", get(audit_csv))
 }
 
-/// 记下请求的来源：IP 是连接的对端地址（前面有反向代理时是代理的地址），User-Agent 原样（最多 300 字）。
+/// 记下请求的来源：IP 是请求方的地址（[`crate::client_ip`]：默认是连接的对端；配了 `OAD_TRUSTED_PROXIES`、
+/// 对端是信得过的代理时按 `X-Forwarded-For`），User-Agent 原样（最多 300 字）。
 pub(crate) async fn request_meta(req: Request, next: Next) -> Response {
     let ip = req
         .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip().to_string());
+        .get::<crate::client_ip::ClientIp>()
+        .map(|c| c.0.to_string());
     let user_agent = req
         .headers()
         .get(header::USER_AGENT)

@@ -614,12 +614,18 @@ impl Core {
         };
         let limit = limit.clamp(1, 100);
         let filter = self.node_filter(workspace_id, who).await?;
-        // 先多取一些；过滤完不够、索引里又还有，就取更多（最多 2000 条）
+        // 看不到的节点（访问索引里认得的）在查询里就排除，看不到的再多也不会把看得到的挤出去
+        let exclude = Arc::new(match &filter.subject {
+            Some(s) => self.access_index(workspace_id).await?.hidden_nodes(s),
+            None => vec![],
+        });
+        // 不在索引里的（刚建的节点）照旧逐条查：先多取一些，过滤完不够、索引里又还有，就取更多（最多 2000 条）
         let mut want = (limit * 3).max(30);
         let hits = loop {
             let ix = self.search.index.clone();
             let (ws, text) = (workspace_id.to_string(), q.to_string());
             let n = want;
+            let exclude = exclude.clone();
             let hits = tokio::task::spawn_blocking(move || {
                 ix.search(&SearchQuery {
                     workspace_id: &ws,
@@ -627,6 +633,7 @@ impl Core {
                     kind,
                     limit: n,
                     per_page,
+                    exclude: &exclude,
                 })
             })
             .await

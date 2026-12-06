@@ -366,7 +366,11 @@ async fn build(
     );
     // 行：先列属性
     if target.kind == "row" {
-        let props = core.row_props_public(&target, lang).await?;
+        let hide = match &target.parent_id {
+            Some(db) => core.share_hidden_dbs(&cx.share, &cx.root, db).await?,
+            None => Default::default(),
+        };
+        let props = core.row_props_public(&target, lang, &hide).await?;
         if !props.is_empty() {
             body.push_str("<dl class=\"props\">");
             for (k, v) in props {
@@ -691,9 +695,10 @@ async fn table_html(
     view: Option<&str>,
     offset: usize,
 ) -> oad_core::Result<String> {
+    let hide = s.core.share_hidden_dbs(&cx.share, &cx.root, db).await?;
     let (cols, rows, total) = s
         .core
-        .db_public_table(db, view, offset, TABLE_ROWS, cx.lang)
+        .db_public_table(db, view, offset, TABLE_ROWS, cx.lang, &hide)
         .await?;
     let mut h = String::new();
     let more = if offset + rows.len() < total {
@@ -770,9 +775,10 @@ async fn more_rows(
         return Err(ApiError::not_found("分享链接无效或已关闭"));
     }
     let offset = q.offset.unwrap_or(0);
+    let hide = s.core.share_hidden_dbs(&share, &root, &db).await?;
     let (_, rows, total) = s
         .core
-        .db_public_table(&db, q.view.as_deref(), offset, TABLE_ROWS, lang)
+        .db_public_table(&db, q.view.as_deref(), offset, TABLE_ROWS, lang, &hide)
         .await?;
     let cx = Ctx {
         token: token.clone(),

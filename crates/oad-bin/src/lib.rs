@@ -516,6 +516,9 @@ pub async fn start(env: &Env) -> Result<Running, String> {
             content_url,
             content_csp_sources,
             types_dir: env.get("OAD_TYPES_DIR").map(PathBuf::from),
+            trusted_proxies: oad_server::client_ip::TrustedProxies::parse(
+                &env.get("OAD_TRUSTED_PROXIES").unwrap_or_default(),
+            )?,
             ..ServerConfig::default()
         },
         artifacts: artifact_limits(env)?,

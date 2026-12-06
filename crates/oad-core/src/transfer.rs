@@ -294,8 +294,18 @@ impl Core {
             if p.kind != "database" || p.workspace_id != page.workspace_id {
                 continue;
             }
+            // 导出的人看不到的关联库：写“无权查看”
+            let Ok(Some(meta)) = self.storage.database(&db).await else {
+                continue;
+            };
+            let Ok(mask) = self
+                .relation_mask(&p, &crate::dbengine::parse_schema(&meta.schema)?, who)
+                .await
+            else {
+                continue;
+            };
             if let Ok((columns, rows, _)) = self
-                .db_public_table(&db, view.as_deref(), 0, MAX_DB_ROWS, lang)
+                .db_public_table(&db, view.as_deref(), 0, MAX_DB_ROWS, lang, &mask.dbs)
                 .await
             {
                 a.tables.insert(

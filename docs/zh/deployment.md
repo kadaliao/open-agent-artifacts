@@ -21,7 +21,9 @@ OAD_PUBLIC_URL=https://docs.example.com OAD_COOKIE_SECURE=true \
 - `/api/v1/sync/*` 是 WebSocket（协作编辑），要支持 Upgrade；
 - `/api/v1/workspaces/*/events`、`/api/v1/agent/notifications/stream` 是 SSE，不能缓冲；
 - `/mcp` 是 Streamable HTTP（也会用 SSE）；
-- 代理要传原来的 `Host`（或 `X-Forwarded-Host`），服务器靠它判断同源。
+- 代理要传原来的 `Host`（或 `X-Forwarded-Host`），服务器靠它判断同源；
+- 审计日志、登录限流要看到真实的客户端 IP，就把代理的地址写进 `OAD_TRUSTED_PROXIES`（下面的例子是 `127.0.0.1`），
+  服务器才按代理加的 `X-Forwarded-For` 取 IP；不配时记的是代理的地址（客户端自己带的 `X-Forwarded-For` 不会被信）。
 
 **Caddy**（自动申请证书，WebSocket、SSE 不用额外配置）：
 
@@ -73,6 +75,7 @@ User=oad
 Environment=OAD_DATA_DIR=/var/lib/oad
 Environment=OAD_PUBLIC_URL=https://docs.example.com
 Environment=OAD_COOKIE_SECURE=true
+Environment=OAD_TRUSTED_PROXIES=127.0.0.1
 ExecStart=/usr/local/bin/open-agent-docs serve
 Restart=on-failure
 

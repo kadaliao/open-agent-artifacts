@@ -341,10 +341,11 @@ impl Core {
         lang: crate::i18n::Lang,
     ) -> Result<(String, String)> {
         let (page, meta) = self.db_for(db_id, who, false).await?;
-        let hidden = self
-            .hidden_props(&page, &crate::dbengine::parse_schema(&meta.schema)?, who)
+        let mask = self
+            .relation_mask(&page, &crate::dbengine::parse_schema(&meta.schema)?, who)
             .await?;
-        let c = self.engine(&page, &meta).await?;
+        let hidden = &mask.props;
+        let c = self.engine_masked(&page, &meta, &mask.dbs).await?;
         let cols: Vec<Prop> = c
             .eng
             .schema()

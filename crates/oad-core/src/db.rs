@@ -9,6 +9,7 @@ use crate::{Core, Error, PageDoc, Result};
 use oad_db::schema::{PropType, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 /// 短随机串（属性 key、视图 id）。
 pub fn short_id(n: usize) -> String {
@@ -207,6 +208,8 @@ impl Core {
         if rows.len() > 10_000 {
             return Err(Error::BadRequest("一次最多加 1 万行".into()));
         }
+        self.check_hidden_writes(&page, &meta, who, rows.iter().flat_map(|r| r.props.keys()))
+            .await?;
         let mut rows = rows;
         {
             let mut c = self.engine(&page, &meta).await?;
@@ -219,6 +222,36 @@ impl Core {
             self.save_new_options(&page, &meta, added, who).await?;
         }
         self.add_db_rows_raw(&page, who, rows).await
+    }
+
+    /// 改行时不能碰看不到的关联列（§1.2）：按名字写关联时要在那个库里找行，能拿来试探它里面有什么。
+    /// 在规范化之前查，错误和那个库里有没有这一行无关。
+    async fn check_hidden_writes<'a>(
+        &self,
+        page: &Page,
+        meta: &DbMeta,
+        who: &Principal,
+        keys: impl Iterator<Item = &'a String>,
+    ) -> Result<()> {
+        let schema = eng::parse_schema(&meta.schema)?;
+        if crate::access::related_dbs(page, &schema).is_empty() {
+            return Ok(());
+        }
+        let mask = self.relation_mask(page, &schema, who).await?;
+        if mask.props.is_empty() {
+            return Ok(());
+        }
+        for k in keys {
+            if let Some(p) = schema.find(k)
+                && mask.props.contains(&p.key)
+            {
+                return Err(Error::Forbidden(format!(
+                    "看不到「{}」关联的库，不能改这一列",
+                    p.name
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// 加已经规范化好的行。
@@ -283,6 +316,8 @@ impl Core {
         if ops.is_empty() {
             return Ok((meta.seq, vec![]));
         }
+        self.check_hidden_writes(&page, &meta, who, ops.iter().flat_map(|o| o.set.keys()))
+            .await?;
         let title_key = eng::title_key(&meta.schema)?;
         let mut clean = Vec::with_capacity(ops.len());
         {
@@ -372,10 +407,12 @@ impl Core {
     pub async fn query_db(&self, db_id: &str, who: &Principal, q: QueryReq) -> Result<Value> {
         let (page, meta) = self.db_for(db_id, who, false).await?;
         let view = build_view(&meta.views, &q)?;
-        let hidden = self
-            .hidden_props(&page, &eng::parse_schema(&meta.schema)?, who)
+        // 看不到的关联库不装进引擎：按这些列筛选、排序、分组时关联当作不存在
+        let mask = self
+            .relation_mask(&page, &eng::parse_schema(&meta.schema)?, who)
             .await?;
-        let c = self.engine(&page, &meta).await?;
+        let hidden = &mask.props;
+        let c = self.engine_masked(&page, &meta, &mask.dbs).await?;
         let r = c.eng.query(&view).map_err(|e| Error::BadRequest(e.msg))?;
         let rows: Vec<Value> = r
             .ids
@@ -387,9 +424,9 @@ impl Core {
                 // 关联到看不到的库：只给 { id, hidden: true }，算出来的不给
                 if !hidden.is_empty() {
                     if let Some(Value::Object(props)) = v.get_mut("props") {
-                        crate::access::mask_props(props, &hidden);
+                        crate::access::mask_props(props, hidden);
                     }
-                    for k in &hidden {
+                    for k in hidden {
                         if computed.contains_key(k) {
                             computed.insert(k.clone(), Value::Null);
                         }
@@ -416,10 +453,11 @@ impl Core {
         let lang = self.lang_of(&who.user_id).await;
         let offset = q.offset.unwrap_or(0);
         let view = build_view(&meta.views, &q)?;
-        let masked = self
-            .hidden_props(&page, &eng::parse_schema(&meta.schema)?, who)
+        let mask = self
+            .relation_mask(&page, &eng::parse_schema(&meta.schema)?, who)
             .await?;
-        let c = self.engine(&page, &meta).await?;
+        let masked = &mask.props;
+        let c = self.engine_masked(&page, &meta, &mask.dbs).await?;
         let r = c.eng.query(&view).map_err(|e| Error::BadRequest(e.msg))?;
         // 视图里隐藏的列不列；按钮不列
         let hidden: Vec<String> = q
@@ -484,10 +522,11 @@ impl Core {
             return Ok(None);
         };
         let (dbp, meta) = self.db_for(&db, who, false).await?;
-        let hidden = self
-            .hidden_props(&dbp, &eng::parse_schema(&meta.schema)?, who)
+        let mask = self
+            .relation_mask(&dbp, &eng::parse_schema(&meta.schema)?, who)
             .await?;
-        let c = self.engine(&dbp, &meta).await?;
+        let hidden = &mask.props;
+        let c = self.engine_masked(&dbp, &meta, &mask.dbs).await?;
         let mut out = Vec::new();
         for p in &c.eng.schema().props {
             if matches!(p.kind, PropType::Title | PropType::Button) {
@@ -585,9 +624,11 @@ impl Core {
         let s = eng::parse_schema(&meta.schema)?;
         let mut names = std::collections::HashMap::new();
         for p in &s.props {
+            // 看不到的库不写库名（和不存在一样）
             if let Some(r) = &p.relation
                 && let Some(x) = self.storage.page(&r.db_id).await?
                 && x.workspace_id == page.workspace_id
+                && self.node_role(&r.db_id, who).await?.can_view()
             {
                 names.insert(r.db_id.clone(), x.title);
             }
@@ -767,7 +808,8 @@ impl Core {
     }
 
     /// 公开分享里的表格（不查权限，调用方确认过在分享范围里）：按第一个视图（或给的视图）的筛选、排序、隐藏的列，
-    /// 返回 (列名, 这一段的行 (id, 每格的文字), 总行数)。
+    /// 返回 (列名, 这一段的行 (id, 每格的文字), 总行数)。`hide` 是看的人看不到的关联库（分享范围外的、导出的人
+    /// 看不到的）：关联到它们的列和因此算出来的列写“无权查看”，引擎里也不装它们（筛选、排序拿不到）。
     pub async fn db_public_table(
         &self,
         db_id: &str,
@@ -775,6 +817,7 @@ impl Core {
         offset: usize,
         limit: usize,
         lang: crate::i18n::Lang,
+        hide: &BTreeSet<String>,
     ) -> Result<(Vec<String>, Vec<(String, Vec<String>)>, usize)> {
         let page = self
             .storage
@@ -808,7 +851,8 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
-        let c = self.engine(&page, &meta).await?;
+        let mask = crate::access::RelMask::new(&eng::parse_schema(&meta.schema)?, hide.clone());
+        let c = self.engine_masked(&page, &meta, &mask.dbs).await?;
         let r = c.eng.query(&view).map_err(|e| Error::BadRequest(e.msg))?;
         let cols: Vec<_> = c
             .eng
@@ -826,6 +870,9 @@ impl Core {
                     id.clone(),
                     cols.iter()
                         .map(|p| {
+                            if mask.props.contains(&p.key) {
+                                return crate::access::hidden_text(lang);
+                            }
                             eng::localize_display(
                                 &c.eng.display(&p.key, &c.eng.value(id, &p.key)),
                                 lang,
@@ -838,11 +885,12 @@ impl Core {
         Ok((cols.iter().map(|p| p.name.clone()).collect(), rows, r.total))
     }
 
-    /// 行的属性（名字, 文字），空的不列；不查权限。
+    /// 行的属性（名字, 文字），空的不列；不查权限。`hide` 同 [`Core::db_public_table`]。
     pub async fn row_props_public(
         &self,
         row: &Page,
         lang: crate::i18n::Lang,
+        hide: &BTreeSet<String>,
     ) -> Result<Vec<(String, String)>> {
         let Some(db) = row.parent_id.clone().filter(|_| row.kind == "row") else {
             return Ok(vec![]);
@@ -853,13 +901,17 @@ impl Core {
         let Some(meta) = self.storage.database(&db).await? else {
             return Ok(vec![]);
         };
-        let c = self.engine(&dbp, &meta).await?;
+        let mask = crate::access::RelMask::new(&eng::parse_schema(&meta.schema)?, hide.clone());
+        let c = self.engine_masked(&dbp, &meta, &mask.dbs).await?;
         Ok(c.eng
             .schema()
             .props
             .iter()
             .filter(|p| !matches!(p.kind, PropType::Title | PropType::Button))
             .filter_map(|p| {
+                if mask.props.contains(&p.key) {
+                    return Some((p.name.clone(), crate::access::hidden_text(lang)));
+                }
                 let t = eng::localize_display(
                     &c.eng.display(&p.key, &c.eng.value(&row.id, &p.key)),
                     lang,
