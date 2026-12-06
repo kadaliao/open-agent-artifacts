@@ -1,0 +1,11 @@
+{
+  "id": "slides",
+  "version": "1.0.0",
+  "name": { "zh": "幻灯片", "en": "Slides" },
+  "description": { "zh": "排好版式的演示文稿，能演示，能导出 PDF / PPTX", "en": "Presentations with ready-made layouts, presenter view and PDF / PPTX export" },
+  "icon": "slides",
+  "entry": "index.html",
+  "content": { "root": "content/", "index": "content/deck.json", "template": "template/", "schema": "schema.json" },
+  "capabilities": { "content": {}, "room": {}, "assets": {}, "downloads": {}, "user": {} },
+  "runtime": "1"
+}

@@ -291,3 +291,48 @@ docs/m4-contract.md 第 8 节里自己那一小节
 ## 8. 实现时的调整
 
 （各路完成时在这里记：和约定不一样的地方、为什么、体积和性能的实测。）
+
+### slides
+
+和 §4 不一样或者 §4 没写到的地方：
+
+- **画布**：每页按固定画布排版（16:9 是 1600×900，4:3 是 1600×1200，两种一样宽），缩略图、编辑区、演示、导出用同一个
+  `renderSlide`，只是缩放不同。字号写在 `slide.css` 里（画布像素），字放不下时每个文字区单独二分出一个缩小比例
+  （`--fit`），下限 0.55～0.8 不等（标题 0.6、正文 0.56、表格 0.55、数字 0.3）；到了下限还放不下，编辑器右上角提示
+  “这页字太多”，演示和导出时多出来的部分被裁掉。
+- **字段**：`image` 是 `{ src, alt, fit }`（`fit`：`cover` / `contain`）；`big-number` 的 `title` 当数字上面的小标题用，
+  `body` 是一行补充说明；`elements` 除了位置还有 `text`、`size`、`bold`、`align`、`valign`、`color`、`fill`、`shape`
+  （`rect` / `round` / `ellipse` / `line`）、`src`、`alt`、`fit`，颜色可以写主题色的名字（`fg`、`accent`…），换配色时跟着变。
+  `theme.palette` 六套：`paper`、`ink`、`night`、`mist`、`forest`、`plum`。没有每页单独的背景色。
+- **换版式**：内容按“主内容 / 副标题类”搬（要点 ↔ 左栏、两栏合成正文、副标题 ↔ 说明 ↔ 署名），新版式用不上的字段去掉，
+  撤销能找回来；备注和自由元素留着。
+- **编辑**：点到哪个文字区就把那个区换成 Markdown 原文的 `contenteditable="plaintext-only"`（不支持的浏览器退回 `true`，
+  粘贴只取纯文本），`⌘B` / `⌘I` 加减标记，`Esc` 结束；表格一格一格改（`Tab` 走到下一格，最后一格再 `Tab` 加一行）。
+  自由元素能拖、拉角改大小、方向键微调。liveDoc 的合并按页 id 和元素 id。
+- **公开链接**：访客拿不到 `content` 能力，页面直接按相对路径读 `content/deck.json`，只读；编辑器下面的演讲者备注不显示
+  （文件本身还是公开的，只是界面上不摆出来）。
+- **内容不合格式**（老版本、手改坏了）：能整理出来的照样显示、整页只读，上面一条横幅列出哪几处不合格式，带“查看原文”；
+  JSON 都坏了就显示说明和原文。有人存了新版本（多半是修好了）会自动重新打开。
+- **PDF**：沙箱里不能 `print()`，所以按约定的另一种办法：每页在屏幕外画出来，克隆一份、图片换成 data URL、`slide.css`
+  原样塞进 SVG 的 `foreignObject`，画到 1.5 倍的 canvas 上转 JPEG（质量 0.9），再手写 PDF（每页一张图，16:9 是
+  960×540 点，和 PowerPoint 宽屏一样；4:3 是 720×540）。字是图，不能选中。画布转字节用 `toDataURL`，不用 `toBlob`：
+  Chrome 把 `toBlob` 排成空闲任务，页面不在前台时每页要多等约 1 秒。Safari 画过 `foreignObject` 的画布会被污染，
+  导不出来时提示改用 PPTX。
+- **PPTX**：不是每个版式一个 slideLayout：只有一套母版、一个空白版式、两个主题（幻灯片、备注），每页的内容按屏幕外量出来的
+  位置、字号、颜色写成文本框（`txBox`，Markdown 变成段落、项目符号、粗斜体、超链接）、图片（`cover` 用 `srcRect` 裁）、
+  真表格（`a:tbl`）、矩形 / 圆角矩形 / 线，备注写进备注页。字体写 Helvetica Neue / PingFang SC（衬线 Georgia / Songti SC，
+  等宽 Menlo），Windows 上 PowerPoint 会自己换。webp、svg 之类的图转成 PNG 再放进去。
+- **跟随演示**：演示的人把 `{ slide, present: { slide, idx } }` 放进 `room` 的 presence，每次翻页再广播
+  `{ t: 'present', on, slide, idx }`；别人看到“某某正在演示”和“跟随”按钮，跟随时自己的翻页键不起作用，演示的人退出或离开时
+  跟着退出。按页 id 找页，找不到（刚被删掉）再按序号。
+- **验收的录屏**：Playwright 自带的录屏要它自己的 ffmpeg（本机没有，也不下载），`m4-slides.spec.ts` 改用 CDP 截屏流
+  加系统的 ffmpeg 写 `test-results/m4-slides/videos/*.webm`，没有 ffmpeg 就不录。
+
+体积（不含 `template/`、`kit.*`）：自己的文件合计约 225 KB（`app.js` 62 KB、`pptx.js` 27 KB、`style.css` 25 KB、
+`deck.js` 21 KB、`ui.js` 19 KB，其余每个 ≤ 13 KB，`SKILL.md` 12 KB）。
+
+性能（本机 Chrome、headless，M4 共用的调试版服务器）：
+
+- 100 页（12 种版式轮着来）从开始导航到能操作：中位数 191 ms（iframe 里从开始到画好约 66 ms）；缩略图按需画（滚到附近才画），
+  点第 50 页换过去约 80 ms。
+- 导出 12 页、3 张图的评审稿：PDF 0.36 秒（1.4 MB），PPTX 0.08 秒（150 KB）。
