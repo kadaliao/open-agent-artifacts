@@ -26,16 +26,11 @@ const collab = (fragment: Y.XmlFragment): Extension => impl.OadCollaboration.con
 const editors: Editor[] = []
 afterEach(() => editors.splice(0).forEach((e) => e.destroy()))
 
-const AUTHOR = { id: 'a1', name: 'Writer', kind: 'agent' }
-
-function atom(type: 'pending' | 'horizontalRule', id: string) {
+// 0.4.x 还没有占位块：用图片和分割线这两种原子块
+function atom(type: 'image' | 'horizontalRule', id: string) {
   const el = new Y.XmlElement(type)
   el.setAttribute('id', id)
-  if (type === 'pending') {
-    el.setAttribute('intent', '这一节写 ' + id)
-    el.setAttribute('author', AUTHOR as unknown as string)
-    el.setAttribute('created_at', Date.now() as unknown as string)
-  }
+  if (type === 'image') el.setAttribute('src', 'https://example.com/' + id + '.png')
   return el
 }
 
@@ -48,7 +43,7 @@ function textBlock(type: 'heading' | 'paragraph', id: string, text: string) {
 }
 
 /** “服务器”的文档和一个连着它的编辑器（双向转发增量，像网页和服务器那样） */
-function setup(kind: 'pending' | 'horizontalRule') {
+function setup(kind: 'image' | 'horizontalRule') {
   const server = new Y.Doc()
   const frag = server.getXmlFragment('default')
   frag.insert(0, [textBlock('paragraph', 'p0', '开头'), atom(kind, 'b1'), atom(kind, 'b2'), atom(kind, 'b3')])
@@ -82,7 +77,7 @@ for (const [label, load] of impls) describe(`选中的原子块被别人删了�
     impl = await load()
   })
 
-  for (const kind of ['pending', 'horizontalRule'] as const) {
+  for (const kind of ['image', 'horizontalRule'] as const) {
     it(`${kind}：编辑器跟上远端，之后本地的事务不会把旧内容写回去`, () => {
       const { server, frag, editor } = setup(kind)
       expect(types(editor)).toEqual(['paragraph', kind, kind, kind])
@@ -104,10 +99,10 @@ for (const [label, load] of impls) describe(`选中的原子块被别人删了�
     })
   }
 
-  it('整篇都是占位块（初始选区就是节点选区），逐个被换掉也都跟得上', () => {
+  it('整篇都是分割线（初始选区就是节点选区），逐个被换掉也都跟得上', () => {
     const server = new Y.Doc()
     const frag = server.getXmlFragment('default')
-    frag.insert(0, [atom('pending', 'a'), atom('pending', 'b'), atom('pending', 'c')])
+    frag.insert(0, [atom('horizontalRule', 'a'), atom('horizontalRule', 'b'), atom('horizontalRule', 'c')])
     const client = new Y.Doc()
     Y.applyUpdate(client, Y.encodeStateAsUpdate(server))
     server.on('update', (u: Uint8Array, origin: unknown) => origin !== 'client' && Y.applyUpdate(client, u, 'server'))
@@ -117,10 +112,10 @@ for (const [label, load] of impls) describe(`选中的原子块被别人删了�
       extensions: [...impl.schemaExtensions(), collab(client.getXmlFragment('default'))],
     })
     editors.push(editor)
-    selectLast(editor, 'pending')
+    selectLast(editor, 'horizontalRule')
     for (let i = 0; i < 3; i++) {
       server.transact(() => {
-        const at = frag.toArray().findIndex((x) => (x as Y.XmlElement).nodeName === 'pending')
+        const at = frag.toArray().findIndex((x) => (x as Y.XmlElement).nodeName === 'horizontalRule')
         frag.delete(at, 1)
         frag.insert(at, [textBlock('heading', 'h' + i, '第 ' + i + ' 节'), textBlock('paragraph', 'p' + i, '正文 ' + i)])
       })
