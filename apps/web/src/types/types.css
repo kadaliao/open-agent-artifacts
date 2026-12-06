@@ -1,0 +1,85 @@
+/* 类型（docs/m3-contract.md §7）：图标、侧栏的新建菜单。在主包里，要小；设置、作品页用的在 types-page.css */
+
+/* ---------- 图标 ---------- */
+.type-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--oad-fg-2);
+  line-height: 1;
+}
+.type-icon.is-glyph {
+  font-size: 15px;
+}
+.type-icon.is-letter {
+  border-radius: 5px;
+  background: var(--oad-bg-3);
+  color: var(--oad-fg-2);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+/* ---------- 侧栏的新建菜单 ---------- */
+.side-new + input[hidden] + .side-new-menu {
+  /* 和上面的按钮挨着（中间隔着导入用的隐藏 input，.side-new + .side-new 管不到） */
+  margin-top: -8px;
+}
+.side-new-menu.is-on {
+  background: var(--side-hover);
+  color: var(--oad-fg);
+}
+.type-menu {
+  width: 290px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.menu.type-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+.menu.type-menu button:focus-visible {
+  outline: none;
+  background: var(--oad-bg-3);
+}
+.menu.type-menu button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.type-menu-label {
+  padding: 4px 10px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--oad-fg-3);
+}
+.type-menu-text {
+  min-width: 0;
+  display: grid;
+}
+.type-menu-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.type-menu-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--oad-fg-3);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.menu.type-menu .type-menu-type {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.type-menu-note {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.type-menu-note.is-bad {
+  color: var(--bad);
+}

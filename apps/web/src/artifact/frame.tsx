@@ -2,12 +2,15 @@
 // 工作区 SSE 里这个作品的状态、记录（db）、评论的变化和工作区数据库的变化推给页面 → 主题跟着应用 → 卸载、换版本时 dispose。
 // 每张票据一个新的 iframe（key 换掉）：改已有 iframe 的 src 会在浏览器历史里多出一条，按“后退”会退到上一版。
 // 作品声明了 room 时，顶栏的“正在看的人”和页面共用宿主的房间连接（onPeers）；每个宿主一条，换票据时跟着换。
+// 类型作品（docs/m3-contract.md §2、§3）：和票据一起拉类型详情，主内容文件给宿主（content.read() 默认读它），类型的能力和作品的合起来；
+// SSE 的 artifact.version 转给宿主（content.onVersion）。
 import {
   capabilityInfo,
   createArtifactHost,
   createHttpAdapter,
   dbChangeFromEvent,
   stateChangeFromEvent,
+  versionChangeFromEvent,
   type ArtifactHost,
   type Peer,
   type Person,
@@ -18,6 +21,7 @@ import { useResolvedTheme } from '../lib'
 import type { PageStore } from '../store'
 import { t } from '../strings'
 import { EMBED_AUTH, getToken } from '../token'
+import { mergeCaps, typeHostInfo } from '../types/api'
 import { getTicket, type Artifact, type ArtifactPerson, type Ticket } from './api'
 
 export interface PageError {
@@ -65,7 +69,8 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
   const ref = useRef<HTMLIFrameElement>(null)
   const host = useRef<ArtifactHost | null>(null)
   // n：第几次加载。同一张票据重新加载时也换一个新的 iframe
-  const [ticket, setTicket] = useState<(Ticket & { n: number }) | null>(null)
+  // ti：类型作品的主内容文件和类型的能力（不是类型作品、拉不到时 null）
+  const [ticket, setTicket] = useState<(Ticket & { n: number; ti: Awaited<ReturnType<typeof typeHostInfo>> }) | null>(null)
   const loads = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -82,10 +87,10 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     setTicket(null)
     setError(null)
     setLoaded(false)
-    getTicket(artifact.id, version, { known: artifact.live_version }).then(
-      (tk) => {
+    Promise.all([getTicket(artifact.id, version, { known: artifact.live_version }), typeHostInfo(store.ws, artifact)]).then(
+      ([tk, ti]) => {
         if (!alive) return
-        setTicket({ ...tk, n: ++loads.current })
+        setTicket({ ...tk, n: ++loads.current, ti })
         latest.current.onTicket?.(tk)
       },
       (e) => alive && setError(e instanceof Error ? e.message : String(e)),
@@ -101,7 +106,7 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     if (!ticket || !iframe) return
     const a = latest.current.artifact
     const adapter = createHttpAdapter({ artifactId: a.id, workspaceId: a.workspace_id || store.ws, ...embedOpts() })
-    const caps = capabilityInfo(a.capabilities)
+    const caps = capabilityInfo(ticket.ti ? mergeCaps(ticket.ti.capabilities, a.capabilities) : a.capabilities)
     const h = createArtifactHost({
       iframe,
       channel: ticket.channel,
@@ -114,6 +119,7 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
         ...caps,
         agent: hostPerson(a.agent),
         features: a.features,
+        content: ticket.ti ? { index: ticket.ti.index } : null,
       },
       onPageError: (e) => latest.current.onPageError?.({ ...e, at: Date.now() }),
     })
@@ -140,6 +146,9 @@ export function ArtifactFrame({ artifact, version, me, role = null, store, reloa
     const offs = [
       store.on('artifact.state', (d) => {
         if (d?.page_id === artifact.id) host.current?.pushState(stateChangeFromEvent(d))
+      }),
+      store.on('artifact.version', (d) => {
+        if (d?.page_id === artifact.id) host.current?.pushVersion(versionChangeFromEvent(d))
       }),
       store.on('artifact.db', (d) => {
         if (d?.page_id === artifact.id) host.current?.pushDb(dbChangeFromEvent(d))

@@ -2,6 +2,7 @@
 // 侧栏的“上传 HTML / zip”也用这个文件，所以它要小：不引宿主桥和界面。
 import { API, ApiError, authHeaders, client, type Page } from '../api'
 import { getLocale } from '../i18n'
+import type { ArtifactTypeRef } from '../types/util'
 import { ticketFresh } from './util'
 
 export interface ArtifactPerson {
@@ -31,6 +32,8 @@ export interface Artifact {
   icon?: string | null
   kind: 'artifact'
   type_id?: string | null
+  /** 从类型建的作品（docs/m3-contract.md §2）：{ id, version, major, name, icon, native }；自由作品、M2 的服务器没有 */
+  type?: ArtifactTypeRef | null
   live_version: number
   capabilities: Record<string, unknown>
   created_by?: string | null

@@ -1,6 +1,8 @@
 // 作品页（docs/m1-contract.md §7、docs/m2-contract.md §7）：顶栏（图标、可改的标题、版本标记和版本列表、正在看的人、页面报错、评论、分享、
 // 更多）+ 全高的沙箱 iframe + 右侧评论栏（页面发来的请求带“来自页面”）。“更多 → 能力”列出作品声明的能力。
 // 另有 ArtifactFull：/p/{id}/full，只有 iframe 和宿主桥（新标签页全屏打开）。
+// 类型作品（docs/m3-contract.md §7）：顶栏显示类型名，“更多 → 类型说明”看 SKILL.md；类型不可用时代替 iframe 显示提示；
+// 内容的新版本由页面自己重读（content.onVersion），不弹“有新版本”。
 import { capabilityInfo, type Peer } from '@open-agent-docs/artifact-runtime/host'
 import { CommentsPanel, usePageComments } from '@open-agent-docs/editor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -19,6 +21,8 @@ import { archiveUrl, getArtifact, listVersions, restoreVersion, type Artifact, t
 import { describeCapabilities } from './caps'
 import { ArtifactFrame, type PageError } from './frame'
 import { Popover } from './Popover'
+import { mergeCaps, typeHostInfo, typeOf, typeUnavailable } from '../types/api'
+import { TypeBadge, TypeInfoPop, TypeUnavailable, useTypeName } from '../types/TypeInfo'
 import { errorReport, fullPath, requestOf, threadAnchorLabel, toMs, versionLabel } from './util'
 import { Viewers } from './Viewers'
 import './artifact.css'
@@ -37,7 +41,7 @@ const MAX_ERRORS = 100
 /** 换了宿主（新的房间连接）以后，上一次的“正在看的人”最多留多久 */
 const PEERS_GRACE_MS = 5000
 
-type PopKind = 'versions' | 'more' | 'errors' | 'share' | 'caps'
+type PopKind = 'versions' | 'more' | 'errors' | 'share' | 'caps' | 'type'
 
 /** 拉作品信息；404 → missing。开着时被删了（侧栏、别人、agent）也算 missing */
 function useArtifact(id: string, store: PageStore) {
@@ -154,6 +158,14 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
     document.title = (title || t('untitled')) + ' · ' + t('appName')
   }, [title])
 
+  // 类型作品：类型（ArtifactView.type，老服务器只有 type_id）、名字、是不是不可用了
+  const typeRef = useMemo(() => (artifact ? typeOf(artifact) : null), [artifact])
+  const typeName = useTypeName(store.ws, typeRef)
+  const typeGone = !!artifact && typeUnavailable(artifact)
+  // 页面自己管内容的新版本（content.onVersion 里重读）：类型作品，或者声明了 content、这一版是自己在页面里存的
+  const selfManaged = useRef<(d: VersionEvent) => boolean>(() => false)
+  selfManaged.current = (d) => !!artifact && (!!typeRef || (capabilityInfo(artifact.capabilities).capabilities.includes('content') && d.author?.id === me.user.id))
+
   // 新版本：正在看最新版 → 提示条；正在看旧版本 → 只把作品信息更新了（“回到最新”去最新的那版）
   const versionRef = useRef(version)
   versionRef.current = version
@@ -163,7 +175,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
     () =>
       store.on('artifact.version', (d: VersionEvent) => {
         if (d?.page_id !== pageId || !(d.seq > liveRef.current)) return
-        if (versionRef.current === null) setNewer((n) => (n && n.seq >= d.seq ? n : d))
+        if (versionRef.current === null && !selfManaged.current(d)) setNewer((n) => (n && n.seq >= d.seq ? n : d))
         else reload()
       }),
     [store, pageId, reload],
@@ -262,6 +274,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
               </svg>
             </button>
           )}
+          {typeRef && <TypeBadge type={typeRef} name={typeName} on={pop?.kind === 'type'} onClick={toggle('type')} />}
         </div>
         <div className="topbar-right">
           {hasRoom && <Viewers peers={peers} me={me.user.id} />}
@@ -315,7 +328,9 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
 
       <div className="page-body">
         <div className="art-stage">
-          {artifact ? (
+          {artifact && typeGone && typeRef ? (
+            <TypeUnavailable type={typeRef} name={typeName} onDownload={() => downloadZip(pageId, version, title).catch((e) => say(e instanceof Error ? e.message : String(e)))} />
+          ) : artifact ? (
             <ArtifactFrame artifact={artifact} version={version} me={me} role={role} store={store} reloadKey={reloadKey} onPageError={onPageError} onTicket={onTicket} onPeers={onPeers} />
           ) : error ? (
             <div className="art-frame-error" role="alert">
@@ -444,6 +459,11 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
           <button role="menuitem" data-action="capabilities" onClick={() => setPop({ kind: 'caps', at: pop.at })}>
             {t('artCaps')}
           </button>
+          {typeRef && (
+            <button role="menuitem" data-action="type-info" onClick={() => setPop({ kind: 'type', at: pop.at })}>
+              {t('typeInfo')}
+            </button>
+          )}
           {canWrite && (
             <>
               <div className="menu-sep" />
@@ -455,6 +475,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
         </Popover>
       )}
       {pop?.kind === 'caps' && artifact && <CapsPop anchor={pop.at} artifact={artifact} store={store} onClose={closePop} />}
+      {pop?.kind === 'type' && typeRef && <TypeInfoPop anchor={pop.at} ws={store.ws} type={typeRef} onClose={closePop} />}
       {pop?.kind === 'share' && <ShareDialog pageId={pageId} canWrite={canWrite} anchor={pop.at} onClose={closePop} artifact />}
     </div>
   )
@@ -557,10 +578,20 @@ function VersionsPop({ anchor, artifact, viewing, onPick, onClose }: { anchor: D
 function CapsPop({ anchor, artifact, store, onClose }: { anchor: DOMRect; artifact: Artifact; store: PageStore; onClose: () => void }) {
   useLocale()
   const pages = usePages(store)
+  // 类型作品：类型的能力也算上（docs/m3-contract.md §2）
+  const [typeCaps, setTypeCaps] = useState<Record<string, unknown> | null>(null)
+  useEffect(() => {
+    let alive = true
+    typeHostInfo(store.ws, artifact).then((ti) => alive && setTypeCaps(ti?.capabilities ?? null))
+    return () => {
+      alive = false
+    }
+  }, [store.ws, artifact])
   const items = useMemo(() => {
     const titles = new Map(pages.map((p) => [p.id, p.title]))
-    return describeCapabilities(artifact.capabilities, { agent: artifact.agent, sample: !!artifact.features?.sample, dbTitle: (id) => titles.get(id) })
-  }, [artifact, pages])
+    const declared = typeCaps ? mergeCaps(typeCaps, artifact.capabilities) : artifact.capabilities
+    return describeCapabilities(declared, { agent: artifact.agent, sample: !!artifact.features?.sample, dbTitle: (id) => titles.get(id) })
+  }, [artifact, pages, typeCaps])
   return (
     <Popover anchor={anchor} onClose={onClose} label={t('artCaps')} className="art-caps" align="right">
       <div className="art-pop-head">

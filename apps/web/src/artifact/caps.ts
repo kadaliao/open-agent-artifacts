@@ -24,7 +24,7 @@ export interface CapContext {
 }
 
 // 认识的能力按这个顺序列，不认识的放最后
-const ORDER = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample'] as const
+const ORDER = ['user', 'state', 'comments', 'assets', 'downloads', 'db', 'room', 'databases', 'agent', 'sample', 'content'] as const
 type Known = (typeof ORDER)[number]
 
 const READ = { all: 'capReadAll', own: 'capReadOwn', editors: 'capReadEditors', none: 'capReadNone' } as const
@@ -107,5 +107,8 @@ function describe(name: Known, v: unknown, ctx: CapContext): CapItem {
       if (!ctx.sample) it.note = t('capSampleOff')
       return it
     }
+    case 'content':
+      // M3（docs/m3-contract.md §3）
+      return base('capContent', t('capContentText'))
   }
 }
