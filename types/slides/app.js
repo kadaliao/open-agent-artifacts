@@ -105,7 +105,15 @@ async function main() {
   sync()
   curId = slides()[0]?.id ?? null
   doc.onChange((_, cause) => {
+    const was = editable()
     sync()
+    // 内容从不合格式变成合格（agent 修好了）或者反过来：能不能改变了，界面重搭
+    if (editable() !== was) {
+      closePop()
+      endEdit(true)
+      buildChrome()
+      renderAll(true)
+    }
     if (cause === 'remote') {
       if (curId && indexOf(curId) < 0) curId = slides()[Math.min(lastIndex, slides().length - 1)]?.id ?? null
       presenter.refresh()
@@ -146,6 +154,8 @@ function broken(raw) {
     },
   })
   app.replaceChildren(h('div.ed-broken', {}, [h('div.ed-broken-icon', { html: icon('warn') }), h('h1', { text: t(S.badFile) }), h('p', { text: t(S.badJson) }), toggle, pre]))
+  // 有人存了新版本（多半是修好了）：重新打开
+  caps.content?.onVersion?.(() => location.reload())
 }
 
 // ---------- 界面骨架 ----------
@@ -183,7 +193,8 @@ function buildChrome() {
     mid.append($.add, $.layout, $.theme, $.insert, h('span.k-sep'), $.undo, $.redo)
   }
   $.follow = h('div.ed-followbox')
-  $.status = statusBadge(doc)
+  // 内容不合格式时整页只读：状态也写“只读”，不写“已保存”
+  $.status = problems.length ? h('button.k-status', { type: 'button', disabled: true, 'data-status': 'readonly', text: t(S.readOnly) }) : statusBadge(doc)
   $.export = btn('k-btn.ed-tb', 'download', t(S.exportBtn), { 'data-tool': 'export', 'aria-haspopup': 'menu', onclick: (e) => openExport(e.currentTarget) })
   const play = btn('k-btn.k-btn-primary.ed-play', 'play', t(S.present), { title: t(S.presentTip), 'data-tool': 'present', onclick: () => present(curIndex()) })
   const playMore = btn('k-btn.k-btn-primary.ed-play-more', 'chevron', null, {
@@ -815,7 +826,8 @@ function renderStage(force) {
   const i = curIndex()
   const has = !!s
   $.wrap.hidden = !has
-  $.notesBox.hidden = !has || (!editable() && !s?.notes)
+  // 公开链接的访客（拿不到 content）不看演讲者备注：那是讲的人自己的话
+  $.notesBox.hidden = !has || (!editable() && !s?.notes) || !caps?.content
   $.empty.hidden = has
   if (!has) {
     $.canvas.replaceChildren()

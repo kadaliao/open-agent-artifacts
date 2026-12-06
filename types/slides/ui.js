@@ -23,6 +23,7 @@ export const S = {
   notesPh: { zh: '写下要讲的话，演示时只有你看得到', en: 'What to say on this slide. Only you see it while presenting.' },
   noNotes: { zh: '这一页没有备注', en: 'No notes for this slide' },
   tooMuch: { zh: '这页字太多', en: 'Too much text' },
+  readOnly: { zh: '只读', en: 'Read only' },
   tooMuchTip: { zh: '字已经缩到最小还放不下：删掉一些，或者拆成两页', en: 'Text is at its smallest size and still does not fit. Cut some or split the slide.' },
   duplicate: { zh: '复制这一页', en: 'Duplicate' },
   del: { zh: '删除这一页', en: 'Delete slide' },

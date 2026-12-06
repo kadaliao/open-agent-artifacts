@@ -214,6 +214,8 @@
   gap: 88px;
 }
 .sl-col {
+  /* 两栏一起缩：比例在外面的 .sl-cols 上 */
+  --fit: inherit;
   --fs: 37px;
   min-height: 0;
   overflow: hidden;
