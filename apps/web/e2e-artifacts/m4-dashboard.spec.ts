@@ -6,7 +6,7 @@
 // 4. 网页上改：标题、部件标题、说明、换图表类型、改宽度、拖动排序、删部件 → 出新版本；agent 读到；另一个浏览器里的只读成员同时看到。
 // 5. 只读成员：没有编辑入口；能看数据表、能导出 PNG 和 CSV。
 // 6. 公开链接：库来源的部件显示“登录后才能看”，直接写的数和公开可读的作品数据照常显示。
-import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type BrowserContextOptions, type FrameLocator, type Page } from '@playwright/test'
+import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type BrowserContextOptions, type FrameLocator, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -88,6 +88,13 @@ async function openDash(ctx: BrowserContext, artifact: string) {
   // 沙箱 iframe 刚画出来时浏览器的命中测试还没更新（见 helpers.openArtifact），等一下再操作
   await page.waitForTimeout(300)
   return page
+}
+
+/** 元素的位置（卡片重画的一瞬间可能拿不到，等一下） */
+async function boxOf(l: Locator) {
+  let b: Awaited<ReturnType<Locator['boundingBox']>> = null
+  await expect.poll(async () => (b = await l.boundingBox())).not.toBeNull()
+  return b!
 }
 
 /** 把整张看板截下来：视口撑到 iframe 内容的高度 */
@@ -261,7 +268,8 @@ test.describe.serial('M4 数据看板验收', () => {
     await expect
       .poll(
         async () => {
-          const b = (await hitX.boundingBox())!
+          const b = await hitX.boundingBox() // 图正在重画时可能一瞬间拿不到，下一轮再试
+          if (!b) return ''
           await apage.mouse.move(b.x + b.width - 2, b.y + b.height / 2)
           return (await f.locator('.tip').textContent()) ?? ''
         },
@@ -303,8 +311,8 @@ test.describe.serial('M4 数据看板验收', () => {
     await expect(card(f, 'fb-cat')).toHaveCSS('grid-column-start', 'span 6')
     // 拖动：NPS 拖到最前面
     await card(f, 'nps').hover()
-    const grip = (await card(f, 'nps').locator('.grip').boundingBox())!
-    const target = (await card(f, 'won-7d').boundingBox())!
+    const grip = await boxOf(card(f, 'nps').locator('.grip'))
+    const target = await boxOf(card(f, 'won-7d'))
     await apage.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
     await apage.mouse.down()
     await apage.mouse.move(grip.x - 40, grip.y + 10, { steps: 4 })
