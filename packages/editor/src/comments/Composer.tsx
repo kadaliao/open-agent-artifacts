@@ -7,6 +7,8 @@ import { bodyToDraft, draftToBody } from './body'
 
 export interface Candidate extends Person {
   about?: string | null
+  /** 看不到当前这一页（docs/m5-contract.md §1.4）：候选里标出来，选中了提示一句（提到了也不会收到通知） */
+  noAccess?: boolean
 }
 
 interface Props {
@@ -86,6 +88,9 @@ export function Composer({ candidates, initial = '', placeholder, submitLabel, a
     }
   }
 
+  // 已经提到的人里看不到这一页的
+  const blocked = candidates.filter((c) => c.noAccess && mentions.current.get(c.name) === `${c.kind}:${c.id}` && text.includes('@' + c.name))
+
   return (
     <div className={'oad-composer' + (compact ? ' oad-is-compact' : '')}>
       <textarea
@@ -151,10 +156,16 @@ export function Composer({ candidates, initial = '', placeholder, submitLabel, a
                 </span>
                 <span className="oad-mention-name">{c.name}</span>
                 {c.kind === 'agent' && <span className="oad-mention-tag">{t('agentTag')}</span>}
+                {c.noAccess && <span className="oad-mention-noaccess">{t('mentionNoAccessTag')}</span>}
                 {c.about && <span className="oad-mention-about">{c.about}</span>}
               </button>
             ))
           )}
+        </div>
+      )}
+      {blocked.length > 0 && (
+        <div className="oad-mention-warn" role="status">
+          {t('mentionNoAccess', { name: blocked.map((c) => c.name).join(t('listSep')) })}
         </div>
       )}
       <div className="oad-composer-bar">

@@ -16,6 +16,7 @@ import { markFirstContent, onFirstScreen, peekFirstScreen, prefetchFirstScreen }
 import { PageTitle } from './PageTitle'
 import { printOf } from './docs/route'
 import { t } from './strings'
+import { canWriteNode } from './access/model'
 
 // 编辑器那一块单独打包；一启动就开始下载，和外壳并行。
 // 不用 React.lazy + Suspense：React 19 揭开 Suspense 时会故意等最多 300ms 凑一批，打开页面平白慢一截
@@ -106,6 +107,8 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null)
   // 服务器上一个账号也没有：登录页直接说怎么建，不让人对着“密码不对”猜
   const [needsAdmin, setNeedsAdmin] = useState(false)
+  // 配了 SSO（docs/m5-contract.md §3）：登录页显示 SSO 按钮
+  const [oidc, setOidc] = useState<{ label: string; only: boolean } | null>(null)
 
   const boot = useCallback(async () => {
     setBootError(null)
@@ -114,8 +117,12 @@ export function App() {
       const config = api.authConfig()
       const mePromise = api.me()
       mePromise.catch(() => {})
-      const { mode, needs_admin } = await config
+      const cfg = await config
+      const { mode, needs_admin } = cfg
       setNeedsAdmin(!!needs_admin)
+      // auth_config.oidc（B 合并后进 OpenAPI）：{ label, only } | null
+      const o = (cfg as { oidc?: { label?: string; only?: boolean } | null }).oidc
+      setOidc(o ? { label: o.label || 'SSO', only: !!o.only } : null)
       try {
         const me = await mePromise
         storageSet(ME_KEY, me)
@@ -176,12 +183,15 @@ export function App() {
     return (
       <Login
         needsAdmin={needsAdmin}
+        oidc={oidc}
         onDone={(me) => {
           // 换了个人登录：别用上一个人留下的缓存
           const prev = storageGet<Me>(ME_KEY)
           if (prev && prev.user.id !== me.user.id) clearLocalData()
           storageSet(ME_KEY, me)
           setSession({ mode: session.mode, me })
+          // 从 /login（只用 SSO 时的“用密码登录”）进来的：登录后去首页
+          if (location.pathname === '/login') navigate('/', true)
         }}
       />
     )
@@ -225,6 +235,9 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
   const PageView = usePageView()
   // 打开的是作品：不等编辑器那个包，直接用作品页（只在“是不是作品”变了时重画）
   const isArtifact = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => !!pageId && store?.pages.get(pageId)?.kind === 'artifact')
+  // 这一页能不能改：服务器给了这一页上我的角色（my_role，docs/m5-contract.md §1.6）就按它，没给按工作区角色
+  const wsCanWrite = !!ws && ws.role !== 'viewer'
+  const pageCanWrite = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => canWriteNode(pageId ? store?.pages.get(pageId) : null, wsCanWrite))
   const full = fullOf(path)
   const print = printOf(path)
 
@@ -257,9 +270,10 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
     [],
   )
 
-  // 首页：回到上次打开的那页
+  // 首页：回到上次打开的那页；已经登录了还在 /login（SSO 回来、刷新）：去首页
   useEffect(() => {
-    if (path === '/') {
+    if (path.startsWith('/login')) navigate('/', true)
+    else if (path === '/') {
       const last = storageGet<string>(LAST_PAGE_KEY)
       if (last) navigate(pagePath(last), true)
     }
@@ -280,7 +294,7 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
     pageId: pageId!,
     me,
     store,
-    canWrite,
+    canWrite: pageCanWrite,
     sidebarCollapsed: collapsed,
     onExpandSidebar: () => {
       setCollapsed(false)

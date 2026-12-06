@@ -1,6 +1,7 @@
-// 设置：个人（名字、头像、语言、主题、密码）、工作区（名字、图标、成员和角色、邀请链接）、Agent。
-import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, type Invite, type Me, type Member, type Role } from '../api'
+// 设置：个人（名字、头像、语言、主题、密码）、工作区（名字、图标、成员和角色、邀请链接）、Agent、类型；
+// 管理员另有用户组、审计日志、安全与集成（docs/m5-contract.md §2、§4、§5），别人看不到这三项。
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { api, type Invite, type Me, type Member, type Role } from '../api'
 import AgentsPage from '../AgentsPage'
 import { getLocalePref, setLocale, useLocale, type LocalePref } from '../i18n'
 import { applyTheme, colorFor, copyText, initials, navigate, usePath, useTheme, type Theme } from '../lib'
@@ -9,29 +10,46 @@ import type { PageStore } from '../store'
 import { t, type AppStrings } from '../strings'
 import { Shell } from './Shell'
 import TypesSettings from '../types/TypesSettings'
+import { errText, Flash, useFlash } from './flash'
 import './settings.css'
+import './admin.css'
 
-type Tab = 'profile' | 'workspace' | 'agents' | 'types'
-const TABS: { id: Tab; label: keyof AppStrings }[] = [
+// 管理员的三项单独打包：普通成员不下载
+const GroupsSettings = lazy(() => import('./Groups'))
+const AuditLog = lazy(() => import('./Audit'))
+const SecuritySettings = lazy(() => import('./Security'))
+
+type Tab = 'profile' | 'workspace' | 'agents' | 'types' | 'groups' | 'audit' | 'security'
+const TABS: { id: Tab; label: keyof AppStrings; admin?: boolean }[] = [
   { id: 'profile', label: 'settingsProfile' },
   { id: 'workspace', label: 'settingsWorkspace' },
   { id: 'agents', label: 'agents' },
   { id: 'types', label: 'typesTab' },
+  { id: 'groups', label: 'settingsGroups', admin: true },
+  { id: 'audit', label: 'settingsAudit', admin: true },
+  { id: 'security', label: 'settingsSecurity', admin: true },
 ]
-
-const errText = (e: unknown) => (e instanceof ApiError && e.status === 404 ? t('error') + '（404）' : e instanceof Error ? e.message : String(e))
 
 export default function SettingsPage({ store, me, onMe, sidebarCollapsed, onExpandSidebar }: { store: PageStore; me: Me; onMe: (me: Me) => void; sidebarCollapsed: boolean; onExpandSidebar: () => void }) {
   useLocale()
   const path = usePath()
-  const tab = (TABS.find((x) => path.startsWith('/settings/' + x.id))?.id ?? 'profile') as Tab
   const ws = me.workspaces[0]
   const isAdmin = ws?.role === 'owner' || ws?.role === 'admin'
+  const tabs = TABS.filter((x) => !x.admin || isAdmin)
+  // 不是管理员打开了管理员的那几项：回到个人
+  const tab = (tabs.find((x) => path.startsWith('/settings/' + x.id))?.id ?? 'profile') as Tab
+  // 窄屏上标签横着滑：当前这个滑到看得见的地方
+  const tabsRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const nav = tabsRef.current
+    const on = nav?.querySelector<HTMLElement>('.set-tab.is-on')
+    if (nav && on && (on.offsetLeft < nav.scrollLeft || on.offsetLeft + on.offsetWidth > nav.scrollLeft + nav.clientWidth)) nav.scrollLeft = on.offsetLeft - 16
+  }, [tab])
   return (
     <Shell store={store} title={`${t('settings')} / ${t(TABS.find((x) => x.id === tab)!.label)}`} sidebarCollapsed={sidebarCollapsed} onExpandSidebar={onExpandSidebar}>
-      <div className={'settings' + (tab === 'agents' ? ' set-tabs-only' : '')}>
-        <nav className="set-tabs" role="tablist">
-          {TABS.map((x) => (
+      <div className={'settings' + (tab === 'agents' ? ' set-tabs-only' : '') + (tab === 'audit' ? ' is-wide' : '')}>
+        <nav className="set-tabs" role="tablist" ref={tabsRef}>
+          {tabs.map((x) => (
             <button key={x.id} role="tab" aria-selected={tab === x.id} className={'set-tab' + (tab === x.id ? ' is-on' : '')} onClick={() => navigate('/settings/' + x.id, true)}>
               {t(x.label)}
             </button>
@@ -40,31 +58,19 @@ export default function SettingsPage({ store, me, onMe, sidebarCollapsed, onExpa
         {tab === 'profile' && <Profile store={store} me={me} onMe={onMe} />}
         {tab === 'workspace' && <WorkspaceSettings store={store} me={me} onMe={onMe} isAdmin={isAdmin} />}
         {tab === 'types' && <TypesSettings store={store} isAdmin={isAdmin} />}
+        {isAdmin && (tab === 'groups' || tab === 'audit' || tab === 'security') && (
+          <Suspense fallback={<div className="sk" style={{ height: 160, borderRadius: 12 }} />}>
+            {tab === 'groups' && <GroupsSettings store={store} me={me} />}
+            {tab === 'audit' && <AuditLog store={store} />}
+            {tab === 'security' && <SecuritySettings store={store} />}
+          </Suspense>
+        )}
       </div>
       {tab === 'agents' && <AgentsPage store={store} canManage={ws?.role !== 'viewer'} />}
     </Shell>
   )
 }
 
-function useFlash() {
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const timer = useRef(0)
-  const flash = (ok: boolean, text: string) => {
-    setMsg({ ok, text })
-    clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setMsg(null), ok ? 2000 : 6000)
-  }
-  return [msg, flash] as const
-}
-
-function Flash({ msg }: { msg: { ok: boolean; text: string } | null }) {
-  if (!msg) return null
-  return (
-    <span className={'set-flash' + (msg.ok ? ' is-ok' : ' is-bad')} role={msg.ok ? 'status' : 'alert'}>
-      {msg.text}
-    </span>
-  )
-}
 
 const meFrom = (me: Me, r: Me | Me['user']): Me => ('user' in r ? r : { ...me, user: { ...me.user, ...r } })
 

@@ -95,6 +95,10 @@ export class DocMock {
   notifications: Json[] = []
   /** 导入时按文件名回错误 */
   importErrors: Record<string, { status: number; code: string; message: string }> = {}
+  /** 看不到了的页面（docs/m5-contract.md §1.2）：同步连接用 4404 关 */
+  denied = new Set<string>()
+  /** 每页连了几次同步（测 4404 之后不重连） */
+  opens = new Map<string, number>()
   private seq = 0
 
   constructor(public base: ArtifactMock) {}
@@ -115,6 +119,13 @@ export class DocMock {
 
   doc(id: string) {
     return this.docs.get(id)!
+  }
+
+  /** 收回权限：开着的同步连接用 4404 关掉，之后再连也是 4404 */
+  revoke(id: string) {
+    this.denied.add(id)
+    for (const ws of this.conns.get(id) ?? []) ws.close({ code: 4404, reason: 'not_found' })
+    this.conns.get(id)?.clear()
   }
 
   /** 文档里的建议，按组（和服务器的 GET /pages/{id}/suggestions 一样的形状） */
@@ -211,7 +222,8 @@ export class DocMock {
   private sync(ws: WebSocketRoute) {
     const id = decodeURIComponent(/\/api\/v1\/sync\/([^/?]+)/.exec(new URL(ws.url()).pathname)![1])
     const doc = this.docs.get(id)
-    if (!doc) return ws.close({ code: 4404, reason: 'not_found' })
+    this.opens.set(id, (this.opens.get(id) ?? 0) + 1)
+    if (!doc || this.denied.has(id)) return ws.close({ code: 4404, reason: 'not_found' })
     let set = this.conns.get(id)
     if (!set) this.conns.set(id, (set = new Set()))
     set.add(ws)

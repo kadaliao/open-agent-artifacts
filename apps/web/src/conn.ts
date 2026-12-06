@@ -16,9 +16,28 @@ onToken((t) => {
   for (const c of live) c.provider.params.token = t
 })
 
+// 服务器用 4404 关掉同步连接（docs/m5-contract.md §1.2）：这一页不存在或没有权限了。y-websocket（≥ 3.1）收到 4400–4499
+// 的关闭码就不再重连，发一个 'closed' 事件；这里记下来，页面在它之后才挂上监听（启动时预先开的连接）也拿得到
+const gone = new WeakSet<Conn>()
+const goneListeners = new WeakMap<Conn, Set<() => void>>()
+export const isGone = (c: Conn) => gone.has(c)
+export function onGone(c: Conn, f: () => void) {
+  let set = goneListeners.get(c)
+  if (!set) goneListeners.set(c, (set = new Set()))
+  set.add(f)
+  return () => {
+    set!.delete(f)
+  }
+}
+
 export function openPage(pageId: string): Conn {
   performance.mark('oad:open')
   const c = client.openPage(pageId)
+  c.provider.on('closed', (e) => {
+    if (e.code !== 4404) return
+    gone.add(c)
+    goneListeners.get(c)?.forEach((f) => f())
+  })
   live.add(c)
   const destroy = c.destroy
   c.destroy = () => {
