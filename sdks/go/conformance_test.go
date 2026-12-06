@@ -308,7 +308,7 @@ func TestConformanceS8AgentNotifications(t *testing.T) {
 		note = n
 		break
 	}
-	if note == nil || !strings.Contains(note.Comment.Body, "看看") {
+	if note == nil || !strings.Contains(note.Comment.Value().Body, "看看") {
 		t.Fatalf("通知 = %+v", note)
 	}
 	acked := must(bot.Agent.Notifications.Ack(ctx, AgentNotificationsAckParams{IDs: Some([]int64{note.ID})}))

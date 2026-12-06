@@ -123,7 +123,7 @@ func headerGet(h http.Header, name string) string {
 //   - handle 返回错误：500，服务器过一会儿重发（按 X-OAD-Delivery 去重）。成功：204。
 //
 //     http.Handle("/oad", oad.WebhookHandler(secret, func(ctx context.Context, n *oad.AgentNotification) error {
-//     log.Println(n.Comment.Body)
+//     log.Println(n.Comment.Value().Body)
 //     return nil
 //     }))
 func WebhookHandler(secret string, handle func(ctx context.Context, note *AgentNotification) error) http.Handler {

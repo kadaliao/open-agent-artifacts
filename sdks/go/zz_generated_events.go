@@ -23,6 +23,7 @@ import (
 //   - page.deleted：*Page
 //   - page.moved：*Page
 //   - page.purged：*PagePurgedEvent
+//   - page.suggestions：*PageSuggestionsEvent
 //   - page.updated：*Page
 //   - resync：map[string]any
 //   - thread.updated：map[string]any
@@ -44,6 +45,7 @@ const (
 	EventPageDeleted       = "page.deleted"
 	EventPageMoved         = "page.moved"
 	EventPagePurged        = "page.purged"
+	EventPageSuggestions   = "page.suggestions"
 	EventPageUpdated       = "page.updated"
 	EventResync            = "resync"
 	EventThreadUpdated     = "thread.updated"
@@ -107,6 +109,10 @@ func decodeEventData(name string, data []byte) (any, error) {
 		return v, err
 	case EventPagePurged:
 		v := new(PagePurgedEvent)
+		err := json.Unmarshal(data, v)
+		return v, err
+	case EventPageSuggestions:
+		v := new(PageSuggestionsEvent)
 		err := json.Unmarshal(data, v)
 		return v, err
 	case EventPageUpdated:

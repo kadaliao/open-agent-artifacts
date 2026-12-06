@@ -457,7 +457,8 @@ async fn s8_agent_notifications() {
         .expect("流结束了")
         .unwrap();
     let note = ev.data;
-    assert!(note.comment.body.contains("看看"), "{}", note.comment.body);
+    let body = &note.comment.as_ref().expect("评论通知").body;
+    assert!(body.contains("看看"), "{body}");
     assert_eq!(ev.id, Some(note.id.to_string()));
     drop(stream);
     let acked = bot

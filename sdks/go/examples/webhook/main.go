@@ -22,9 +22,9 @@ func main() {
 	agent := oad.NewClient() // OAD_BASE_URL、OAD_TOKEN（Agent 的 token）
 
 	http.Handle("/oad/webhook", oad.WebhookHandler(secret, func(ctx context.Context, n *oad.AgentNotification) error {
-		log.Printf("通知 %d：%s 在《%s》里说：%s", n.ID, n.Comment.ID, n.Page.Title, n.Comment.Body)
+		log.Printf("通知 %d：%s 在《%s》里说：%s", n.ID, n.Comment.Value().ID, n.Page.Title, n.Comment.Value().Body)
 		// 返回错误时回 500，服务器过一会儿重发；处理慢的活最好放到后台，先回 2xx
-		_, err := agent.Threads.Reply(ctx, n.ThreadID, oad.ThreadsReplyParams{Body: "收到，在看"})
+		_, err := agent.Threads.Reply(ctx, n.ThreadID.Value(), oad.ThreadsReplyParams{Body: "收到，在看"})
 		if err != nil {
 			return err
 		}

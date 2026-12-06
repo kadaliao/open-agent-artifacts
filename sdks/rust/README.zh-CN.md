@@ -174,8 +174,8 @@ let bot = oad::Client::builder().base_url(url).token(agent_token).build()?;
 let mut notes = bot.agent().notifications().stream().await?;
 while let Some(ev) = notes.try_next().await? {
     let n = ev.data;                                   // AgentNotification
-    println!("{} 在《{}》里说：{}", n.comment.body, n.page.title, n.prompt);
-    // ……让 Agent 干活，回评论：bot.threads().reply(&n.thread_id, …)
+    println!("【{}】《{}》：{}", n.r#type, n.page.title, n.prompt);    // type：comment / suggestion
+    // ……让 Agent 干活，回评论：bot.threads().reply(n.thread_id.as_deref().unwrap_or_default(), …)
     bot.agent().notifications().ack(Ack { upto: n.id.into(), ..Default::default() }).await?;
 }
 ```

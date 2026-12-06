@@ -68,6 +68,7 @@ __all__ = [
     "ErrorBody",
     "ErrorCode",
     "ErrorInfo",
+    "ExportFormat",
     "Features",
     "FileInput",
     "Ids",
@@ -102,6 +103,7 @@ __all__ = [
     "Page",
     "PageList",
     "PagePurgedEvent",
+    "PageSuggestionsEvent",
     "PasswordBody",
     "PatchAgent",
     "PatchPage",
@@ -125,6 +127,8 @@ __all__ = [
     "ReadNotes",
     "RelationConf",
     "Reply",
+    "ResolveAll",
+    "Resolved",
     "RestoreArtifactBody",
     "Restored",
     "RestoredPage",
@@ -152,6 +156,8 @@ __all__ = [
     "SignupBody",
     "SignupMode",
     "StateEntry",
+    "SuggestAction",
+    "SuggestionView",
     "TextEdit",
     "ThreadList",
     "ThreadView",
@@ -238,24 +244,33 @@ class AgentNotes(BaseModel):
 
 class AgentNotification(BaseModel):
     """Agent 收到的一条通知（webhook 的正文；长轮询 / SSE 取到的也是这样）。"""
+    action: Optional[str] = None
+    """type 是 suggestion 时才有：accept / reject"""
     agent: NoteAgent
     anchor: Optional[Dict[str, Any]] = None
     """评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null"""
     artifact: Optional[NoteArtifact] = None
     block_id: Optional[str] = None
     """评论挂在哪一块上（对整页的评论是 null）"""
-    comment: NoteComment
+    by: Optional[Dict[str, Any]] = None
+    """type 是 suggestion 时才有：谁处理的，`{ kind, id, name }`"""
+    comment: Optional[NoteComment] = None
     created_at: int
     id: int
     """通知编号（处理完带回来当 after / cursor）"""
+    ids: Optional[List[str]] = None
+    """type 是 suggestion 时才有：这次处理了它提的哪些建议（编号）"""
     page: NotePage
+    page_id: Optional[str] = None
+    """type 是 suggestion 时才有：哪一页"""
     prompt: str
     """一段可以直接当消息发给 Agent 的话（按 Agent 的语言）"""
     quote: Optional[str] = None
     """选中的原文"""
-    thread_id: str
+    thread_id: Optional[str] = None
+    """评论串（type 是 comment 时才有）"""
     type: str
-    """comment"""
+    """comment（评论、页面请求）/ suggestion（它提的修订建议被接受或拒绝了）"""
 
 
 class AgentView(Agent):
@@ -971,6 +986,14 @@ class PagePurgedEvent(BaseModel):
     id: Optional[str] = None
 
 
+class PageSuggestionsEvent(BaseModel):
+    """SSE 事件 `page.suggestions` 的 data。"""
+    action: Optional[Union[Literal["accept", "reject"], str]] = None
+    by: Optional[Dict[str, Any]] = None
+    ids: Optional[List[str]] = None
+    page_id: Optional[str] = None
+
+
 class PasswordBody(BaseModel):
     current: str
     """现在的密码"""
@@ -1141,6 +1164,20 @@ class Reply(BaseModel):
     body: str
     """Markdown"""
     notify: Optional[Notify] = None
+
+
+class ResolveAll(BaseModel):
+    """一起处理。"""
+    action: SuggestAction
+    author: Optional[str] = None
+    """只处理这个人或 agent（编号）提的；不给是全部"""
+
+
+class Resolved(BaseModel):
+    """处理了哪些建议。"""
+    action: SuggestAction
+    ids: List[str]
+    """处理了的建议编号（没有要处理的是空的）"""
 
 
 class RestoreArtifactBody(BaseModel):
@@ -1337,6 +1374,22 @@ class StateEntry(BaseModel):
     """任意 JSON"""
 
 
+class SuggestionView(BaseModel):
+    """一组建议（同一次改动）。"""
+    author: AuthorRef
+    """提建议的人或 agent：`{ id, name, kind }`"""
+    blocks: List[str]
+    """涉及的顶层块编号"""
+    created_at: int
+    """毫秒时间戳"""
+    deleted: str
+    """删除的字（同上）"""
+    id: str
+    """建议编号（`s` 开头）"""
+    inserted: str
+    """插入的字（最多 200 字；不连着的几处用“ … ”隔开）"""
+
+
 class TextEdit(BaseModel):
     """一处替换：`old_text` 在当时的文件里要恰好出现一次。"""
     new_text: str
@@ -1528,6 +1581,9 @@ no_agent 409（页面请求找不到目标 agent）、rate_limited 429（sample 
 upstream_error 502（模型服务出错）。
 """
 
+ExportFormat = Union[Literal["md", "html", "docx"], str]
+"""导出格式。"""
+
 Notify = Union[bool, List[str]]
 """评论时叫谁：false = 谁也不叫，`["agent:<id>", ...]` = 只叫这些（不给 / null = 按规则）。"""
 
@@ -1552,6 +1608,9 @@ Scope = Union[Literal["read", "write", "admin"], str]
 SignupMode = Union[Literal["invite", "open", "off"], str]
 """注册方式。"""
 
+SuggestAction = Union[Literal["accept", "reject"], str]
+"""接受还是拒绝。"""
+
 ViewType = Union[Literal["table", "board", "calendar", "gallery", "list"], str]
 """视图类型。"""
 
@@ -1569,6 +1628,7 @@ EVENT_MODELS: Dict[str, Type[BaseModel]] = {
     "page.deleted": Page,
     "page.moved": Page,
     "page.purged": PagePurgedEvent,
+    "page.suggestions": PageSuggestionsEvent,
     "page.updated": Page,
     "workspace.updated": Workspace,
 }
@@ -1663,6 +1723,7 @@ for _m in (
     Page,
     PageList,
     PagePurgedEvent,
+    PageSuggestionsEvent,
     PasswordBody,
     PatchAgent,
     PatchPage,
@@ -1682,6 +1743,8 @@ for _m in (
     ReadNotes,
     RelationConf,
     Reply,
+    ResolveAll,
+    Resolved,
     RestoreArtifactBody,
     Restored,
     RestoredPage,
@@ -1706,6 +1769,7 @@ for _m in (
     SignedFileUrls,
     SignupBody,
     StateEntry,
+    SuggestionView,
     TextEdit,
     ThreadList,
     ThreadView,

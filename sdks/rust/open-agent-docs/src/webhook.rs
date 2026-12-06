@@ -79,7 +79,8 @@ impl<T: WebhookHeaders + ?Sized> WebhookHeaders for &T {
 /// # fn handle(headers: &oad::reqwest::header::HeaderMap, body: &[u8]) -> oad::Result<()> {
 /// let secret = std::env::var("OAD_WEBHOOK_SECRET").unwrap();
 /// let note = oad::verify_webhook(&secret, headers, body)?;
-/// println!("{} 在《{}》里叫了 {}：{}", note.comment.body, note.page.title, note.agent.name, note.prompt);
+/// let body = note.comment.as_ref().map_or("", |c| c.body.as_str());
+/// println!("{} 在《{}》里叫了 {}：{}", body, note.page.title, note.agent.name, note.prompt);
 /// # Ok(())
 /// # }
 /// ```

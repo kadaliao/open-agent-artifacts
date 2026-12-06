@@ -99,6 +99,9 @@ pub struct AgentNotes {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentNotification {
+    /// type 是 suggestion 时才有：accept / reject
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
     pub agent: NoteAgent,
     /// 评论在作品上时才有：页面给的锚点数据（任意 JSON），没有是 null
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,18 +112,31 @@ pub struct AgentNotification {
     /// 评论挂在哪一块上（对整页的评论是 null）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
-    pub comment: NoteComment,
+    /// type 是 suggestion 时才有：谁处理的，`{ kind, id, name }`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<serde_json::Value>,
+    /// 评论（type 是 comment 时才有）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<NoteComment>,
     pub created_at: i64,
     /// 通知编号（处理完带回来当 after / cursor）
     pub id: i64,
+    /// type 是 suggestion 时才有：这次处理了它提的哪些建议（编号）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
     pub page: NotePage,
+    /// type 是 suggestion 时才有：哪一页
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
     /// 一段可以直接当消息发给 Agent 的话（按 Agent 的语言）
     pub prompt: String,
     /// 选中的原文
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
-    pub thread_id: String,
-    /// comment
+    /// 评论串（type 是 comment 时才有）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// comment（评论、页面请求）/ suggestion（它提的修订建议被接受或拒绝了）
     pub r#type: String,
 }
 
@@ -977,6 +993,65 @@ pub struct ErrorInfo {
     pub code: ErrorCode,
     /// 给人看的原因
     pub message: String,
+}
+
+/// 导出格式。
+///
+/// 服务器以后加了新的值时是 `Other`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ExportFormat {
+    /// `md`
+    #[default]
+    Md,
+    /// `html`
+    Html,
+    /// `docx`
+    Docx,
+    /// 这个版本的 SDK 还不认识的值
+    Other(String),
+}
+
+impl ExportFormat {
+    /// 线上的写法
+    pub fn as_str(&self) -> &str {
+        match self {
+            ExportFormat::Md => "md",
+            ExportFormat::Html => "html",
+            ExportFormat::Docx => "docx",
+            ExportFormat::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for ExportFormat {
+    fn from(s: &str) -> Self {
+        match s {
+            "md" => ExportFormat::Md,
+            "html" => ExportFormat::Html,
+            "docx" => ExportFormat::Docx,
+            other => ExportFormat::Other(other.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for ExportFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for ExportFormat {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ExportFormat {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(ExportFormat::from(s.as_str()))
+    }
 }
 
 /// 服务器这边配没配的功能。
@@ -1879,6 +1954,25 @@ pub struct Reply {
     pub notify: crate::Nullable<Notify>,
 }
 
+/// 一起处理。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResolveAll {
+    pub action: SuggestAction,
+    /// 只处理这个人或 agent（编号）提的；不给是全部
+    #[serde(skip_serializing_if = "crate::Nullable::is_omitted")]
+    pub author: crate::Nullable<String>,
+}
+
+/// 处理了哪些建议。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Resolved {
+    pub action: SuggestAction,
+    /// 处理了的建议编号（没有要处理的是空的）
+    pub ids: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RestoreArtifactBody {
@@ -2335,6 +2429,79 @@ pub struct StateEntry {
     pub value: serde_json::Value,
 }
 
+/// 接受还是拒绝。
+///
+/// 服务器以后加了新的值时是 `Other`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SuggestAction {
+    /// `accept`
+    #[default]
+    Accept,
+    /// `reject`
+    Reject,
+    /// 这个版本的 SDK 还不认识的值
+    Other(String),
+}
+
+impl SuggestAction {
+    /// 线上的写法
+    pub fn as_str(&self) -> &str {
+        match self {
+            SuggestAction::Accept => "accept",
+            SuggestAction::Reject => "reject",
+            SuggestAction::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for SuggestAction {
+    fn from(s: &str) -> Self {
+        match s {
+            "accept" => SuggestAction::Accept,
+            "reject" => SuggestAction::Reject,
+            other => SuggestAction::Other(other.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for SuggestAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for SuggestAction {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for SuggestAction {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(SuggestAction::from(s.as_str()))
+    }
+}
+
+/// 一组建议（同一次改动）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SuggestionView {
+    /// 提建议的人或 agent：`{ id, name, kind }`
+    pub author: AuthorRef,
+    /// 涉及的顶层块编号
+    pub blocks: Vec<String>,
+    /// 毫秒时间戳
+    pub created_at: i64,
+    /// 删除的字（同上）
+    pub deleted: String,
+    /// 建议编号（`s` 开头）
+    pub id: String,
+    /// 插入的字（最多 200 字；不连着的几处用“ … ”隔开）
+    pub inserted: String,
+}
+
 /// 一处替换：`old_text` 在当时的文件里要恰好出现一次。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2763,6 +2930,84 @@ pub struct PagePurgedEvent {
     pub id: Option<String>,
 }
 
+///
+/// 服务器以后加了新的值时是 `Other`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PageSuggestionsEventAction {
+    /// `accept`
+    #[default]
+    Accept,
+    /// `reject`
+    Reject,
+    /// 这个版本的 SDK 还不认识的值
+    Other(String),
+}
+
+impl PageSuggestionsEventAction {
+    /// 线上的写法
+    pub fn as_str(&self) -> &str {
+        match self {
+            PageSuggestionsEventAction::Accept => "accept",
+            PageSuggestionsEventAction::Reject => "reject",
+            PageSuggestionsEventAction::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for PageSuggestionsEventAction {
+    fn from(s: &str) -> Self {
+        match s {
+            "accept" => PageSuggestionsEventAction::Accept,
+            "reject" => PageSuggestionsEventAction::Reject,
+            other => PageSuggestionsEventAction::Other(other.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for PageSuggestionsEventAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for PageSuggestionsEventAction {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for PageSuggestionsEventAction {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(PageSuggestionsEventAction::from(s.as_str()))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageSuggestionsEventBy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageSuggestionsEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<PageSuggestionsEventAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<PageSuggestionsEventBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+}
+
 /// 工作区事件流（`client.workspaces().events(ws)`）里一条事件的数据，按事件名解析好。
 ///
 /// 不认识的事件名、或者数据和模型对不上时是 `Other`（原始 JSON）。
@@ -2795,6 +3040,8 @@ pub enum WorkspaceEvent {
     PageMoved(Page),
     /// `page.purged`：SSE：页面彻底删了
     PagePurged(PagePurgedEvent),
+    /// `page.suggestions`：SSE：页面的修订建议被接受或拒绝了（ids 是处理了的建议编号，action 是 accept / reject）
+    PageSuggestions(PageSuggestionsEvent),
     /// `page.updated`：SSE：页面改了标题、图标（行的标题改了也有，kind = row）
     PageUpdated(Page),
     /// `resync`：SSE：落下了事件，重新拉列表
@@ -2827,6 +3074,7 @@ impl WorkspaceEvent {
             "page.deleted" => conv(&data).map(WorkspaceEvent::PageDeleted),
             "page.moved" => conv(&data).map(WorkspaceEvent::PageMoved),
             "page.purged" => conv(&data).map(WorkspaceEvent::PagePurged),
+            "page.suggestions" => conv(&data).map(WorkspaceEvent::PageSuggestions),
             "page.updated" => conv(&data).map(WorkspaceEvent::PageUpdated),
             "resync" => conv(&data).map(WorkspaceEvent::Resync),
             "thread.updated" => conv(&data).map(WorkspaceEvent::ThreadUpdated),

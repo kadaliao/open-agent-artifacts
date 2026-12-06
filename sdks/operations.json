@@ -122,6 +122,12 @@
     "replace_artifact_row": "M5 加进 SDK",
     "delete_artifact_row": "M5 加进 SDK",
     "artifact_room": "WebSocket，宿主用",
-    "sample_artifact": "M5 加进 SDK"
+    "sample_artifact": "M5 加进 SDK",
+    "list_suggestions": "M3 的修订建议，M5 加进 SDK（现在用 HTTP）",
+    "accept_suggestion": "M3 的修订建议，M5 加进 SDK（现在用 HTTP）",
+    "reject_suggestion": "M3 的修订建议，M5 加进 SDK（现在用 HTTP）",
+    "resolve_suggestions": "M3 的修订建议，M5 加进 SDK（现在用 HTTP）",
+    "export_page": "M3 的导出，M5 加进 SDK（现在用 HTTP）",
+    "import_page": "M3 的导入，M5 加进 SDK（现在用 HTTP）"
   }
 }
