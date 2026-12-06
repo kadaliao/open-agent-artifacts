@@ -1,5 +1,7 @@
 //! `GET /api/v1/sync/{page_id}`：标准 y-websocket 协议。消息原样转给页面的同步中心，同步中心要发的原样发出去。
 //! 没登录、没权限、页面不存在：升级后发 auth 的 permission-denied 再关连接。
+//! 连着的时候权限被收回（看不到了）：用关闭码 4404（reason `not_found`）关，客户端不要重连；
+//! 能写变成只能看（或者反过来）：普通地关，客户端重连后按新的角色进来。
 use crate::AppState;
 use crate::api::authenticate;
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
@@ -34,7 +36,7 @@ pub async fn handler(
                 if page.kind == oad_core::artifacts::KIND {
                     Err("not_a_document".to_string())
                 } else {
-                    Ok((role, p))
+                    Ok((role, p, page.workspace_id))
                 }
             }),
         Ok(None) => Err("unauthorized".to_string()),
@@ -48,9 +50,9 @@ async fn serve(
     mut socket: WebSocket,
     s: AppState,
     page_id: String,
-    access: Result<(Role, Principal), String>,
+    access: Result<(Role, Principal, String), String>,
 ) {
-    let (role, who) = match access {
+    let (role, who, ws) = match access {
         Ok(r) => r,
         Err(reason) => {
             let msg = Message::Auth(Some(reason)).encode_v1();
@@ -59,6 +61,10 @@ async fn serve(
             return;
         }
     };
+    // 先订阅再加入：加入之后的权限变化都看得到
+    let mut changes = s.core.access_watch(&ws);
+    changes.borrow_and_update();
+    let me = who.clone();
     let conn = match s.core.hub.join(&page_id, !role.can_write(), who).await {
         Ok(c) => c,
         Err(e) => {
@@ -75,6 +81,22 @@ async fn serve(
             _ = &mut shutdown => {
                 let _ = sink.send(WsMessage::Close(None)).await;
                 break;
+            }
+            _ = crate::access::next_change(&mut changes) => {
+                match s.core.page_for(&page_id, &me, false).await {
+                    Ok((_, now)) if now.can_write() == role.can_write() => {}
+                    // 能不能写变了：重连后按新的角色进来
+                    Ok(_) => {
+                        let _ = sink.send(WsMessage::Close(None)).await;
+                        break;
+                    }
+                    Err(e) if e.code() == "internal" => {}
+                    // 看不到了（或者不再是成员）
+                    Err(_) => {
+                        let _ = sink.send(crate::access::close_not_found()).await;
+                        break;
+                    }
+                }
             }
             out = rx.recv() => match out {
                 Some(b) => {

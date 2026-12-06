@@ -115,6 +115,15 @@ pub struct Page {
     /// page / database / row / artifact。
     #[serde(default = "page_kind")]
     pub kind: String,
+    /// 访问根的一般访问（workspace / view / none）：页面列表和详情里按看的人给，别处（事件等）没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<crate::access::General>,
+    /// 看的人在这个节点上的角色（viewer / editor / full）：页面列表和详情里给
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub my_role: Option<crate::access::NodeRole>,
+    /// 上级看不到、自己看得到（网页放到“共享给我”下面）：页面列表和详情里给
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orphan: Option<bool>,
 }
 
 fn page_kind() -> String {

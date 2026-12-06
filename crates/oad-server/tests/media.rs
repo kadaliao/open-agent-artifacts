@@ -459,8 +459,32 @@ async fn uploads_and_file_serving() {
         .set_member(&s.ws_id(), &bob_id, oad_core::Role::Viewer)
         .await
         .unwrap();
+    // M5：还没被任何节点引用的文件只有上传者和管理员能读（docs/m5-contract.md §1.2）
     let r = as_user(c.get(&full), "bob").send().await.unwrap();
-    assert_eq!(r.status(), 200, "只读成员能看");
+    assert_eq!(r.status(), 404, "没被引用的文件，只读成员看不到");
+    // 写进一个页面以后，看得到这个页面的人就能读
+    let (st, pg) = json(
+        as_user(
+            c.post(s.api(&format!("/workspaces/{}/pages", s.ws_id()))),
+            "alice",
+        )
+        .json(&serde_json::json!({ "title": "放图" })),
+    )
+    .await;
+    assert_eq!(st, 201, "{pg}");
+    let (st, v) = json(
+        as_user(
+            c.put(s.api(&format!("/pages/{}/content", pg["id"].as_str().unwrap()))),
+            "alice",
+        )
+        .json(&serde_json::json!({ "markdown": format!("![]({url})\n") })),
+    )
+    .await;
+    assert!(st == 200 || st == 204, "{v}");
+    eventually("只读成员能看", async || {
+        as_user(c.get(&full), "bob").send().await.unwrap().status() == 200
+    })
+    .await;
     let (st, _) = upload(&s, as_user(c.post(&files), "bob"), "x.png", png(2, 2)).await;
     assert_eq!(st, 403, "只读成员不能传");
     let (_, theirs) = upload(

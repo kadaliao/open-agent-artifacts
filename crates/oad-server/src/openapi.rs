@@ -33,7 +33,8 @@ pub struct ErrorInfo {
 /// M3 类型：invalid_type 400（类型包不合规）、unsupported_runtime 400（type.json 的 runtime 不认识）、invalid_content 400
 /// （主内容文件不符合类型的 schema，`error.errors`）、path_reserved_by_type 400（类型作品写 content.root 以外的路径）、
 /// type_exists 409（同一版本已装、和内置类型重名）、type_in_use 409（卸载时还有作品在用，`error.count`）、
-/// type_unavailable 409（作品的类型被卸载了，发布时）。
+/// type_unavailable 409（作品的类型被卸载了，发布时）；
+/// M5：would_lock_out 400（改访问设置后自己就不是 full 了）、name_taken 409（组名重复）。
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -67,6 +68,8 @@ pub enum ErrorCode {
     RateLimited,
     NotConfigured,
     UpstreamError,
+    WouldLockOut,
+    NameTaken,
 }
 
 /// 正文的节点树（和编辑器的 ProseMirror JSON 一样）：`{ type, attrs?, content?, text?, marks? }`。
@@ -398,6 +401,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         crate::share::Doc::openapi(),
         crate::suggestions::Doc::openapi(),
         crate::transfer::Doc::openapi(),
+        crate::access::Doc::openapi(),
     ] {
         api.merge(part);
     }

@@ -107,7 +107,13 @@ fn unmark(s: &str) -> String {
 pub fn render_tree(lang: Lang, pages: &[Page], root: Option<&str>) -> String {
     let mut kids: HashMap<Option<&str>, Vec<&Page>> = HashMap::new();
     for p in pages {
-        kids.entry(p.parent_id.as_deref()).or_default().push(p);
+        // 上级看不到的（orphan）放到最外层
+        let up = if p.orphan == Some(true) {
+            None
+        } else {
+            p.parent_id.as_deref()
+        };
+        kids.entry(up).or_default().push(p);
     }
     for v in kids.values_mut() {
         v.sort_by(|a, b| (&a.position, &a.id).cmp(&(&b.position, &b.id)));

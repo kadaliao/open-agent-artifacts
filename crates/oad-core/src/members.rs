@@ -204,6 +204,7 @@ impl Core {
             self.storage
                 .set_member(&i.workspace_id, &who.user_id, i.role)
                 .await?;
+            self.access.bump(&i.workspace_id, cur.is_some());
         }
         self.storage.use_invite(token).await?;
         Ok(i.workspace_id)
@@ -302,7 +303,10 @@ impl Core {
         if cur == Role::Owner && role != Role::Owner && self.owners(workspace_id).await? <= 1 {
             return Err(Error::BadRequest("工作区至少要有一个所有者".into()));
         }
-        self.storage.set_member(workspace_id, user_id, role).await
+        self.storage.set_member(workspace_id, user_id, role).await?;
+        // 节点上的角色跟着变：已经连着的长连接重新判断
+        self.access.bump(workspace_id, true);
+        Ok(())
     }
 
     async fn owners(&self, workspace_id: &str) -> Result<usize> {
@@ -344,7 +348,9 @@ impl Core {
         {
             return Err(Error::BadRequest("Agent 在 Agent 设置里撤销".into()));
         }
+        // 存储里一起删掉他的组成员身份和直接给他的授权
         self.storage.remove_member(workspace_id, user_id).await?;
+        self.access.bump(workspace_id, true);
         Ok(())
     }
 

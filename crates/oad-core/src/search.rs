@@ -347,6 +347,11 @@ impl Ctx {
         let schema = crate::dbengine::parse_schema(&meta.schema)?;
         let mut ops = Vec::new();
         for r in rows {
+            // 格子里用的上传文件（读文件时按引用它的节点判断权限）
+            let files = crate::access::row_files(&r);
+            if !files.is_empty() {
+                self.storage.add_file_refs(&r.id, files).await?;
+            }
             let (title, text) = row_text(&schema, &r);
             ops.push(Op::Put(Doc {
                 page_id: r.id.clone(),
@@ -582,6 +587,7 @@ fn on_event(
 
 impl Core {
     /// 搜：按工作区；kind 是 page / row / all。标题、更新时间取库里现在的（索引里可能还没跟上的删掉的页面不给）。
+    /// 只给调用者看得到的（行按所在的库）：看不到的多，就多取几轮。
     pub async fn search_index(
         &self,
         workspace_id: &str,
@@ -606,21 +612,39 @@ impl Core {
                 )));
             }
         };
-        let ix = self.search.index.clone();
-        let (ws, text) = (workspace_id.to_string(), q.to_string());
         let limit = limit.clamp(1, 100);
-        let hits = tokio::task::spawn_blocking(move || {
-            ix.search(&SearchQuery {
-                workspace_id: &ws,
-                text: &text,
-                kind,
-                limit,
-                per_page,
+        let filter = self.node_filter(workspace_id, who).await?;
+        // 先多取一些；过滤完不够、索引里又还有，就取更多（最多 2000 条）
+        let mut want = (limit * 3).max(30);
+        let hits = loop {
+            let ix = self.search.index.clone();
+            let (ws, text) = (workspace_id.to_string(), q.to_string());
+            let n = want;
+            let hits = tokio::task::spawn_blocking(move || {
+                ix.search(&SearchQuery {
+                    workspace_id: &ws,
+                    text: &text,
+                    kind,
+                    limit: n,
+                    per_page,
+                })
             })
-        })
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))?
-        .map_err(|e| Error::Internal(e.to_string()))?;
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))?
+            .map_err(|e| Error::Internal(e.to_string()))?;
+            let total = hits.len();
+            let mut seen = Vec::with_capacity(total);
+            for h in hits {
+                if filter.can_see(self, &h.page_id).await? {
+                    seen.push(h);
+                }
+            }
+            if seen.len() >= limit || total < want || want >= 2000 {
+                seen.truncate(limit);
+                break seen;
+            }
+            want = (want * 4).min(2000);
+        };
         let mut out = Vec::with_capacity(hits.len());
         for h in hits {
             let Some(p) = self.storage.page(&h.page_id).await? else {

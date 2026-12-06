@@ -49,6 +49,8 @@ impl Default for NotifyConfig {
 
 pub struct Notifier {
     storage: Arc<dyn Storage>,
+    /// 投 webhook 前按访问设置判断（Core 建好后接上）
+    core: std::sync::OnceLock<std::sync::Weak<crate::Core>>,
     events: Events,
     pub cfg: NotifyConfig,
     /// 最新一条 Agent 通知的编号。
@@ -72,6 +74,15 @@ pub fn sign(secret: &str, timestamp: i64, body: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+const NO_ACCESS: &str = "已经看不到这个页面";
+
+/// 通知是关于哪个页面的（`page.id`，或者 `page_id`）。
+fn note_page(data: &Value) -> Option<&str> {
+    data.pointer("/page/id")
+        .and_then(Value::as_str)
+        .or_else(|| data.get("page_id").and_then(Value::as_str))
 }
 
 /// 发给 Agent 的一条通知（加上编号和时间）。
@@ -109,12 +120,18 @@ impl Notifier {
         }
         Arc::new(Notifier {
             storage,
+            core: std::sync::OnceLock::new(),
             events,
             http: b.build().expect("建 HTTP 客户端失败"),
             cfg,
             wake: watch::channel(0).0,
             kick: Notify::new(),
         })
+    }
+
+    /// 接上 Core（投 webhook 前按访问设置判断）。
+    pub(crate) fn attach(&self, core: &Arc<crate::Core>) {
+        let _ = self.core.set(Arc::downgrade(core));
     }
 
     /// 出站请求的客户端（webhook、从网址装类型）：只连公网地址（除非 `allow_private`），不自动跟随跳转。
@@ -200,6 +217,16 @@ impl Notifier {
         if !agent.active() {
             return Err("Agent 已撤销".into());
         }
+        // 投之前再看一次：权限收回了就不投
+        if let Some(core) = self.core.get().and_then(std::sync::Weak::upgrade)
+            && let Some(page) = note_page(&row.data)
+            && !core
+                .member_can_see(&row.workspace_id, &agent.id, PrincipalKind::Agent, page)
+                .await
+                .unwrap_or(false)
+        {
+            return Err(NO_ACCESS.into());
+        }
         let url = agent.webhook.as_deref().ok_or("没有设 webhook")?;
         let u = url::Url::parse(url).map_err(|e| e.to_string())?;
         if !self.cfg.allow_private {
@@ -238,6 +265,17 @@ impl Notifier {
         }
     }
 
+    /// 投不了（权限收回了）的不再重试。
+    fn retry_after(&self, attempts: i64, e: &str) -> Option<i64> {
+        if e == NO_ACCESS {
+            return None;
+        }
+        self.cfg
+            .retry
+            .get(attempts as usize)
+            .map(|d| now_ms() + d.as_millis() as i64)
+    }
+
     async fn run_due(&self) -> Result<()> {
         loop {
             let due = self.storage.due_webhooks(now_ms(), 20).await?;
@@ -254,11 +292,7 @@ impl Notifier {
                     }
                     Err(e) => {
                         // attempts 是这次之前投过几次；第 n 次失败后等 retry[n-1]
-                        let next = self
-                            .cfg
-                            .retry
-                            .get(row.attempts as usize)
-                            .map(|d| now_ms() + d.as_millis() as i64);
+                        let next = self.retry_after(row.attempts, &e);
                         warn!(
                             id = row.id,
                             "webhook 投递失败（第 {} 次）：{e}",
@@ -325,13 +359,57 @@ impl crate::Core {
         limit: i64,
     ) -> Result<Vec<Value>> {
         let scope = self.note_scope(who).await?;
-        Ok(self
-            .storage
-            .agent_notifications(scope, after, limit.clamp(1, 100))
-            .await?
-            .iter()
-            .map(agent_payload)
-            .collect())
+        let limit = limit.clamp(1, 100);
+        let mut out = Vec::new();
+        let mut cursor = after;
+        // 关于看不到的页面的不给：一批全被滤掉时接着往后取，免得游标卡住
+        loop {
+            let rows = self
+                .storage
+                .agent_notifications(scope.clone(), cursor, limit)
+                .await?;
+            let full = rows.len() as i64 >= limit;
+            let mut hidden = Vec::new();
+            for r in rows {
+                cursor = Some(r.id);
+                if self
+                    .note_visible(&r, &r.owner_id, PrincipalKind::Agent)
+                    .await?
+                    && (r.owner_id == who.user_id
+                        || self.note_visible(&r, &who.user_id, who.kind).await?)
+                {
+                    out.push(agent_payload(&r));
+                } else if r.owner_id == who.user_id {
+                    hidden.push(r.id);
+                }
+            }
+            // 自己的、已经看不到的：标成处理完，不再给
+            if !hidden.is_empty() {
+                self.storage
+                    .ack_agent_notifications(scope.clone(), hidden, None, now_ms())
+                    .await?;
+            }
+            if !out.is_empty() || !full || cursor.is_none() {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// 通知关于的页面这个人（还）看不看得到；不关于页面的都算看得到。
+    async fn note_visible(
+        &self,
+        row: &NotificationRow,
+        user_id: &str,
+        kind: PrincipalKind,
+    ) -> Result<bool> {
+        match note_page(&row.data) {
+            Some(p) => {
+                self.member_can_see(&row.workspace_id, user_id, kind, p)
+                    .await
+            }
+            None => Ok(true),
+        }
     }
 
     /// 长轮询：没有就等，最多 wait。
@@ -382,13 +460,37 @@ impl crate::Core {
         after: Option<i64>,
         limit: i64,
     ) -> Result<Vec<Value>> {
-        Ok(self
-            .storage
-            .user_notifications(&who.user_id, after, limit.clamp(1, 100))
-            .await?
-            .iter()
-            .map(user_payload)
-            .collect())
+        let limit = limit.clamp(1, 100);
+        let mut out = Vec::new();
+        let mut cursor = after;
+        // 关于看不到的页面的不给；被滤掉的接着往旧的取，凑够一页（“取满一页才有下一页”照旧成立）
+        loop {
+            let rows = self
+                .storage
+                .user_notifications(&who.user_id, cursor, limit)
+                .await?;
+            let full = rows.len() as i64 >= limit;
+            let mut hidden = Vec::new();
+            for r in rows {
+                cursor = Some(r.id);
+                if self.note_visible(&r, &who.user_id, who.kind).await? {
+                    out.push(user_payload(&r));
+                } else if r.done_at.is_none() {
+                    hidden.push(r.id);
+                }
+            }
+            // 已经看不到的：标成已读（未读数不算它）
+            if !hidden.is_empty() {
+                self.storage
+                    .read_user_notifications(&who.user_id, Some(hidden), now_ms())
+                    .await?;
+            }
+            if out.len() as i64 >= limit || !full {
+                break;
+            }
+        }
+        out.truncate(limit as usize);
+        Ok(out)
     }
 
     /// 标成已读：ids 里的，或者 None = 全部。

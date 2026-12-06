@@ -18,7 +18,7 @@ impl Core {
             .ok_or_else(|| Error::NotFound("这个页面没有分享".into()))
     }
 
-    /// 分享（已经分享就改设置，链接不变）。
+    /// 分享（已经分享就改设置，链接不变）。要有节点的完全权限（full）。
     pub async fn put_share(
         &self,
         page_id: &str,
@@ -26,7 +26,9 @@ impl Core {
         include_children: bool,
         indexable: bool,
     ) -> Result<Share> {
-        let (page, _) = self.page_for(page_id, who, true).await?;
+        let (page, _) = self
+            .node_for(page_id, who, crate::access::NodeRole::Full)
+            .await?;
         if page.kind == "row" {
             return Err(Error::BadRequest(
                 "库里的一行不能单独分享，分享整个库".into(),
@@ -42,8 +44,10 @@ impl Core {
             .await
     }
 
+    /// 撤掉分享：要有节点的完全权限（full）。
     pub async fn revoke_share(&self, page_id: &str, who: &Principal) -> Result<()> {
-        self.page_for(page_id, who, true).await?;
+        self.node_for(page_id, who, crate::access::NodeRole::Full)
+            .await?;
         if !self.storage.revoke_share(page_id).await? {
             return Err(Error::NotFound("这个页面没有分享".into()));
         }
@@ -86,6 +90,7 @@ impl Core {
     }
 
     /// 页面在不在这个分享里（就是它，或者带子页面时是它的子孙，中间没有删掉的）。
+    /// 子孙（或者中间的上级）有自己的访问设置的不算：分享的人不一定看得到它们，不能借分享公开出去。
     pub async fn in_scope(&self, share: &Share, root: &Page, page_id: &str) -> Result<bool> {
         if page_id == root.id {
             return Ok(true);
@@ -106,6 +111,10 @@ impl Core {
             {
                 return Ok(false);
             }
+        }
+        let ix = self.access_index(&root.workspace_id).await?;
+        if ix.has_own(page_id) || anc[..i].iter().any(|a| ix.has_own(a)) {
+            return Ok(false);
         }
         Ok(true)
     }

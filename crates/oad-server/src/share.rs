@@ -389,12 +389,14 @@ async fn build(
     }
     // 子页面
     if share.include_children && target.kind != "database" {
+        // 有自己访问设置的子页面不在分享里，不列
+        let ix = core.access_index(&root.workspace_id).await?;
         let kids: Vec<Page> = core
             .storage
             .pages(&root.workspace_id)
             .await?
             .into_iter()
-            .filter(|p| p.parent_id.as_deref() == Some(target.id.as_str()))
+            .filter(|p| p.parent_id.as_deref() == Some(target.id.as_str()) && !ix.has_own(&p.id))
             .collect();
         let mut kids = kids;
         kids.sort_by(|a, b| a.position.cmp(&b.position));

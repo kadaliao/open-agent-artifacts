@@ -42,7 +42,7 @@ impl Core {
         Some(serde_json::json!({ "kind": kind, "id": id, "name": name }))
     }
 
-    /// 回收站（新删的在前），翻页：cursor 是上一页给的 next_cursor。返回 (这一页, 下一页的 cursor)。
+    /// 回收站（新删的在前），只列调用者看得到的；翻页：cursor 是上一页给的 next_cursor。返回 (这一页, 下一页的 cursor)。
     pub async fn list_trash(
         &self,
         workspace_id: &str,
@@ -53,13 +53,22 @@ impl Core {
         self.require(workspace_id, who, false).await?;
         let skip = crate::parse_cursor(cursor)?.unwrap_or(0).max(0) as usize;
         let limit = limit.clamp(1, 1000);
-        let all = self.storage.trash(workspace_id).await?;
+        let filter = self.node_filter(workspace_id, who).await?;
+        let mut all = Vec::new();
+        for p in self.storage.trash(workspace_id).await? {
+            if filter.can_see(self, &p.id).await? {
+                all.push(p);
+            }
+        }
         let next = (all.len() > skip + limit).then(|| (skip + limit).to_string());
         let mut out = Vec::new();
         for p in all.into_iter().skip(skip).take(limit) {
+            // 原来的上级看不到就不给标题
             let parent_title = match &p.parent_id {
-                Some(pid) => self.storage.page(pid).await?.map(|x| x.title),
-                None => None,
+                Some(pid) if filter.can_see(self, pid).await? => {
+                    self.storage.page(pid).await?.map(|x| x.title)
+                }
+                _ => None,
             };
             let by = match self.storage.deleted_by(&p.id).await? {
                 Some(r) => self.person_json(&r).await,
@@ -79,14 +88,9 @@ impl Core {
         Ok((out, next))
     }
 
-    /// 回收站里的页面和权限（要能写那个工作区）。
+    /// 回收站里的页面和权限（要是这个节点的 editor；看不到和不存在一样）。
     async fn trashed(&self, id: &str, who: &Principal) -> Result<Page> {
-        let p = self
-            .storage
-            .page(id)
-            .await?
-            .ok_or_else(|| Error::NotFound(format!("页面 {id} 不存在")))?;
-        self.require(&p.workspace_id, who, true).await?;
+        let p = self.trashed_for(id, who).await?;
         if p.deleted_at.is_none() {
             return Err(Error::BadRequest("这个页面不在回收站里".into()));
         }
@@ -97,6 +101,10 @@ impl Core {
     pub async fn restore_trash(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
         let root = self.trashed(id, who).await?;
         let back = self.storage.restore_page(id).await?;
+        // 上级不在了会放到最外层：树变了
+        if back.first().is_some_and(|p| p.parent_id != root.parent_id) {
+            self.access.bump(&root.workspace_id, true);
+        }
         for p in back.iter().filter(|p| p.kind != "row") {
             self.events.page(EventKind::Created, p.clone());
         }
@@ -114,7 +122,7 @@ impl Core {
                 workspace_id: root.workspace_id.clone(),
                 name: "db.changed",
                 data: serde_json::json!({ "db_id": db, "seq": m.seq }),
-                to: crate::events::Audience::All,
+                to: crate::events::Audience::Node(db.clone()),
             });
         }
         Ok(back)
@@ -150,7 +158,7 @@ impl Core {
             workspace_id: p.workspace_id.clone(),
             name: "page.purged",
             data: serde_json::json!({ "id": p.id }),
-            to: crate::events::Audience::All,
+            to: crate::events::Audience::Node(p.id.clone()),
         });
         Ok(())
     }

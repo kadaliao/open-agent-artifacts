@@ -255,6 +255,8 @@ fn opt_id(s: Option<String>) -> Option<String> {
 
 // 作品类型的工具（要用上面的宏，放在它们后面）
 mod types;
+// 访问权限的工具（get_access、set_access、list_groups）
+mod access;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
@@ -480,7 +482,7 @@ pub struct DbUpdateArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct GuideArgs {
-    /// pages（默认）：怎么写作品页面；capabilities：能力列表和 oaa.d.ts；docs：文档的修订建议和占位块。
+    /// pages（默认）：怎么写作品页面；capabilities：能力列表和 oaa.d.ts；docs：文档的修订建议、占位块和访问权限。
     pub topic: Option<String>,
 }
 
@@ -651,7 +653,7 @@ impl OadMcp {
     pub fn new(core: Arc<Core>) -> Self {
         OadMcp {
             core,
-            tool_router: Self::tool_router() + Self::type_router(),
+            tool_router: Self::tool_router() + Self::type_router() + Self::access_router(),
         }
     }
 
@@ -2025,7 +2027,9 @@ mod tests {
     fn every_description_has_english() {
         let has = |zh: &str| i18n::MCP.iter().any(|(z, _)| *z == zh);
         assert!(has(INSTRUCTIONS));
-        for t in (OadMcp::tool_router() + OadMcp::type_router()).list_all() {
+        for t in
+            (OadMcp::tool_router() + OadMcp::type_router() + OadMcp::access_router()).list_all()
+        {
             let mut all = vec![t.description.clone().unwrap_or_default().to_string()];
             descs(
                 &serde_json::Value::Object((*t.input_schema).clone()),

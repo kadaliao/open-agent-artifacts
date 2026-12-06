@@ -313,7 +313,7 @@ async fn prefetcher(svc: std::sync::Weak<UnfurlService>, mut rx: mpsc::Unbounded
 }
 
 impl crate::Core {
-    /// 解析一个网址（GET /unfurl）。上传的文件要能看那个工作区，直接从库里给。
+    /// 解析一个网址（GET /unfurl）。上传的文件要能读（[`Core::can_read_file`]），直接从库里给。
     pub async fn unfurl(&self, url: &str, who: &Principal) -> Result<Value> {
         if let Some(id) = own_file_id(url) {
             let f = self
@@ -321,21 +321,19 @@ impl crate::Core {
                 .file(&id)
                 .await?
                 .ok_or_else(|| Error::NotFound("文件不存在".into()))?;
-            // 不是那个工作区的成员：当不存在
-            if self.require(&f.workspace_id, who, false).await.is_err() {
+            // 读不了：当不存在
+            if !self.can_read_file(&f, who).await? {
                 return Err(Error::NotFound("文件不存在".into()));
             }
             return Ok(file_card(&f));
         }
-        // 本站的库：嵌入成可交互的视图
+        // 本站的库：嵌入成可交互的视图。看不到的库和不存在的一样，当普通网址
         if let Some((id, view)) = own_page_ref(url)
             && let Some(p) = self.storage.page(&id).await?
             && p.kind == "database"
             && p.deleted_at.is_none()
+            && self.node_role(&id, who).await?.can_view()
         {
-            if self.require(&p.workspace_id, who, false).await.is_err() {
-                return Err(Error::NotFound("页面不存在".into()));
-            }
             let info = self.database_info(&id, who).await?;
             let views: Vec<Value> = info
                 .views

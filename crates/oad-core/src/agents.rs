@@ -240,12 +240,21 @@ impl Core {
                 )
                 .await?;
         }
-        self.storage.update_agent(id, patch).await
+        let scope = patch.scope;
+        let out = self.storage.update_agent(id, patch).await?;
+        if scope.is_some_and(|s| s != a.scope) {
+            // scope 封顶节点上的角色
+            self.access.bump(&a.workspace_id, true);
+        }
+        Ok(out)
     }
 
     pub async fn revoke_agent(&self, id: &str, who: &Principal) -> Result<Agent> {
-        self.managed_agent(id, who).await?;
-        self.storage.revoke_agent(id).await
+        let a = self.managed_agent(id, who).await?;
+        // 存储里一起删掉它的组成员身份和直接给它的授权
+        let out = self.storage.revoke_agent(id).await?;
+        self.access.bump(&a.workspace_id, true);
+        Ok(out)
     }
 
     /// 重发 token：旧的立即失效。

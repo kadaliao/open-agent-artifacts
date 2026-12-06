@@ -1,4 +1,4 @@
-# Documents (pages): suggestions and placeholder blocks
+# Documents (pages): suggestions, placeholder blocks and access
 
 ## Suggestions (suggest mode)
 
@@ -81,3 +81,19 @@ edit_page { "page_id": "…", "base": "…", "ops": [
 ```
 
 A section can be several blocks (`markdown` may hold several). Once all three placeholders are replaced, the document is done.
+
+## Access: who can see what
+
+Pages, databases and artifacts in a workspace can each have their own access settings, so not every member sees everything. You too only see what has been shared with you.
+
+- A page you cannot see does not exist for you: tools say "not found", and it does not show up in `list_pages` or `search_pages`. Do not guess ids or keep retrying;
+  if you need it, ask someone to add you to that page's grants.
+- `get_access(page_id)` shows a node's settings: whether it inherits from its parent or has its own (`root` is the node the settings come from), the general access
+  (`workspace` every member / `view` members can only view / `none` only the people and groups on the list), the grants, and your own role
+  (viewer can view and comment, editor can edit and create subpages, full can also change access and public links).
+- `set_access(page_id, ...)` needs full, and you must still be full afterwards, otherwise it is refused (`would_lock_out`). `list_groups` lists the groups you can grant to.
+  Only change access when someone explicitly asks you to, and think about who will gain or lose sight of the page first.
+- **Do not carry private content to places others can see.** Before writing what you read on one page into another page, a comment, an artifact or a database,
+  check that the readers there could already see the original page. If unsure, compare both sides with `get_access`, or write only the conclusion and link the original
+  page (people who cannot see it get "not found").
+- Once your access to a page is taken away, do not pass on what you read there earlier either.
