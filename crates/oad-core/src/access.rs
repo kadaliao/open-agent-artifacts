@@ -1503,7 +1503,8 @@ impl Core {
 
     /// 从 M5 之前的版本升级时的一次性步骤（Core 打开时做完再接请求，M5 安全修复第二轮）：
     /// 1. 补记库里“文件”格子的引用（`backfill_row_file_refs`）；
-    /// 2. 回填已有文件的归属（`Storage::backfill_file_homes`）。要用到第 1 步记下的引用，所以排在它后面；
+    /// 2. 补记正文里的引用（`backfill_body_file_refs`）：旧版本靠索引异步记，停机前没索引到的页面会漏；
+    /// 3. 回填已有文件的归属（`Storage::backfill_file_homes`）。要用到前两步记下的引用，所以排在最后；
     ///    以前在迁移 013 里做，比第 1 步早，库格子里的附件回填不到归属。
     ///
     /// 回填规则：引用这个文件的节点里，取同时满足下面几条的、创建最早的那个；都不满足就留空（只有上传者和管理员能读）。
@@ -1512,7 +1513,8 @@ impl Core {
     /// - 是库的行时，也认上传者写过的格子（库历史里他写的、新值里有这个文件）。
     ///
     /// 别人往自己的页面里写进来的引用不算：升级前人人能读文件，谁都可能把别人的文件地址写进自己更早的页面。
-    /// 两步各用一个设置键记着做过没有（`access:row_file_refs`、`access:file_home`），做完才记，中途停了下次重做（都能重跑）。
+    /// 第 1、3 步各用一个设置键记着做过没有（`access:row_file_refs`、`access:file_home`），第 2 步跟着第 3 步的键，
+    /// 做完才记，中途停了下次重做（都能重跑）。
     pub(crate) async fn upgrade_file_access(&self) -> Result<()> {
         upgrade_file_access(self.storage.as_ref()).await
     }
@@ -1551,10 +1553,53 @@ pub async fn set_file_home(
 /// 见 [`Core::upgrade_file_access`]。只用存储：命令行列没有归属的文件之前也做一遍（做过了什么也不做）。
 pub async fn upgrade_file_access(storage: &dyn crate::Storage) -> Result<()> {
     backfill_row_file_refs(storage).await?;
+    backfill_body_file_refs(storage).await?;
     if let Some(n) = storage.backfill_file_homes(FILE_HOME_KEY).await?
         && n > 0
     {
         tracing::info!("升级：按上传者建过、编辑过的节点回填了 {n} 个文件的归属");
+    }
+    Ok(())
+}
+
+/// 正文里引用的上传文件，以前是搜索索引过后台异步记进 file_refs 的：旧版本停机前还没来得及索引的页面没记上，
+/// 回填归属时就找不到引用它的页面（升级后只有上传者和管理员能读，而且新版的索引和回填谁先谁后不一定）。
+/// 所以回填归属之前，把每一页的正文过一遍、补记引用。和回填归属算一次：归属回填做过了就不做（补记能重跑）。
+async fn backfill_body_file_refs(storage: &dyn crate::Storage) -> Result<()> {
+    if storage.setting(FILE_HOME_KEY).await?.is_some() {
+        return Ok(());
+    }
+    let mut n = 0usize;
+    for p in storage.all_pages().await? {
+        // 作品的文件在上传时就记了引用（`artifacts::store_file`），不在正文里
+        if p.kind == crate::artifacts::KIND {
+            continue;
+        }
+        let log = storage.load_doc(&p.id).await?;
+        if log.snapshot.is_none() && log.updates.is_empty() {
+            continue;
+        }
+        let files = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
+            let doc = crate::PageDoc::new(oad_doc::server_client_id());
+            if let Some(s) = &log.snapshot {
+                doc.apply_update(s)?;
+            }
+            for u in &log.updates {
+                doc.apply_update(u)?;
+            }
+            let mut out = Vec::new();
+            crate::search::collect_files(&doc.to_node(), &mut out);
+            Ok(out)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))??;
+        if !files.is_empty() {
+            storage.add_file_refs(&p.id, files).await?;
+            n += 1;
+        }
+    }
+    if n > 0 {
+        tracing::info!("升级：从 {n} 个页面的正文里补记了上传文件的引用");
     }
     Ok(())
 }

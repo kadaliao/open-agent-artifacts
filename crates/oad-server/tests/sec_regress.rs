@@ -2373,7 +2373,8 @@ async fn file_home_backfill_on_upgrade() {
     }
     s.stop().await;
 
-    // 退回到 M5 之前的样子：文件没有归属；库格子的引用没记过（M5 才开始记）；两个一次性步骤都没做过
+    // 退回到 M5 之前的样子：文件没有归属；库格子的引用没记过（M5 才开始记）；两个一次性步骤都没做过；
+    // alice 那一页正文里的引用也没记上（旧版本停机前还没来得及索引）
     let marks = "'access:row_file_refs', 'access:file_home'";
     match std::env::var("OAD_TEST_POSTGRES_URL")
         .ok()
@@ -2384,7 +2385,7 @@ async fn file_home_backfill_on_upgrade() {
             conn.execute_batch(&format!(
                 "UPDATE files SET home_id = NULL;
                  DELETE FROM settings WHERE key IN ({marks});
-                 DELETE FROM file_refs WHERE page_id IN ('{row}', '{crow}');
+                 DELETE FROM file_refs WHERE page_id IN ('{row}', '{crow}', '{a1}');
                  PRAGMA user_version = 12;"
             ))
             .unwrap();
@@ -2395,7 +2396,7 @@ async fn file_home_backfill_on_upgrade() {
             let sql = format!(
                 "UPDATE {schema}.files SET home_id = NULL;
                  DELETE FROM {schema}.settings WHERE key IN ({marks});
-                 DELETE FROM {schema}.file_refs WHERE page_id IN ('{row}', '{crow}');
+                 DELETE FROM {schema}.file_refs WHERE page_id IN ('{row}', '{crow}', '{a1}');
                  DELETE FROM {schema}.oad_migrations WHERE version >= 13;"
             );
             std::thread::spawn(move || {
