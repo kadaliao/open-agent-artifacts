@@ -89,7 +89,14 @@ impl TrustedProxies {
 #[derive(Clone, Copy, Debug)]
 pub struct ClientIp(pub IpAddr);
 
+/// 对端不是信得过的代理时客户端带来的 `X-Forwarded-Host`：只给 Origin 检查用（见 guard）。
+#[derive(Clone, Debug)]
+pub(crate) struct UntrustedForwardedHost(pub axum::http::HeaderValue);
+
 /// 最外层的中间件：按 `OAD_TRUSTED_PROXIES` 算出请求方的地址，放进 extensions（没有对端地址时不放）。
+/// 对端不是信得过的代理（或者不知道对端）时拿掉 `X-Forwarded-Host`、`X-Forwarded-Proto`（M5 安全修复）：谁都能伪造，
+/// 拼对外地址（导出的绝对链接、OIDC 回调、作品内容地址）时不能信。Origin 检查照旧比 `X-Forwarded-Host`
+/// （浏览器加不了这个头，只会多放行同源的请求，不会让别的网站多拿到什么），放进 extensions 给它用。
 pub(crate) async fn resolve(
     axum::extract::State(s): axum::extract::State<crate::AppState>,
     mut req: axum::extract::Request,
@@ -102,6 +109,14 @@ pub(crate) async fn resolve(
     if let Some(peer) = peer {
         let ip = s.config.trusted_proxies.client_ip(peer, req.headers());
         req.extensions_mut().insert(ClientIp(ip));
+    }
+    if !peer.is_some_and(|p| s.config.trusted_proxies.contains(p)) {
+        let h = req.headers_mut();
+        let host = h.remove("x-forwarded-host");
+        h.remove("x-forwarded-proto");
+        if let Some(v) = host {
+            req.extensions_mut().insert(UntrustedForwardedHost(v));
+        }
     }
     next.run(req).await
 }
