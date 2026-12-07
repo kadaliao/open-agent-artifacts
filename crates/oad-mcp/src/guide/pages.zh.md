@@ -27,6 +27,7 @@
   `fetch('data.json')`、`<img src="img/logo.png">`。不要用 `/` 开头的绝对路径。
 - 能从外面加载的（CSP 白名单）：脚本、样式、字体可以来自 `https://cdnjs.cloudflare.com`、`https://cdn.jsdelivr.net`、
   `https://unpkg.com`、`https://cdn.tailwindcss.com`；字体还可以用 Google Fonts（`fonts.googleapis.com`、`fonts.gstatic.com`）。
+  这是默认的名单，服务器和工作区的管理员可以改；不确定时把库下载下来最稳。
   别处的库：下载下来，作为作品自己的文件一起发布。图片、音视频只能是作品自己的文件，或者 `data:` / `blob:`。
 - `fetch` / `XMLHttpRequest` / `WebSocket` 只能取作品自己的文件，不能调外部接口，也不能调本站接口。
   页面要的数据：写进 `data.json` 一起发布，或者用 `state` 能力（共享状态）。
