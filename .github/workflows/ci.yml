@@ -33,7 +33,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: oad-debug
-          path: target/debug/open-agent-docs
+          path: target/debug/open-agent-artifacts
           if-no-files-found: error
 
   js:
@@ -49,14 +49,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node scripts/versions.mjs
+      # 改名前的旧名字（产品名、包名、OAD_* 用户配置）只能出现在白名单里（docs/m6-contract.md §5）
+      - run: node scripts/check-names.mjs
       - run: node sdks/check-operations.mjs
       # 内置类型里的 kit.js / kit.css 是 packages/type-kit/src 的拷贝，要一致
       - run: node scripts/type-kit.mjs --check
       - run: pnpm -r typecheck
       # 编辑器的产物里打进了带补丁的 y-prosemirror：build 会检查补丁在不在，测试里的回归用例也对 dist 跑一遍
-      - run: pnpm --filter @open-agent-docs/client --filter @open-agent-docs/editor build
+      - run: pnpm --filter @open-agent-artifacts/client --filter @open-agent-artifacts/editor build
       # server-node 的测试要先编原生模块，放在 conformance 里跑
-      - run: pnpm -r --filter '!@open-agent-docs/server' test
+      - run: pnpm -r --filter '!@open-agent-artifacts/server' test
 
   python:
     runs-on: ubuntu-24.04
@@ -73,7 +75,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python codegen/generate.py --check
-      # 不用 uv run：它会连 [server] 一起解析，而 open-agent-docs-server 要等发版才在 PyPI 上
+      # 不用 uv run：它会连 [server] 一起解析，而 open-agent-artifacts-server 要等发版才在 PyPI 上
       - run: uv venv && uv pip install -e . --group dev
       - run: .venv/bin/pytest -q tests
       - run: .venv/bin/pyright src
@@ -121,7 +123,7 @@ jobs:
         with:
           name: oad-debug
           path: bin
-      - run: chmod +x bin/open-agent-docs && echo "OAD_BINARY=$PWD/bin/open-agent-docs" >> "$GITHUB_ENV"
+      - run: chmod +x bin/open-agent-artifacts && echo "OAA_BINARY=$PWD/bin/open-agent-artifacts" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
         with:
           version: 8.7.5

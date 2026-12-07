@@ -1,7 +1,7 @@
 # 推 v* 标签时发版：网页构建一次，四个平台各编一个二进制，打包传到 GitHub 发布页，
-# 再用 Linux 的两个二进制做多架构镜像推到 ghcr.io/kadaliao/open-agent-docs。
-# 同一个版本号的 SDK 一起发：PyPI（open-agent-docs、open-agent-docs-server）、npm（@open-agent-docs/*）、
-# crates.io（open-agent-docs）、Go（标签 sdks/go/vX.Y.Z）。各平台要先配好，见 docs/sdk-contract.md §15。
+# 再用 Linux 的两个二进制做多架构镜像推到 ghcr.io/kadaliao/open-agent-artifacts（改名前的 ghcr.io/kadaliao/open-agent-docs 也推）。
+# 同一个版本号的 SDK 一起发：PyPI（open-agent-artifacts、open-agent-artifacts-server）、npm（@open-agent-artifacts/*）、
+# crates.io（open-agent-artifacts）、Go（标签 sdks/go/vX.Y.Z）。各平台要先配好，见 docs/sdk-contract.md §15。
 #   git tag v0.1.0 && git push origin v0.1.0
 # 标签必须和 Cargo.toml 里的 workspace 版本号一致（各 SDK 的版本号也是：node scripts/versions.mjs 检查）。
 name: release
@@ -37,7 +37,7 @@ jobs:
       - name: 各 SDK、JS 包、openapi.json 的版本号都一致
         run: node scripts/versions.mjs
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm --filter @open-agent-docs/web build
+      - run: pnpm --filter @open-agent-artifacts/web build
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -74,10 +74,10 @@ jobs:
       - run: cargo build --release --locked -p oad-bin --target ${{ matrix.target }}
       - name: 打包
         run: |
-          name="open-agent-docs-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="open-agent-artifacts-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/open-agent-docs" LICENSE README.md README.zh-CN.md "dist/$name/"
-          case "${{ matrix.target }}" in aarch64-apple-darwin|*linux*) "dist/$name/open-agent-docs" --version ;; esac
+          cp "target/${{ matrix.target }}/release/open-agent-artifacts" LICENSE README.md README.zh-CN.md "dist/$name/"
+          case "${{ matrix.target }}" in aarch64-apple-darwin|*linux*) "dist/$name/open-agent-artifacts" --version ;; esac
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:
@@ -85,7 +85,7 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
       # 同一台机器上接着编 Node 原生模块和 Python 的进程内服务器（依赖都编过了，只差链接）
-      - name: Node 原生模块（@open-agent-docs/server）
+      - name: Node 原生模块（@open-agent-artifacts/server）
         run: |
           cargo build --release --locked -p oad-node --target ${{ matrix.target }}
           mkdir -p native
@@ -96,7 +96,7 @@ jobs:
           path: native/*.node
           if-no-files-found: error
       - uses: astral-sh/setup-uv@v6
-      - name: Python wheel（open-agent-docs-server，abi3）
+      - name: Python wheel（open-agent-artifacts-server，abi3）
         run: uvx --from 'maturin>=1.9,<2' maturin build --release --locked --target ${{ matrix.target }} -m crates/oad-py/Cargo.toml --out wheels
       - uses: actions/upload-artifact@v4
         with:
@@ -139,8 +139,11 @@ jobs:
         run: |
           for pair in amd64:x86_64 arm64:aarch64; do
             arch="${pair%%:*}"; t="${pair#*:}-unknown-linux-gnu"
-            mkdir -p "ctx/$arch"
-            tar -xzf "dist/open-agent-docs-${GITHUB_REF_NAME}-$t.tar.gz" -C "ctx/$arch" --strip-components=1
+            mkdir -p "ctx/$arch/bin"
+            tar -xzf "dist/open-agent-artifacts-${GITHUB_REF_NAME}-$t.tar.gz" -C "ctx/$arch" --strip-components=1
+            mv "ctx/$arch/open-agent-artifacts" "ctx/$arch/bin/"
+            # 改名前的二进制名：软链接到新的，老的 docker run … open-agent-docs、脚本照样能用（0.5.x 期间留着）
+            ln -s open-agent-artifacts "ctx/$arch/bin/open-agent-docs"
           done
           mkdir -p ctx/data
           cp .github/release.Dockerfile ctx/Dockerfile
@@ -153,14 +156,17 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          # 新、旧两个名字都推（X.Y.Z、X.Y、latest）：旧名字给还没改配置的人，0.5.x 期间一直推
+          images: |
+            ghcr.io/${{ github.repository_owner }}/open-agent-artifacts
+            ghcr.io/${{ github.repository_owner }}/open-agent-docs
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
           flavor: latest=auto
           labels: |
-            org.opencontainers.image.title=Open Agent Docs
-            org.opencontainers.image.description=Docs that people and AI agents edit together
+            org.opencontainers.image.title=Open Agent Artifacts
+            org.opencontainers.image.description=A self-hosted artifact library shared by teams and AI agents
       # 只有 COPY，没有 RUN，所以 arm64 不用模拟
       - uses: docker/build-push-action@v6
         with:
@@ -175,8 +181,8 @@ jobs:
   # 已经发过的版本跳过（重跑这个 workflow 不会失败）。
 
   # PyPI 的 trusted publishing，不用密钥。两个项目的 publisher 不能配成一样的，所以各用一个 environment：
-  #   open-agent-docs        → kadaliao/open-agent-docs、release.yml、环境 pypi
-  #   open-agent-docs-server → kadaliao/open-agent-docs、release.yml、环境 pypi-server
+  #   open-agent-artifacts        → kadaliao/open-agent-artifacts、release.yml、环境 pypi
+  #   open-agent-artifacts-server → kadaliao/open-agent-artifacts、release.yml、环境 pypi-server
   pypi:
     needs: release
     runs-on: ubuntu-24.04
@@ -186,7 +192,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: open-agent-docs（纯 Python 的 SDK）
+      - name: open-agent-artifacts（纯 Python 的 SDK）
         run: uv build sdks/python --out-dir dist
       - run: ls -l dist
       - uses: pypa/gh-action-pypi-publish@release/v1
@@ -227,13 +233,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: 发布 open-agent-docs
-        working-directory: sdks/rust/open-agent-docs
+      - name: 发布 open-agent-artifacts
+        working-directory: sdks/rust/open-agent-artifacts
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          if curl -fsS -A 'open-agent-docs-release' "https://crates.io/api/v1/crates/open-agent-docs/$v" >/dev/null 2>&1; then
+          if curl -fsS -A 'open-agent-artifacts-release' "https://crates.io/api/v1/crates/open-agent-artifacts/$v" >/dev/null 2>&1; then
             echo "crates.io 上已经有 $v，跳过"; exit 0
           fi
           cargo publish --locked
@@ -253,4 +259,4 @@ jobs:
         with:
           go-version: stable
       - name: 让 proxy.golang.org 先缓存（go get 马上就能拿到）
-        run: GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "github.com/kadaliao/open-agent-docs/sdks/go@${GITHUB_REF_NAME}" || true
+        run: GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "github.com/kadaliao/open-agent-artifacts/sdks/go@${GITHUB_REF_NAME}" || true
