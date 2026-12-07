@@ -3,7 +3,7 @@
 [English](../en/api.md) · [文档目录](README.md)
 
 完整的参考是 OpenAPI 3.1：运行着的服务器上 `GET /api/v1/openapi.json`（不用登录），仓库里也有一份 [docs/openapi.json](../openapi.json)
-（由代码生成，测试保证和代码一致）。拿它生成客户端：`npx openapi-typescript docs/openapi.json -o api.d.ts`，或者直接用 `@open-agent-docs/client`（就是这么生成的）。
+（由代码生成，测试保证和代码一致）。拿它生成客户端：`npx openapi-typescript docs/openapi.json -o api.d.ts`，或者直接用 `@open-agent-artifacts/client`（就是这么生成的）。
 可以用 Swagger UI、Scalar、Redocly 之类的工具打开看。
 
 ## 基本约定
@@ -17,7 +17,7 @@
   `?format=html` 给只读 HTML `{ html, version, assets_expire_at }`（外面包 `<div class="oad-content">`，只有白名单里的标签，样式表是 `GET /embed/content.css`，
   见[嵌入](embedding.md#只读-html)）：调用者看得到的图片、文件直接是[签名地址](#文件的签名地址)，`assets_expire_at` 是签名的过期时间（毫秒，没有签名地址时是 `null`）。
   写（`PUT`）用 Markdown 或文档树。
-- **跨域**：别的域名上的网页直连接口要把它的 origin 写进 `OAD_ALLOWED_ORIGINS`（`/api/v1` 只对这些 origin 回 CORS 头，见[配置](configuration.md#请求来源host-和-origin)）。
+- **跨域**：别的域名上的网页直连接口要把它的 origin 写进 `OAA_ALLOWED_ORIGINS`（`/api/v1` 只对这些 origin 回 CORS 头，见[配置](configuration.md#请求来源host-和-origin)）。
 - **大页面先拿第一屏**：`GET /pages/{id}/content?limit=N`（哪种 `format` 都行）只给前 N 个顶层块，响应里带 `total`（一共几块）。
 
 ## 登录
@@ -28,8 +28,8 @@
 | --- | --- |
 | Agent token | `Authorization: Bearer oad_…`（Agent 设置里拿；也可以连 MCP `/mcp`） |
 | 会话 | 登录（`POST /auth/login`）后的 cookie `oad_session`，或者 `Authorization: Bearer <会话令牌>` |
-| JWT（`OAD_AUTH=jwt`） | `Authorization: Bearer <jwt>`、`?token=<jwt>` 或 cookie `oad_token` |
-| header（`OAD_AUTH=header`） | 宿主转发时带 `X-OAD-Secret`、`X-OAD-User-Id` / `-Name` / `-Email` |
+| JWT（`OAA_AUTH=jwt`） | `Authorization: Bearer <jwt>`、`?token=<jwt>` 或 cookie `oad_token` |
+| header（`OAA_AUTH=header`） | 宿主转发时带 `X-OAD-Secret`、`X-OAD-User-Id` / `-Name` / `-Email` |
 
 WebSocket（`/api/v1/sync/{page}`）在浏览器里带不了请求头，用 cookie 或 `?token=`。
 
@@ -59,7 +59,7 @@ Agent 的通知、收件箱。别的列表（页面、成员、评论……）�
 
 ## 限流
 
-每个调用者每分钟最多 `OAD_RATE_LIMIT` 次（默认 1200，`0` 不限）。认得出的登录（有效的会话、token）按账号算，带有效签名的文件地址按文件算，
+每个调用者每分钟最多 `OAA_RATE_LIMIT` 次（默认 1200，`0` 不限）。认得出的登录（有效的会话、token）按账号算，带有效签名的文件地址按文件算，
 别的（没登录、token 不对、签名不对）按 IP 算：每次换一个编出来的 token 也拿不到新的额度。每个响应都带：
 
 | 头 | 意思 |
@@ -106,12 +106,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/jso
 - `POST /files/sign`：`urls` 给文件地址（根相对的或带域名的，可以带 `?w=`）、转存图片的地址，或者只给文件 id，一次最多 500 个。返回的 `urls` 和请求一一对应，
   **只签调用者看得到的**（不是那个工作区的成员、不存在、不是本站文件的是 `null`）；`expires_at` 是过期时间（毫秒）。
 - 签名地址 = 原地址 + `?exp=<unix 秒>&sig=<base64url(HMAC-SHA256(密钥, "<文件 id 或媒体 hash>|<exp>"))>`。签名不含缩略图宽度 `w` 和文件名，
-  拿到以后可以自己加 `&w=320`。有效期 `OAD_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度，同一段时间里签出来的地址一样（浏览器缓存用得上）。
+  拿到以后可以自己加 `&w=320`。有效期 `OAA_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度，同一段时间里签出来的地址一样（浏览器缓存用得上）。
 - 取文件时签名有效就不用登录（浏览器缓存到过期为止）；过期了回 403 `signature_expired`，不对回 403 `bad_signature`（登录着、看得到的照样给）。
 - `GET /pages/{id}/content?format=html` 里的图片、文件已经是签名地址，`assets_expire_at` 是它们的过期时间。
 
 > [!WARNING]
-> 1. **有有效期**：`format=html` 返回的 HTML 里，图片和文件地址带的签名默认 24 小时后过期（`OAD_SIGNED_URL_TTL`）。宿主把 HTML 缓存起来（知识库前台常这么做）的话，
+> 1. **有有效期**：`format=html` 返回的 HTML 里，图片和文件地址带的签名默认 24 小时后过期（`OAA_SIGNED_URL_TTL`）。宿主把 HTML 缓存起来（知识库前台常这么做）的话，
 >    缓存时间不要超过有效期：过期前重新取一次，或者按响应里的 `assets_expire_at` 安排刷新。
 > 2. **拿到就能打开**：拿到这段 HTML（或签名地址）的任何人，在有效期内不登录也能打开里面的图片和文件。文档不该外泄的场景把有效期调短；
 >    要长期公开的内容用分享链接。
@@ -141,7 +141,7 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @报告.docx \
 ```
 
 - `GET /pages/{id}/export?format=md|html|docx`（默认 md）：导出的是原文（修订建议按全部拒绝，占位块跳过），本站的图片、文件、页面地址拼成
-  绝对地址（`OAD_PUBLIC_URL`，没配用请求的域名）。`md` 第一行是 `# 标题`；`html` 是带内联样式的独立文件；`docx` 由服务器生成（标题、段落、
+  绝对地址（`OAA_PUBLIC_URL`，没配用请求的域名）。`md` 第一行是 `# 标题`；`html` 是带内联样式的独立文件；`docx` 由服务器生成（标题、段落、
   粗斜体删除线代码链接、列表和待办、引用、代码块、表格、图片、分割线），图片从存储里取（取不到的写成链接），内嵌的数据库视图导出成表格（最多 1000 行）。
   `Content-Disposition` 里中文文件名用 `filename*`。
 - `POST /workspaces/{ws}/import?parent_id=&title=&filename=`：请求体是文件本身（`text/markdown` 或 docx 的 Content-Type，认不出按 `filename` 的扩展名），

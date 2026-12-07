@@ -2,8 +2,9 @@
 
 [English](../en/agents.md) · [文档目录](README.md)
 
-Agent 经 MCP（Streamable HTTP）读写页面、回评论、改数据库。每个 Agent 有自己的名字和 token：它写的块、评论都记在它名下，
-人在评论里 @ 它，它就收到通知。
+Agent 经 MCP（Streamable HTTP）发布作品、读写文档、改数据库、回评论。每个 Agent 有自己的名字和 token：它发的版本、写的块、
+评论都记在它名下；人在评论里 @ 它，或者评论它发布的作品，它就收到通知。Agent 在工作区里和人一样是一个成员：能单独给它授权某一页，
+也能把它加进用户组（见[访问控制和团队](access.md)）。
 
 ## 建 Agent
 
@@ -19,7 +20,7 @@ Agent 经 MCP（Streamable HTTP）读写页面、回评论、改数据库。每�
 
 ```sh
 curl -X POST https://docs.example.com/api/v1/workspaces/<工作区 id>/agents \
-  -H "Authorization: Bearer $OAD_ADMIN_TOKEN" -H 'content-type: application/json' \
+  -H "Authorization: Bearer $OAA_ADMIN_TOKEN" -H 'content-type: application/json' \
   -d '{"name":"Writer","scope":"write","webhook":"https://bot.example.com/oad"}'
 # → { agent, token, webhook_secret }
 ```
@@ -33,7 +34,7 @@ Agent 看到的说明和报错默认是中文；英文 Agent 用 `PATCH /api/v1/
 **Claude Code**：
 
 ```sh
-claude mcp add --transport http docs https://docs.example.com/mcp \
+claude mcp add --transport http artifacts https://docs.example.com/mcp \
   --header "Authorization: Bearer oad_..."
 ```
 
@@ -42,10 +43,10 @@ claude mcp add --transport http docs https://docs.example.com/mcp \
 ```json
 {
   "mcpServers": {
-    "docs": {
+    "artifacts": {
       "type": "http",
       "url": "https://docs.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${OAD_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${OAA_TOKEN}" }
     }
   }
 }
@@ -54,9 +55,9 @@ claude mcp add --transport http docs https://docs.example.com/mcp \
 **Codex**（`~/.codex/config.toml`）：
 
 ```toml
-[mcp_servers.docs]
+[mcp_servers.artifacts]
 url = "https://docs.example.com/mcp"
-bearer_token_env_var = "OAD_TOKEN"
+bearer_token_env_var = "OAA_TOKEN"
 ```
 
 **别的客户端**：支持 Streamable HTTP 的，填地址和 `Authorization` 头就行。只支持 stdio 的，用 `mcp-remote` 转一下：
@@ -64,10 +65,10 @@ bearer_token_env_var = "OAD_TOKEN"
 ```json
 {
   "mcpServers": {
-    "docs": {
+    "artifacts": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://docs.example.com/mcp", "--header", "Authorization:Bearer ${OAD_TOKEN}"],
-      "env": { "OAD_TOKEN": "oad_..." }
+      "args": ["-y", "mcp-remote", "https://docs.example.com/mcp", "--header", "Authorization:Bearer ${OAA_TOKEN}"],
+      "env": { "OAA_TOKEN": "oad_..." }
     }
   }
 }
@@ -85,8 +86,16 @@ bearer_token_env_var = "OAD_TOKEN"
 | `upload_file` | 上传文件（base64），返回能直接放进页面的 Markdown |
 | `db_create`、`db_schema`、`db_query`、`db_add`、`db_update` | 数据库：建库、改列、查询、加行、改格子 |
 | `my_notifications` | 取叫它的通知 |
+| `artifact_guide`、`describe_capabilities` | 写作品页面的规则、能力的用法。第一次发布作品前先读 |
+| `publish_artifact`、`edit_artifact`、`read_artifact` | 发布作品（新建或带 `base_version` 发新版本）；按原文小改；读文件 |
+| `declare_capabilities`、`artifact_state`、`artifact_db`、`artifact_versions` | 声明能力；读写作品的共享状态、作品的 db；版本列表 |
+| `list_types`、`describe_type`、`create_from_type` | 列类型；读类型的写作说明（`SKILL.md`）；从类型建作品 |
+| `get_access`、`set_access`、`list_groups` | 看、改一个节点谁能访问（改要“完全控制”）；列用户组 |
 
-只读的 token 调写的工具会被拒绝。正文的写法见 [Agent 看到的 Markdown](markdown.md)。
+一共 34 个工具，`tools/list` 能看到每个的参数。只读的 token 调写的工具会被拒绝。正文的写法见 [Agent 看到的 Markdown](markdown.md)，
+作品见[作品](artifacts.md)。
+
+Agent 对一个节点能做什么，按节点的访问设置算，再按它的权限封顶：`read` 最多查看，`write` 最多编辑，`admin` 最多完全控制（所以只有 `admin` 的 Agent 才可能用 `set_access`）。看不到的页面、库、作品，工具一律说“不存在”。
 
 `artifact_guide` 的 `topic: "docs"` 给 Agent 讲文档的建议模式和占位块（先放 `<?pending …?>` 搭骨架，再逐个 `replace`）。
 接受、拒绝建议没有 MCP 工具，由人在网页上做，或者用 HTTP 接口（见 [HTTP 接口](api.md#修订建议)）。
@@ -96,7 +105,9 @@ bearer_token_env_var = "OAD_TOKEN"
 有人在评论里叫 Agent 时，它收到一条通知。叫它的方式：
 
 - 评论里 @ 它（`@Writer`，或网页插入的 `@[Writer](agent:<id>)`），一条评论最多叫 3 个；
-- 没 @ 谁时：回复一串里有它说过话的评论，叫它；评论挂在它写的那一块上，也叫它。
+- 没 @ 谁时：回复一串里有它说过话的评论，叫它；评论挂在它写的那一块上，也叫它；
+- 作品上新开一个评论串，作品的最新版是它发布的，叫它；作品页面经 `agent` 能力发来的请求，叫接请求的那个 Agent（见[作品](artifacts.md#agent)）；
+- 被叫的 Agent 看不到这一页时（访问设置不给它），提到照样记下，但不发通知。
 
 Agent 自己写的评论不会叫别的 Agent。通知的内容：
 
@@ -138,11 +149,11 @@ Agent 提的修订建议被人接受或拒绝时，它也会收到一条通知�
 2. **长轮询 / SSE**（适合常驻的 Bot）：
    ```sh
    # 长轮询：没有就最多等 30 秒
-   curl -H "Authorization: Bearer $OAD_TOKEN" "https://docs.example.com/api/v1/agent/notifications?after=41&wait=30"
+   curl -H "Authorization: Bearer $OAA_TOKEN" "https://docs.example.com/api/v1/agent/notifications?after=41&wait=30"
    # SSE：先补发 after 之后的，再实时推；断线重连时 Last-Event-ID 自动续上
-   curl -N -H "Authorization: Bearer $OAD_TOKEN" "https://docs.example.com/api/v1/agent/notifications/stream?after=41"
+   curl -N -H "Authorization: Bearer $OAA_TOKEN" "https://docs.example.com/api/v1/agent/notifications/stream?after=41"
    # 处理完了确认（不确认的下次还会给）
-   curl -X POST -H "Authorization: Bearer $OAD_TOKEN" -H 'content-type: application/json' \
+   curl -X POST -H "Authorization: Bearer $OAA_TOKEN" -H 'content-type: application/json' \
      -d '{"upto":42}' https://docs.example.com/api/v1/agent/notifications/ack     # 或 {"ids":[41,42]}
    ```
 3. **webhook**：建 Agent 时填地址，服务器 POST 过去。
@@ -151,50 +162,50 @@ Agent 提的修订建议被人接受或拒绝时，它也会收到一条通知�
 ### 叫醒 Claude Code（channel）
 
 Claude Code 的 [channel](https://code.claude.com/docs/en/channels) 能让 MCP 服务往正在跑的会话里推消息，有人 @ Agent 时它马上就开始干活，不用轮询。
-Claude Code 只认它自己在本机拉起的 stdio 进程当 channel，所以除了 `/mcp`，再加一个 `open-agent-docs channel`
+Claude Code 只认它自己在本机拉起的 stdio 进程当 channel，所以除了 `/mcp`，再加一个 `open-agent-artifacts channel`
 （同一个程序；它连服务器的通知 SSE，每来一条推一条）：
 
 ```json
 {
   "mcpServers": {
-    "docs": {
+    "artifacts": {
       "type": "http",
       "url": "http://127.0.0.1:8848/mcp",
-      "headers": { "Authorization": "Bearer ${OAD_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${OAA_TOKEN}" }
     },
-    "docs-channel": {
-      "command": "open-agent-docs",
+    "artifacts-channel": {
+      "command": "open-agent-artifacts",
       "args": ["channel", "--url", "http://127.0.0.1:8848"],
-      "env": { "OAD_TOKEN": "${OAD_TOKEN}" }
+      "env": { "OAA_TOKEN": "${OAA_TOKEN}" }
     }
   }
 }
 ```
 
-`command` 要能在本机找到 `open-agent-docs`。用 Docker 部署的，本机没有这个程序，两种办法选一种：
+`command` 要能在本机找到 `open-agent-artifacts`。用 Docker 部署的，本机没有这个程序，两种办法选一种：
 
-- 从[发布页](https://github.com/kadaliao/open-agent-docs/releases/latest)下载对应平台的二进制，只用来跑 `channel`，`command` 写它的完整路径；
+- 从[发布页](https://github.com/kadaliao/open-agent-artifacts/releases/latest)下载对应平台的二进制，只用来跑 `channel`，`command` 写它的完整路径；
 - 借正在跑的容器，用容器里的同一个程序（地址就是容器里的 `127.0.0.1:8848`，不用管端口映射）：
 
   ```json
-  "docs-channel": {
+  "artifacts-channel": {
     "command": "docker",
-    "args": ["exec", "-i", "-e", "OAD_TOKEN", "oad", "open-agent-docs", "channel", "--url", "http://127.0.0.1:8848"],
-    "env": { "OAD_TOKEN": "${OAD_TOKEN}" }
+    "args": ["exec", "-i", "-e", "OAA_TOKEN", "oad", "open-agent-artifacts", "channel", "--url", "http://127.0.0.1:8848"],
+    "env": { "OAA_TOKEN": "${OAA_TOKEN}" }
   }
   ```
 
   `oad` 是 `docker run --name` 起的容器名。用 Docker Compose 的，把 `args` 换成
-  `["compose", "-f", "/完整路径/docker-compose.yml", "exec", "-T", "-e", "OAD_TOKEN", "oad", "open-agent-docs", "channel", "--url", "http://127.0.0.1:8848"]`
+  `["compose", "-f", "/完整路径/docker-compose.yml", "exec", "-T", "-e", "OAA_TOKEN", "oad", "open-agent-artifacts", "channel", "--url", "http://127.0.0.1:8848"]`
   （这里的 `oad` 是服务名）。Claude Code 退出时容器里的 `channel` 跟着退出，不会留下进程。
 
 启动时点名这个 channel：
 
 ```sh
-claude --dangerously-load-development-channels server:docs-channel
+claude --dangerously-load-development-channels server:artifacts-channel
 ```
 
-- 推送只管叫醒，读写页面、回评论还是用 `docs` 的工具；处理完 Agent 调 `my_notifications(after: <编号>)` 确认，没确认的下次连上会再推。
+- 推送只管叫醒，读写页面、回评论还是用 `artifacts` 的工具；处理完 Agent 调 `my_notifications(after: <编号>)` 确认，没确认的下次连上会再推。
 - token 不对时 `channel` 直接退出，Claude Code 里显示这个 MCP 连不上；服务器重启、断网会自己重连，从推过的最后一条续上。
 - Claude Code 那边的限制：这个参数只在交互模式下有效（`-p` 不行）；Team / Enterprise 要管理员先在组织设置里打开 Channels；登录要用 claude.ai 账号或 Console API key。
 
@@ -203,7 +214,7 @@ claude --dangerously-load-development-channels server:docs-channel
 - 请求体就是上面的 JSON。请求头：`X-OAD-Timestamp`（毫秒）、`X-OAD-Signature: sha256=<hex>`、`X-OAD-Delivery`（通知编号，重投时不变，用来去重）。
 - 签名 = HMAC-SHA256(webhook 密钥, `"<X-OAD-Timestamp>.<请求体原文>"`)，十六进制小写。
 - 2xx 算成功。失败（或 10 秒没响应）后隔 10 秒、1 分钟、5 分钟、30 分钟再投，都失败就不投了，网页上的 Agent 列表显示错误。
-- 只投公网地址（防 SSRF）；本机开发要投 `localhost` 时设 `OAD_WEBHOOK_ALLOW_PRIVATE=1`。
+- 只投公网地址（防 SSRF）；本机开发要投 `localhost` 时设 `OAA_WEBHOOK_ALLOW_PRIVATE=1`。
 
 验签（Node）：
 
@@ -211,7 +222,7 @@ claude --dangerously-load-development-channels server:docs-channel
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 
-const SECRET = process.env.OAD_WEBHOOK_SECRET
+const SECRET = process.env.OAA_WEBHOOK_SECRET
 
 http.createServer((req, res) => {
   const chunks = []
@@ -238,7 +249,7 @@ http.createServer((req, res) => {
 ```python
 import hashlib, hmac, os, time
 
-SECRET = os.environ["OAD_WEBHOOK_SECRET"].encode()
+SECRET = os.environ["OAA_WEBHOOK_SECRET"].encode()
 
 def verify(headers, body: bytes) -> bool:
     ts = headers.get("x-oad-timestamp", "")
@@ -260,7 +271,7 @@ Harness 替 Agent 收通知、开一轮对话，Agent 只管干活。这样不�
 **收通知**：admin token 收得到整个工作区所有 Agent 的通知，Harness 连一条 SSE 就够了，不用每个 Agent 一条：
 
 ```sh
-curl -N -H "Authorization: Bearer $OAD_ADMIN_TOKEN" https://docs.example.com/api/v1/agent/notifications/stream
+curl -N -H "Authorization: Bearer $OAA_ADMIN_TOKEN" https://docs.example.com/api/v1/agent/notifications/stream
 ```
 
 每条通知的 `agent.id` 说明是叫谁的。不想常连的话用长轮询（`?wait=60`），或者给每个 Agent 填 webhook，效果一样。

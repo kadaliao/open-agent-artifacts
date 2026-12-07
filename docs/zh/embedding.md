@@ -4,15 +4,16 @@
 
 网页这边三种做法：
 
-- **iframe**：放一个 iframe 指向 Open Agent Docs 的页面，不用写前端代码。
-- **Web Component**：`<oad-editor>`、`<oad-viewer>`、`<oad-database>`（`@open-agent-docs/elements`），宿主用什么框架都行，纯 HTML 也行（[Web Component](#web-component)）。
-- **JS 包**：`@open-agent-docs/client`（接口、实时事件、协作文档、本地数据库）和 `@open-agent-docs/editor`（React 组件：编辑器、评论栏、数据库视图），
+- **iframe**：放一个 iframe 指向 Open Agent Artifacts 的页面，不用写前端代码。
+- **Web Component**：`<oad-editor>`、`<oad-viewer>`、`<oad-database>`（`@open-agent-artifacts/elements`），宿主用什么框架都行，纯 HTML 也行（[Web Component](#web-component)）。
+- **作品**：`<oaa-artifact>`（同一个包）把一个作品嵌进来，页面在沙箱 iframe 里跑，用宿主给的身份用共享状态、评论这些能力（[作品](#作品oaa-artifact)）。
+- **JS 包**：`@open-agent-artifacts/client`（接口、实时事件、协作文档、本地数据库）和 `@open-agent-artifacts/editor`（React 组件：编辑器、评论栏、数据库视图），
   编辑器直接长在你的页面里，跟着你的样式。
 
-服务器这边三种跑法：单独跑一个 `open-agent-docs serve`（宿主旁挂、反向代理过去）；在宿主的 Node / Python 进程里启动
+服务器这边三种跑法：单独跑一个 `open-agent-artifacts serve`（宿主旁挂、反向代理过去）；在宿主的 Node / Python 进程里启动
 （[进程内启动](#进程内启动node--python)）；Rust 服务把它的路由挂进自己的 axum（[挂进 Rust 服务](#挂进-rust-服务)）。
 
-登录有四种接法：同域名下用 Open Agent Docs 自己的账号（cookie）；宿主自己管登录、转发时带用户头（[header 登录](#header-登录)）；
+登录有四种接法：同域名下用 Open Agent Artifacts 自己的账号（cookie）；宿主自己管登录、转发时带用户头（[header 登录](#header-登录)）；
 宿主签 JWT（[JWT](#jwt)）；Rust 宿主自己实现 `AuthProvider`（[挂进 Rust 服务](#挂进-rust-服务)）。
 
 ## iframe
@@ -51,15 +52,15 @@ addEventListener('message', (e) => {
 frame.contentWindow.postMessage({ type: 'oad:theme', theme: 'dark' }, 'https://docs.example.com')
 ```
 
-iframe 里默认用的是 Open Agent Docs 自己的登录（cookie）。宿主和它不同域名时浏览器会拦第三方 cookie：
+iframe 里默认用的是 Open Agent Artifacts 自己的登录（cookie）。宿主和它不同域名时浏览器会拦第三方 cookie：
 让两边同域（反向代理到同一个域名下），或者用下面的 JWT。完整的例子：[examples/embed-iframe](../../examples/embed-iframe)（同域的、跨域 + JWT 的都有）。
 
 ### 跨域 + JWT
 
-宿主在 `app.example.com`，Open Agent Docs 在 `docs.example.com`，不用 cookie：宿主的后端签一个短期 JWT（[JWT](#jwt)），放在 iframe 地址的 `#token=` 后面。
+宿主在 `app.example.com`，Open Agent Artifacts 在 `docs.example.com`，不用 cookie：宿主的后端签一个短期 JWT（[JWT](#jwt)），放在 iframe 地址的 `#token=` 后面。
 
 ```sh
-OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com open-agent-docs serve
+OAA_AUTH=jwt OAA_JWT_SECRET='…' OAA_ALLOWED_ORIGINS=https://app.example.com open-agent-artifacts serve
 ```
 
 ```html
@@ -80,7 +81,7 @@ OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com op
 
 - token 放在 `#` 后面：不会发给服务器、不进访问日志、不进 Referer。网页读走后只放在内存里（不进 localStorage），马上从地址栏抹掉。
   之后接口带 `Authorization: Bearer`，协同编辑的 WebSocket 带 `?token=`，实时事件也带上。
-- 宿主发 `oad:token` 换新的：只认 `OAD_ALLOWED_ORIGINS` 里的 origin（还有 `OAD_PUBLIC_URL` 的，和同源的），而且得是嵌着它的那个窗口发的；
+- 宿主发 `oad:token` 换新的：只认 `OAA_ALLOWED_ORIGINS` 里的 origin（还有 `OAA_PUBLIC_URL` 的，和同源的），而且得是嵌着它的那个窗口发的；
   这个列表网页从 `GET /api/v1/auth/config` 的 `allowed_origins` 拿。
 - iframe 收到 401、或者 token 离过期（`exp`）不到 60 秒时，发一次 `{ type: 'oad:auth-required', reason }`（同一个 token 每种原因只发一次），宿主回 `oad:token`。
   一开始没给 token、或者给的不对，iframe 不出登录框，等宿主的 token 来了再登录。
@@ -111,16 +112,16 @@ curl -H "Authorization: Bearer $TOKEN" 'https://docs.example.com/api/v1/pages/<�
 - 需要脚本的块出成带 `data-*` 的占位，文字留着：公式 `<span class="oad-math-inline" data-latex="…">`、`<div class="oad-math-block" data-latex="…">`，
   链接卡片 `<div class="oad-embed" data-url="…" data-view="embed|bookmark">`（里面是一个普通链接），上传的文件 `<div class="oad-embed oad-file" data-type="file" data-url="…">`。
   想画公式就照着 `data-latex` 用 KaTeX 自己画。
-- 图片、文件、站内页面的地址是服务器上的路径（`/api/v1/files/…`、`/p/…`）；设了 `OAD_PUBLIC_URL` 就是完整地址，嵌在别的域名下也指得对。
+- 图片、文件、站内页面的地址是服务器上的路径（`/api/v1/files/…`、`/p/…`）；设了 `OAA_PUBLIC_URL` 就是完整地址，嵌在别的域名下也指得对。
 - 调用者看得到的图片、文件，地址直接是**签名地址**（`/api/v1/files/<id>/<文件名>?exp=…&sig=…`）：`<img>` 带不了 token 也打得开，
   宿主在别的域名、用 JWT 或 Agent token 取的都一样。响应里的 `assets_expire_at`（毫秒时间戳）是这些签名的过期时间，没有签名地址时是 `null`。
   签名不含缩略图宽度，想要小图自己加 `&w=640`。
 - `limit` 照常能用（先拿前 N 块）。
-- 浏览器里或者 Node 里自己转：`@open-agent-docs/markdown`（WASM，和服务器同一份代码，输出逐字一样），样式表在包里：
+- 浏览器里或者 Node 里自己转：`@open-agent-artifacts/markdown`（WASM，和服务器同一份代码，输出逐字一样），样式表在包里：
 
 ```js
-import init, { toHtml } from '@open-agent-docs/markdown'
-import '@open-agent-docs/markdown/content.css'
+import init, { toHtml } from '@open-agent-artifacts/markdown'
+import '@open-agent-artifacts/markdown/content.css'
 
 await init()
 el.innerHTML = toHtml('# 标题\n\n正文')                 // Markdown
@@ -132,19 +133,19 @@ el.innerHTML = toHtml(doc, { baseUrl: 'https://docs.example.com' })   // 文档 
 > [!WARNING]
 > **签名地址的两个后果**（`format=html`、`POST /files/sign` 都一样）：
 >
-> 1. **有有效期**：默认 24 小时（`OAD_SIGNED_URL_TTL`，见[配置](configuration.md#服务器)）。宿主把 HTML 缓存起来（知识库前台常这么做）的话，
+> 1. **有有效期**：默认 24 小时（`OAA_SIGNED_URL_TTL`，见[配置](configuration.md#服务器)）。宿主把 HTML 缓存起来（知识库前台常这么做）的话，
 >    缓存时间别超过有效期：过期前重新取一次，或者按响应里的 `assets_expire_at` 安排刷新。过期的地址回 403，图片就裂了。
 > 2. **拿到地址就能打开**：拿到这段 HTML 的任何人，在有效期内不登录也能打开里面的图片和文件。文档不该外泄的场景把有效期调短；
 >    要长期公开的内容用分享链接（`POST /pages/{id}/share`）。
 
 ## Web Component
 
-宿主不用 React（Vue、Svelte、Angular、纯 HTML、后端模板都行）、又想要完整的编辑器时，用 `@open-agent-docs/elements`：三个自定义元素，
+宿主不用 React（Vue、Svelte、Angular、纯 HTML、后端模板都行）、又想要完整的编辑器时，用 `@open-agent-artifacts/elements`：三个自定义元素，
 React、编辑器、Yjs 都打在包里，样式在 Shadow DOM 里，和宿主互不影响。完整的说明：[packages/elements/README.zh-CN.md](../../packages/elements/README.zh-CN.md)。
 
 ```html
-<!-- 不用打包工具：从 CDN 引，引进来就注册好了（npm i @open-agent-docs/elements 后 import '@open-agent-docs/elements' 也行） -->
-<script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-docs/elements@<版本>/dist/elements.js"></script>
+<!-- 不用打包工具：从 CDN 引，引进来就注册好了（npm i @open-agent-artifacts/elements 后 import '@open-agent-artifacts/elements' 也行） -->
+<script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-artifacts/elements@<版本>/dist/elements.js"></script>
 
 <oad-editor base-url="https://docs.example.com" page-id="<页面 id>" comments></oad-editor>
 <oad-viewer base-url="https://docs.example.com" page-id="<页面 id>"></oad-viewer>
@@ -169,11 +170,11 @@ React、编辑器、Yjs 都打在包里，样式在 Shadow DOM 里，和宿主�
   （没有 token、JWT 离过期不到 60 秒、收到 401 时调它）、`theme`（`light` / `dark`）、`lang`（`zh` / `en`）、`el.client`、`el.reload()`。
 - 事件（`CustomEvent`，冒泡、穿过 Shadow DOM）：`oad-ready`（内容到了）、`oad-change`（标题、正文变了）、`oad-navigate`（要去另一页，
   可以 `preventDefault()` 自己处理）、`oad-error`（401、403、404……）。
-- **跨域直连**：`base-url` 是别的域名时，元素直接调 Open Agent Docs 的接口（CORS）、连 WebSocket，服务器要把宿主的 origin 写进
-  `OAD_ALLOWED_ORIGINS`：
+- **跨域直连**：`base-url` 是别的域名时，元素直接调 Open Agent Artifacts 的接口（CORS）、连 WebSocket，服务器要把宿主的 origin 写进
+  `OAA_ALLOWED_ORIGINS`：
 
   ```sh
-  OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com open-agent-docs serve
+  OAA_AUTH=jwt OAA_JWT_SECRET='…' OAA_ALLOWED_ORIGINS=https://app.example.com open-agent-artifacts serve
   ```
 
   图片、文件用签名地址显示（元素自己调 `POST /files/sign`，缓存到过期前 60 秒）。不想让浏览器直连的，宿主把 `/api/*`（含 WebSocket）转发到自己的域名下，
@@ -182,21 +183,54 @@ React、编辑器、Yjs 都打在包里，样式在 Shadow DOM 里，和宿主�
 
 例子：[examples/embed-elements](../../examples/embed-elements)（纯 HTML + 一个小 Node 服务签 JWT，元素直连；`PROXY=1` 是转发的写法）。
 
-## JS 包
+## 作品：`<oaa-artifact>`
 
-> 还没发布到 npm。现在用仓库里打的包：`pnpm pack:all` 生成 `dist-packs/*.tgz`，在你的项目里 `npm i ./oad-client-x.y.z.tgz` 等。
+把一个作品（自由 HTML，或者从看板、幻灯片这些类型建的）嵌进自己的页面。元素先用 token 要一张内容票据，再把作品放进沙箱 iframe，
+接上宿主桥：页面里的能力（共享状态、评论、上传、db、room……）按 token 的身份调接口，和在网页里一样；作品没声明的能力拿不到。
 
-```sh
-npm i @open-agent-docs/client @open-agent-docs/editor react react-dom yjs
+```html
+<script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-artifacts/elements@<版本>/dist/elements.js"></script>
+
+<oaa-artifact server="https://docs.example.com" artifact="<作品 id>" follow="live"></oaa-artifact>
+<script type="module">
+  const el = document.querySelector('oaa-artifact')
+  el.getToken = () => fetch('/api/oad-token').then((r) => r.json()).then((j) => j.token)   // 宿主后端签的 JWT
+  el.addEventListener('oaa-error', (e) => console.warn(e.detail.code, e.detail.message))
+</script>
 ```
 
-### @open-agent-docs/client
+| 属性 | 说明 |
+| --- | --- |
+| `artifact` | 作品编号 |
+| `server`（或 `base-url`） | 服务器地址，不给是同源 |
+| `token` / `el.getToken` | 和别的元素一样，JWT 过期前 60 秒、收到 401 时续 |
+| `version` | 看某一版，不给是最新版 |
+| `follow="live"` | 有人发了新版本就自动换上 |
+| `theme` | `light` / `dark` / `auto`（默认，跟系统） |
+| `lang` | `zh` / `en`，传给页面（`oaa.ready` 里的 `lang`） |
+| `height` | `auto`（默认，iframe 跟着页面内容的高度变）或像素 |
+
+- 事件：`oaa-ready`（加载好了）、`oaa-version`（有新版本，`detail.followed` 表示换没换）、`oaa-error`（`not_found` 是不存在或没有权限、
+  `unauthorized`……；正看着时权限被收回也会报）、`oaa-download`（页面要下载文件，`preventDefault()` 后自己处理 `detail.blob`）。
+- 宿主页面的 origin 要写进服务器的 `OAA_ALLOWED_ORIGINS`：内容的 `frame-ancestors` 和 CORS 都看它。
+- 宿主桥第一次用到时才下载（gzip 后约 13 KB），不放作品的页面不多花流量。
+- 完整的说明见 [packages/elements/README.zh-CN.md](../../packages/elements/README.zh-CN.md#作品oaa-artifact)；
+  例子在 [examples/embed-elements](../../examples/embed-elements) 的 `artifact.html`（投票作品、两个人同步、自动高度、token 续期）。
+- 不想写代码的话，网页的 iframe 嵌入（`/p/<作品 id>?embed=1`）也能打开作品；高度不会自动跟着变，要自适应高度用 `<oaa-artifact>`。
+
+## JS 包
+
+```sh
+npm i @open-agent-artifacts/client @open-agent-artifacts/editor react react-dom yjs
+```
+
+### @open-agent-artifacts/client
 
 ```ts
-import { createClient } from '@open-agent-docs/client'
+import { createClient } from '@open-agent-artifacts/client'
 
 const client = createClient({
-  baseUrl: 'https://docs.example.com',  // 同源时给 ''；别的域名要服务器的 OAD_ALLOWED_ORIGINS 里有你的页面（CORS）
+  baseUrl: 'https://docs.example.com',  // 同源时给 ''；别的域名要服务器的 OAA_ALLOWED_ORIGINS 里有你的页面（CORS）
   token: () => getToken(),              // 可选：Agent token、会话令牌或 JWT；不给就用 cookie
   locale: 'zh',                          // 错误信息的语言
 })
@@ -220,14 +254,14 @@ const { ids } = db.engine!.query({ sorts: [{ prop: 'n', dir: 'desc' }] })
 await db.setCells([{ row_id: ids[0], key: 'n', value: 3 }])   // 先改本地，服务器失败会退回
 ```
 
-入口：`@open-agent-docs/client`（全部）、`@open-agent-docs/client/core`（只有接口和事件，不带 Yjs、WASM，最小）、`@open-agent-docs/client/page`、`@open-agent-docs/client/db`。
+入口：`@open-agent-artifacts/client`（全部）、`@open-agent-artifacts/client/core`（只有接口和事件，不带 Yjs、WASM，最小）、`@open-agent-artifacts/client/page`、`@open-agent-artifacts/client/db`。
 只用 core 时要显式注册：`registerPlugin('openPage', openPage)`。
 
-### @open-agent-docs/editor
+### @open-agent-artifacts/editor
 
 ```tsx
-import { OadEditor, OadTitle, OadComments, OadDatabaseView, useOadPage, colorFor } from '@open-agent-docs/editor'
-import '@open-agent-docs/editor/style.css'
+import { OadEditor, OadTitle, OadComments, OadDatabaseView, useOadPage, colorFor } from '@open-agent-artifacts/editor'
+import '@open-agent-artifacts/editor/style.css'
 
 function Doc({ pageId, me }) {
   const user = { id: me.user.id, name: me.user.name, color: colorFor(me.user.id) }
@@ -242,7 +276,7 @@ function Doc({ pageId, me }) {
 }
 ```
 
-`react`、`react-dom`、`yjs`、`@open-agent-docs/client` 是 peer 依赖。`style.css` 里的 class、动画名、CSS 变量都带 `oad-` 前缀（只有 ProseMirror 自己的 `ProseMirror-*` 例外），
+`react`、`react-dom`、`yjs`、`@open-agent-artifacts/client` 是 peer 依赖。`style.css` 里的 class、动画名、CSS 变量都带 `oad-` 前缀（只有 ProseMirror 自己的 `ProseMirror-*` 例外），
 不会改到宿主页面里的元素；颜色、字体用 CSS 变量换。以前的版本用的是 `.composer`、`.thread`、`.btn`、`.db-table` 这类通用名字，
 宿主样式里改过这些的，要加上 `oad-` 前缀（`.composer` → `.oad-composer`）。
 
@@ -250,45 +284,45 @@ function Doc({ pageId, me }) {
 给编辑器一个解析地址的钩子，显示前换成签名地址（批量调 `POST /files/sign`，缓存到过期前 60 秒）：
 
 ```tsx
-import { clientUrlResolver } from '@open-agent-docs/editor'
+import { clientUrlResolver } from '@open-agent-artifacts/editor'
 
 const resolveUrl = clientUrlResolver(client, { token: true })   // 同域 cookie 登录时返回 null（不用换）
 <OadEditor ydoc={doc.ydoc} provider={doc.provider} user={user} media={{ resolveUrl }} />
 <OadDatabaseView client={client} dbId={dbId} media={{ resolveUrl }} … />
 ```
-界面语言：`import { setLocale } from '@open-agent-docs/editor/i18n'`。完整的例子（编辑器 + 评论栏 + 数据库视图 + 两个用户）：[examples/embed-react](../../examples/embed-react)。
+界面语言：`import { setLocale } from '@open-agent-artifacts/editor/i18n'`。完整的例子（编辑器 + 评论栏 + 数据库视图 + 两个用户）：[examples/embed-react](../../examples/embed-react)。
 
 ## header 登录
 
-宿主自己做登录，在服务端把 `/api/*`（包括 WebSocket `/api/v1/sync/*`）转给 Open Agent Docs，转发时带上：
+宿主自己做登录，在服务端把 `/api/*`（包括 WebSocket `/api/v1/sync/*`）转给 Open Agent Artifacts，转发时带上：
 
 | 请求头 | 说明 |
 | --- | --- |
 | `X-OAD-User-Id` | 宿主那边的用户编号（必填，第一次出现时自动建用户、加进默认工作区） |
 | `X-OAD-User-Name` | 显示的名字；非 ASCII 的用百分号编码（`encodeURIComponent`） |
 | `X-OAD-User-Email` | 可选 |
-| `X-OAD-Secret` | 和 `OAD_HEADER_SECRET` 一样才认 |
+| `X-OAD-Secret` | 和 `OAA_HEADER_SECRET` 一样才认 |
 
 ```sh
-OAD_AUTH=header OAD_HEADER_SECRET='一串长的随机字符' OAD_HOST=127.0.0.1 open-agent-docs serve
+OAA_AUTH=header OAA_HEADER_SECRET='一串长的随机字符' OAA_HOST=127.0.0.1 open-agent-artifacts serve
 ```
 
-- Open Agent Docs 只监听内网，浏览器连不到它，只能经过宿主；密钥只在宿主的服务端。
-- 宿主和浏览器看到的域名不一样时，把宿主的地址写进 `OAD_ALLOWED_ORIGINS`（WebSocket 握手要检查 Origin）。
+- Open Agent Artifacts 只监听内网，浏览器连不到它，只能经过宿主；密钥只在宿主的服务端。
+- 宿主和浏览器看到的域名不一样时，把宿主的地址写进 `OAA_ALLOWED_ORIGINS`（WebSocket 握手要检查 Origin）。
 - Agent 照常用自己的 token 连 `/mcp`，不受 header 登录影响。
 
 ## JWT
 
-宿主用自己的密钥签一个短期 JWT 交给浏览器，浏览器直接连 Open Agent Docs（不用代理）：
+宿主用自己的密钥签一个短期 JWT 交给浏览器，浏览器直接连 Open Agent Artifacts（不用代理）：
 
 ```sh
-OAD_AUTH=jwt OAD_JWT_SECRET='…' open-agent-docs serve          # HS256 / HS384 / HS512
-OAD_AUTH=jwt OAD_JWT_JWKS_URL=https://auth.example.com/.well-known/jwks.json open-agent-docs serve   # RS* / ES256 / ES384 / EdDSA
-# 可选：OAD_JWT_ISSUER、OAD_JWT_AUDIENCE、OAD_JWT_LEEWAY（秒，默认 60）
+OAA_AUTH=jwt OAA_JWT_SECRET='…' open-agent-artifacts serve          # HS256 / HS384 / HS512
+OAA_AUTH=jwt OAA_JWT_JWKS_URL=https://auth.example.com/.well-known/jwks.json open-agent-artifacts serve   # RS* / ES256 / ES384 / EdDSA
+# 可选：OAA_JWT_ISSUER、OAA_JWT_AUDIENCE、OAA_JWT_LEEWAY（秒，默认 60）
 ```
 
-- 带法：`Authorization: Bearer <jwt>`、WebSocket 用 `?token=<jwt>`，或 cookie `oad_token`。`@open-agent-docs/client` 的 `token` 选项都替你处理了。
-- 浏览器在别的域名上直连：`OAD_ALLOWED_ORIGINS` 写上宿主的 origin（接口的 CORS、WebSocket 的 Origin 检查都看它）；图片、文件用签名地址（[只读 HTML](#只读-html)）。
+- 带法：`Authorization: Bearer <jwt>`、WebSocket 用 `?token=<jwt>`，或 cookie `oad_token`。`@open-agent-artifacts/client` 的 `token` 选项都替你处理了。
+- 浏览器在别的域名上直连：`OAA_ALLOWED_ORIGINS` 写上宿主的 origin（接口的 CORS、WebSocket 的 Origin 检查都看它）；图片、文件用签名地址（[只读 HTML](#只读-html)）。
 - claims：`sub`（必填，用户编号）、`exp`（必填）、`name`、`email`、`workspaces`（工作区 id 的数组，或 `[{ "id": "…", "role": "editor" }]`；不给就进默认工作区）。
 - 用户按 `sub` 认，第一次见到时自动建；名字跟着 claims 变；claims 里给了角色就以它为准，没给的新成员是 editor。
 - JWKS 按 `kid` 缓存 10 分钟，宿主换了钥匙（新的 kid）会自动再取；签名算法必须和那把钥匙的一致。
@@ -297,14 +331,14 @@ OAD_AUTH=jwt OAD_JWT_JWKS_URL=https://auth.example.com/.well-known/jwks.json ope
 ## 进程内启动（Node / Python）
 
 不想另外起一个进程时，在宿主自己的进程里启动服务器。服务器跑在它自己的线程和 tokio 运行时上，不占 Node 的事件循环、不占 Python 的 GIL；
-配置项和命令行完全一样（`OAD_*`，见[配置](configuration.md)），写成 `dataDir` / `data_dir` 也行，没给的再看环境变量；不给端口时随便挑一个空端口。
+配置项和命令行完全一样（`OAA_*`，见[配置](configuration.md)），写成 `dataDir` / `data_dir` 也行，没给的再看环境变量；不给端口时随便挑一个空端口。
 
-**Node**（`@open-agent-docs/server`，napi-rs，`packages/server-node`）：
+**Node**（`@open-agent-artifacts/server`，napi-rs，`packages/server-node`）：
 
 ```js
-import { start } from '@open-agent-docs/server'
+import { start } from '@open-agent-artifacts/server'
 
-const oad = await start({ dataDir: './data', auth: 'header', headerSecret: process.env.OAD_HEADER_SECRET })
+const oad = await start({ dataDir: './data', auth: 'header', headerSecret: process.env.OAA_HEADER_SECRET })
 console.log(oad.url)            // http://127.0.0.1:<端口>
 app.use(oad.handler)            // Express / Node http：把请求转给它（流式，SSE 也行）
 server.on('upgrade', oad.upgrade)  // 协同编辑的 WebSocket
@@ -316,10 +350,10 @@ await oad.close()               // 页面都存好后 resolve
 网页里的链接默认在根路径上，所以要么挂在根上，要么只把 `/api`、`/s` 转过去、网页另外处理。
 例子：[examples/node-inprocess](../../examples/node-inprocess)（Express，header 登录）。
 
-**Python**（`pip install "open-agent-docs[server]"`：Python SDK 加上进程内服务器 `open-agent-docs-server`，PyO3 的 abi3 wheel，源码在 `crates/oad-py`）：
+**Python**（`pip install "open-agent-artifacts[server]"`：Python SDK 加上进程内服务器 `open-agent-artifacts-server`，PyO3 的 abi3 wheel，源码在 `crates/oad-py`）：
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server:   # 退出 with 时关掉（页面都存好）
     admin = oad.Client(base_url=server.url, header_secret=SECRET)
@@ -327,7 +361,7 @@ with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server
     alice.pages.create(alice.default_workspace(), title="周报", markdown="# 本周")
 ```
 
-只装 `open-agent-docs`（不带 `[server]`）时，`oad.start()` 会下载发布页的二进制，作为子进程启动。
+只装 `open-agent-artifacts`（不带 `[server]`）时，`oad.start()` 会下载发布页的二进制，作为子进程启动。
 SDK 的完整用法见 [SDK](sdks.md)。例子：[examples/python-inprocess](../../examples/python-inprocess)（在 FastAPI 的 lifespan 里起服务器，每个请求按当前用户 `with_user`）。
 
 ## 挂进 Rust 服务

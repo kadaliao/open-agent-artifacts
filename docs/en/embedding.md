@@ -4,16 +4,18 @@
 
 Three ways on the web side:
 
-- **iframe**: point an iframe at an Open Agent Docs page. No front-end code.
-- **Web Components**: `<oad-editor>`, `<oad-viewer>`, `<oad-database>` (`@open-agent-docs/elements`), for any framework or plain HTML
+- **iframe**: point an iframe at an Open Agent Artifacts page. No front-end code.
+- **Web Components**: `<oad-editor>`, `<oad-viewer>`, `<oad-database>` (`@open-agent-artifacts/elements`), for any framework or plain HTML
   ([Web Components](#web-components)).
-- **JS packages**: `@open-agent-docs/client` (API, live events, collaborative documents, local databases) and `@open-agent-docs/editor` (React components:
+- **Artifacts**: `<oaa-artifact>` (same package) embeds an artifact. The page runs in a sandboxed iframe and uses shared state, comments
+  and the other capabilities as the identity the host provides ([Artifacts](#artifacts-oaa-artifact)).
+- **JS packages**: `@open-agent-artifacts/client` (API, live events, collaborative documents, local databases) and `@open-agent-artifacts/editor` (React components:
   editor, comment panel, database views). The editor lives inside your page and follows your styles.
 
-Three ways to run the server: a separate `open-agent-docs serve` next to the host (behind its reverse proxy); inside the host's
+Three ways to run the server: a separate `open-agent-artifacts serve` next to the host (behind its reverse proxy); inside the host's
 Node / Python process ([in-process](#in-process-node--python)); or mounted into a Rust service's axum app ([Rust mount](#mounting-into-a-rust-service)).
 
-Four ways to sign people in: Open Agent Docs' own accounts (cookie) on the same domain; the host signs people in and forwards
+Four ways to sign people in: Open Agent Artifacts' own accounts (cookie) on the same domain; the host signs people in and forwards
 user headers ([header auth](#header-auth)); the host signs a JWT ([JWT](#jwt)); or a Rust host implements `AuthProvider`
 ([Rust mount](#mounting-into-a-rust-service)).
 
@@ -53,16 +55,16 @@ addEventListener('message', (e) => {
 frame.contentWindow.postMessage({ type: 'oad:theme', theme: 'dark' }, 'https://docs.example.com')
 ```
 
-By default the iframe uses Open Agent Docs' own sign-in (cookie). When the host is on another domain, browsers block third-party cookies:
+By default the iframe uses Open Agent Artifacts' own sign-in (cookie). When the host is on another domain, browsers block third-party cookies:
 put both under one domain (reverse proxy), or use a JWT as below. Full example: [examples/embed-iframe](../../examples/embed-iframe) (same-domain and cross-origin + JWT).
 
 ### Cross-origin + JWT
 
-The host is on `app.example.com`, Open Agent Docs on `docs.example.com`, no cookies: the host's back end signs a short-lived JWT ([JWT](#jwt))
+The host is on `app.example.com`, Open Agent Artifacts on `docs.example.com`, no cookies: the host's back end signs a short-lived JWT ([JWT](#jwt))
 and puts it after `#token=` in the iframe URL.
 
 ```sh
-OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com open-agent-docs serve
+OAA_AUTH=jwt OAA_JWT_SECRET='…' OAA_ALLOWED_ORIGINS=https://app.example.com open-agent-artifacts serve
 ```
 
 ```html
@@ -84,7 +86,7 @@ OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com op
 - The token goes after `#`: it is never sent to the server, never lands in access logs or the Referer. The page reads it, keeps it in memory only
   (not in localStorage) and removes it from the address bar right away. From then on API calls send `Authorization: Bearer`, the collaboration
   WebSocket sends `?token=`, and so do live events.
-- The host swaps tokens with `oad:token`. Only origins in `OAD_ALLOWED_ORIGINS` (plus `OAD_PUBLIC_URL`'s, and the same origin) are accepted,
+- The host swaps tokens with `oad:token`. Only origins in `OAA_ALLOWED_ORIGINS` (plus `OAA_PUBLIC_URL`'s, and the same origin) are accepted,
   and only from the window that embeds the iframe; the page gets that list from `allowed_origins` in `GET /api/v1/auth/config`.
 - On a 401, or when the token's `exp` is less than 60 seconds away, the iframe sends `{ type: 'oad:auth-required', reason }` once
   (once per token and reason); the host answers with `oad:token`. With no token at first, or a bad one, the iframe shows no sign-in form and
@@ -118,18 +120,18 @@ curl -H "Authorization: Bearer $TOKEN" 'https://docs.example.com/api/v1/pages/<p
 - Blocks that need scripts become placeholders with `data-*`, text kept: math `<span class="oad-math-inline" data-latex="…">`,
   `<div class="oad-math-block" data-latex="…">`; link cards `<div class="oad-embed" data-url="…" data-view="embed|bookmark">` (a plain link inside);
   uploaded files `<div class="oad-embed oad-file" data-type="file" data-url="…">`. Render math yourself from `data-latex` with KaTeX if you like.
-- Images, files and in-app pages are server paths (`/api/v1/files/…`, `/p/…`); with `OAD_PUBLIC_URL` set they are full URLs, so they still
+- Images, files and in-app pages are server paths (`/api/v1/files/…`, `/p/…`); with `OAA_PUBLIC_URL` set they are full URLs, so they still
   point to the right place on another domain.
 - Images and files the caller can see come as **signed URLs** (`/api/v1/files/<id>/<name>?exp=…&sig=…`): they load in `<img>` without a token,
   whether the host is on another domain or fetched the HTML with a JWT or agent token. `assets_expire_at` in the response (ms timestamp) is when
   those signatures expire, `null` when there are no signed URLs. The signature doesn't cover the thumbnail width: add `&w=640` for a smaller image.
 - `limit` works as usual (first N blocks).
-- Convert it yourself in the browser or Node: `@open-agent-docs/markdown` (WASM, same code as the server, byte-for-byte the same output);
+- Convert it yourself in the browser or Node: `@open-agent-artifacts/markdown` (WASM, same code as the server, byte-for-byte the same output);
   the stylesheet ships in the package:
 
 ```js
-import init, { toHtml } from '@open-agent-docs/markdown'
-import '@open-agent-docs/markdown/content.css'
+import init, { toHtml } from '@open-agent-artifacts/markdown'
+import '@open-agent-artifacts/markdown/content.css'
 
 await init()
 el.innerHTML = toHtml('# Title\n\nBody')                 // Markdown
@@ -142,7 +144,7 @@ el.innerHTML = toHtml(doc, { baseUrl: 'https://docs.example.com' })   // documen
 > [!WARNING]
 > **Two consequences of signed URLs** (same for `format=html` and `POST /files/sign`):
 >
-> 1. **They expire**: after 24 hours by default (`OAD_SIGNED_URL_TTL`, see [configuration](configuration.md#server)). If the host caches the HTML
+> 1. **They expire**: after 24 hours by default (`OAA_SIGNED_URL_TTL`, see [configuration](configuration.md#server)). If the host caches the HTML
 >    (knowledge-base front ends often do), don't cache it longer than that: fetch it again before it expires, or schedule a refresh from
 >    `assets_expire_at` in the response. Expired URLs get a 403 and the images break.
 > 2. **Whoever has the URL can open it**: anyone who gets this HTML can open its images and files without signing in until they expire.
@@ -150,13 +152,13 @@ el.innerHTML = toHtml(doc, { baseUrl: 'https://docs.example.com' })   // documen
 
 ## Web Components
 
-When the host doesn't use React (Vue, Svelte, Angular, plain HTML, server templates) but wants the full editor, use `@open-agent-docs/elements`:
+When the host doesn't use React (Vue, Svelte, Angular, plain HTML, server templates) but wants the full editor, use `@open-agent-artifacts/elements`:
 three custom elements with React, the editor and Yjs bundled, styles inside Shadow DOM so the host and the elements don't affect each other.
 Full reference: [packages/elements/README.md](../../packages/elements/README.md).
 
 ```html
-<!-- No bundler: load from a CDN and the elements are registered (or npm i @open-agent-docs/elements and import '@open-agent-docs/elements') -->
-<script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-docs/elements@<version>/dist/elements.js"></script>
+<!-- No bundler: load from a CDN and the elements are registered (or npm i @open-agent-artifacts/elements and import '@open-agent-artifacts/elements') -->
+<script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-artifacts/elements@<version>/dist/elements.js"></script>
 
 <oad-editor base-url="https://docs.example.com" page-id="<page id>" comments></oad-editor>
 <oad-viewer base-url="https://docs.example.com" page-id="<page id>"></oad-viewer>
@@ -182,11 +184,11 @@ Full reference: [packages/elements/README.md](../../packages/elements/README.md)
   `lang` (`zh` / `en`), plus `el.client` and `el.reload()`.
 - Events (`CustomEvent`, bubbling, crossing the Shadow DOM): `oad-ready` (content is in), `oad-change` (title or body changed),
   `oad-navigate` (wants another page; `preventDefault()` to handle it yourself), `oad-error` (401, 403, 404…).
-- **Direct cross-origin**: when `base-url` is another domain, the elements call Open Agent Docs' API (CORS) and open WebSockets directly;
-  add the host's origin to the server's `OAD_ALLOWED_ORIGINS`:
+- **Direct cross-origin**: when `base-url` is another domain, the elements call Open Agent Artifacts' API (CORS) and open WebSockets directly;
+  add the host's origin to the server's `OAA_ALLOWED_ORIGINS`:
 
   ```sh
-  OAD_AUTH=jwt OAD_JWT_SECRET='…' OAD_ALLOWED_ORIGINS=https://app.example.com open-agent-docs serve
+  OAA_AUTH=jwt OAA_JWT_SECRET='…' OAA_ALLOWED_ORIGINS=https://app.example.com open-agent-artifacts serve
   ```
 
   Images and files show through signed URLs (the elements call `POST /files/sign` and cache until 60 seconds before expiry). If the browser
@@ -196,22 +198,58 @@ Full reference: [packages/elements/README.md](../../packages/elements/README.md)
 Example: [examples/embed-elements](../../examples/embed-elements) (plain HTML plus a small Node service that signs JWTs; the elements connect
 directly, `PROXY=1` shows the forwarding variant).
 
-## JS packages
+## Artifacts: `<oaa-artifact>`
 
-> Not on npm yet. Build the packages from the repo: `pnpm pack:all` writes `dist-packs/*.tgz`; install them with
-> `npm i ./oad-client-x.y.z.tgz` and so on.
+Embed an artifact (free-form HTML, or one made from a type such as a dashboard or slides) in your own page. The element uses the
+token to get a content ticket, puts the artifact in a sandboxed iframe and connects the host bridge: the page's capabilities
+(shared state, comments, uploads, db, room…) call the API as the token's user, exactly as in the web app. Capabilities the
+artifact didn't declare aren't available.
 
-```sh
-npm i @open-agent-docs/client @open-agent-docs/editor react react-dom yjs
+```html
+<script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-artifacts/elements@<version>/dist/elements.js"></script>
+
+<oaa-artifact server="https://docs.example.com" artifact="<artifact id>" follow="live"></oaa-artifact>
+<script type="module">
+  const el = document.querySelector('oaa-artifact')
+  el.getToken = () => fetch('/api/oad-token').then((r) => r.json()).then((j) => j.token)   // a JWT signed by the host backend
+  el.addEventListener('oaa-error', (e) => console.warn(e.detail.code, e.detail.message))
+</script>
 ```
 
-### @open-agent-docs/client
+| Attribute | |
+| --- | --- |
+| `artifact` | Artifact id |
+| `server` (or `base-url`) | Server URL; empty means same origin |
+| `token` / `el.getToken` | As for the other elements: renewed 60 seconds before the JWT expires and on a 401 |
+| `version` | Show this version; omit for the latest |
+| `follow="live"` | Switch to new versions as they are published |
+| `theme` | `light` / `dark` / `auto` (default, follows the system) |
+| `lang` | `zh` / `en`, passed to the page (`lang` in `oaa.ready`) |
+| `height` | `auto` (default: the iframe follows the page's content height) or pixels |
+
+- Events: `oaa-ready` (loaded), `oaa-version` (a new version; `detail.followed` says whether the element switched), `oaa-error`
+  (`not_found` when it doesn't exist or you have no access, `unauthorized`…; also fired when access is revoked while it's shown),
+  `oaa-download` (the page saves a file; `preventDefault()` and handle `detail.blob` yourself).
+- The host page's origin must be in the server's `OAA_ALLOWED_ORIGINS`: the content's `frame-ancestors` and CORS both use it.
+- The host bridge is downloaded only when first needed (about 13 KB gzipped), so pages without artifacts don't pay for it.
+- Full reference: [packages/elements/README.md](../../packages/elements/README.md#artifacts-oaa-artifact); the example is `artifact.html`
+  in [examples/embed-elements](../../examples/embed-elements) (a voting artifact, two people in sync, automatic height, token renewal).
+- Without writing code, the web app's iframe embed (`/p/<artifact id>?embed=1`) opens artifacts too, but its height doesn't follow
+  the content; for that use `<oaa-artifact>`.
+
+## JS packages
+
+```sh
+npm i @open-agent-artifacts/client @open-agent-artifacts/editor react react-dom yjs
+```
+
+### @open-agent-artifacts/client
 
 ```ts
-import { createClient } from '@open-agent-docs/client'
+import { createClient } from '@open-agent-artifacts/client'
 
 const client = createClient({
-  baseUrl: 'https://docs.example.com',  // '' for same origin; another domain needs your page's origin in OAD_ALLOWED_ORIGINS (CORS)
+  baseUrl: 'https://docs.example.com',  // '' for same origin; another domain needs your page's origin in OAA_ALLOWED_ORIGINS (CORS)
   token: () => getToken(),              // optional: agent token, session token or JWT; cookies otherwise
   locale: 'en',                          // language of error messages
 })
@@ -235,14 +273,14 @@ const { ids } = db.engine!.query({ sorts: [{ prop: 'n', dir: 'desc' }] })
 await db.setCells([{ row_id: ids[0], key: 'n', value: 3 }])   // applied locally first, rolled back if the server refuses
 ```
 
-Entry points: `@open-agent-docs/client` (everything), `@open-agent-docs/client/core` (API and events only, no Yjs or WASM — the smallest),
-`@open-agent-docs/client/page`, `@open-agent-docs/client/db`. With core alone, register plugins explicitly: `registerPlugin('openPage', openPage)`.
+Entry points: `@open-agent-artifacts/client` (everything), `@open-agent-artifacts/client/core` (API and events only, no Yjs or WASM — the smallest),
+`@open-agent-artifacts/client/page`, `@open-agent-artifacts/client/db`. With core alone, register plugins explicitly: `registerPlugin('openPage', openPage)`.
 
-### @open-agent-docs/editor
+### @open-agent-artifacts/editor
 
 ```tsx
-import { OadEditor, OadTitle, OadComments, OadDatabaseView, useOadPage, colorFor } from '@open-agent-docs/editor'
-import '@open-agent-docs/editor/style.css'
+import { OadEditor, OadTitle, OadComments, OadDatabaseView, useOadPage, colorFor } from '@open-agent-artifacts/editor'
+import '@open-agent-artifacts/editor/style.css'
 
 function Doc({ pageId, me }) {
   const user = { id: me.user.id, name: me.user.name, color: colorFor(me.user.id) }
@@ -257,10 +295,10 @@ function Doc({ pageId, me }) {
 }
 ```
 
-`react`, `react-dom`, `yjs` and `@open-agent-docs/client` are peer dependencies. Every class, animation and CSS variable in
+`react`, `react-dom`, `yjs` and `@open-agent-artifacts/client` are peer dependencies. Every class, animation and CSS variable in
 `style.css` starts with `oad-` (the only exceptions are ProseMirror's own `ProseMirror-*` classes), so the stylesheet doesn't restyle the host's
 elements; change colors and fonts with CSS variables. Older versions used generic class names (`.composer`, `.thread`, `.btn`, `.db-table`…):
-host CSS that targeted those needs the `oad-` prefix added (`.composer` → `.oad-composer`). UI language: `import { setLocale } from '@open-agent-docs/editor/i18n'`.
+host CSS that targeted those needs the `oad-` prefix added (`.composer` → `.oad-composer`). UI language: `import { setLocale } from '@open-agent-artifacts/editor/i18n'`.
 Full example (editor + comments + database views + two users): [examples/embed-react](../../examples/embed-react).
 
 Images, videos, uploaded files: nothing to do with same-origin cookie sign-in. When the server is on another domain, or you sign in with a token
@@ -268,7 +306,7 @@ Images, videos, uploaded files: nothing to do with same-origin cookie sign-in. W
 (batched `POST /files/sign`, cached until 60 seconds before expiry):
 
 ```tsx
-import { clientUrlResolver } from '@open-agent-docs/editor'
+import { clientUrlResolver } from '@open-agent-artifacts/editor'
 
 const resolveUrl = clientUrlResolver(client, { token: true })   // null for same-origin cookie sign-in (nothing to swap)
 <OadEditor ydoc={doc.ydoc} provider={doc.provider} user={user} media={{ resolveUrl }} />
@@ -277,35 +315,35 @@ const resolveUrl = clientUrlResolver(client, { token: true })   // null for same
 
 ## Header auth
 
-The host signs people in and, on its server, forwards `/api/*` (including the WebSocket at `/api/v1/sync/*`) to Open Agent Docs with:
+The host signs people in and, on its server, forwards `/api/*` (including the WebSocket at `/api/v1/sync/*`) to Open Agent Artifacts with:
 
 | Header | Meaning |
 | --- | --- |
 | `X-OAD-User-Id` | The host's user id (required; the user is created and added to the default workspace on first sight) |
 | `X-OAD-User-Name` | Display name; percent-encode non-ASCII (`encodeURIComponent`) |
 | `X-OAD-User-Email` | Optional |
-| `X-OAD-Secret` | Must equal `OAD_HEADER_SECRET` |
+| `X-OAD-Secret` | Must equal `OAA_HEADER_SECRET` |
 
 ```sh
-OAD_AUTH=header OAD_HEADER_SECRET='a long random string' OAD_HOST=127.0.0.1 open-agent-docs serve
+OAA_AUTH=header OAA_HEADER_SECRET='a long random string' OAA_HOST=127.0.0.1 open-agent-artifacts serve
 ```
 
-- Open Agent Docs listens only on a private address; browsers reach it only through the host, and the secret stays on the host's server.
-- If the browser sees a different domain than the server, add the host's address to `OAD_ALLOWED_ORIGINS` (WebSocket handshakes check Origin).
+- Open Agent Artifacts listens only on a private address; browsers reach it only through the host, and the secret stays on the host's server.
+- If the browser sees a different domain than the server, add the host's address to `OAA_ALLOWED_ORIGINS` (WebSocket handshakes check Origin).
 - Agents still connect to `/mcp` with their own tokens; header auth doesn't affect them.
 
 ## JWT
 
-The host signs a short-lived JWT with its own key and hands it to the browser, which connects to Open Agent Docs directly (no proxy):
+The host signs a short-lived JWT with its own key and hands it to the browser, which connects to Open Agent Artifacts directly (no proxy):
 
 ```sh
-OAD_AUTH=jwt OAD_JWT_SECRET='…' open-agent-docs serve          # HS256 / HS384 / HS512
-OAD_AUTH=jwt OAD_JWT_JWKS_URL=https://auth.example.com/.well-known/jwks.json open-agent-docs serve   # RS* / ES256 / ES384 / EdDSA
-# Optional: OAD_JWT_ISSUER, OAD_JWT_AUDIENCE, OAD_JWT_LEEWAY (seconds, default 60)
+OAA_AUTH=jwt OAA_JWT_SECRET='…' open-agent-artifacts serve          # HS256 / HS384 / HS512
+OAA_AUTH=jwt OAA_JWT_JWKS_URL=https://auth.example.com/.well-known/jwks.json open-agent-artifacts serve   # RS* / ES256 / ES384 / EdDSA
+# Optional: OAA_JWT_ISSUER, OAA_JWT_AUDIENCE, OAA_JWT_LEEWAY (seconds, default 60)
 ```
 
-- Send it as `Authorization: Bearer <jwt>`, as `?token=<jwt>` on WebSockets, or in the `oad_token` cookie. `@open-agent-docs/client`'s `token` option handles this.
-- Browsers on another domain connecting directly: put the host's origin in `OAD_ALLOWED_ORIGINS` (API CORS and the WebSocket Origin check both use it);
+- Send it as `Authorization: Bearer <jwt>`, as `?token=<jwt>` on WebSockets, or in the `oad_token` cookie. `@open-agent-artifacts/client`'s `token` option handles this.
+- Browsers on another domain connecting directly: put the host's origin in `OAA_ALLOWED_ORIGINS` (API CORS and the WebSocket Origin check both use it);
   images and files use signed URLs ([read-only HTML](#read-only-html)).
 - Claims: `sub` (required, user id), `exp` (required), `name`, `email`, `workspaces` (array of workspace ids, or
   `[{ "id": "…", "role": "editor" }]`; the default workspace if omitted).
@@ -316,15 +354,15 @@ OAD_AUTH=jwt OAD_JWT_JWKS_URL=https://auth.example.com/.well-known/jwks.json ope
 ## In-process (Node / Python)
 
 If you'd rather not run a separate process, start the server inside the host's own process. It runs on its own thread and tokio
-runtime, so it doesn't block Node's event loop or hold Python's GIL. Options are exactly the command-line ones (`OAD_*`, see
+runtime, so it doesn't block Node's event loop or hold Python's GIL. Options are exactly the command-line ones (`OAA_*`, see
 [Configuration](configuration.md)), also writable as `dataDir` / `data_dir`, with the environment as fallback; without a port it picks a free one.
 
-**Node** (`@open-agent-docs/server`, napi-rs, `packages/server-node`):
+**Node** (`@open-agent-artifacts/server`, napi-rs, `packages/server-node`):
 
 ```js
-import { start } from '@open-agent-docs/server'
+import { start } from '@open-agent-artifacts/server'
 
-const oad = await start({ dataDir: './data', auth: 'header', headerSecret: process.env.OAD_HEADER_SECRET })
+const oad = await start({ dataDir: './data', auth: 'header', headerSecret: process.env.OAA_HEADER_SECRET })
 console.log(oad.url)               // http://127.0.0.1:<port>
 app.use(oad.handler)               // Express / Node http: forwards requests (streaming, SSE works)
 server.on('upgrade', oad.upgrade)  // collaborative-editing WebSocket
@@ -336,10 +374,10 @@ own runtime, a per-request FFI call would copy request and response bodies, and 
 forwarding over loopback is cheap. The web app's links assume the root path, so either mount at `/` or forward only `/api` and `/s`.
 Example: [examples/node-inprocess](../../examples/node-inprocess) (Express, header auth).
 
-**Python** (`pip install "open-agent-docs[server]"`: the Python SDK plus the in-process server `open-agent-docs-server`, a PyO3 abi3 wheel built from `crates/oad-py`):
+**Python** (`pip install "open-agent-artifacts[server]"`: the Python SDK plus the in-process server `open-agent-artifacts-server`, a PyO3 abi3 wheel built from `crates/oad-py`):
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server:   # closed (pages saved) when the block ends
     admin = oad.Client(base_url=server.url, header_secret=SECRET)
@@ -347,7 +385,7 @@ with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server
     alice.pages.create(alice.default_workspace(), title="Weekly", markdown="# This week")
 ```
 
-With plain `open-agent-docs` (no `[server]`), `oad.start()` downloads the release binary and runs it as a child process.
+With plain `open-agent-artifacts` (no `[server]`), `oad.start()` downloads the release binary and runs it as a child process.
 Full SDK usage: [SDKs](sdks.md). Example: [examples/python-inprocess](../../examples/python-inprocess) (started in FastAPI's lifespan; each request
 calls `with_user` for the current user).
 

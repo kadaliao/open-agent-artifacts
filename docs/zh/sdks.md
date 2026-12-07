@@ -7,13 +7,13 @@ Python、Go、Rust、JS/TS 四种语言的官方 SDK。四个 SDK 遵守同一�
 
 | 语言 | 安装 | 说明 |
 | --- | --- | --- |
-| Python | `pip install open-agent-docs` | 同步、异步各一套客户端，pydantic 模型，Python 3.9 起。[README](../../sdks/python/README.zh-CN.md) |
-| Go | `go get github.com/kadaliao/open-agent-docs/sdks/go` | 只用标准库，Go 1.23 起。[README](../../sdks/go/README.zh-CN.md) |
-| Rust | `cargo add open-agent-docs` | async（tokio + reqwest），Rust 1.85 起。[README](../../sdks/rust/README.zh-CN.md) |
-| JS / TS | `npm i @open-agent-docs/client` | 浏览器和 Node 18+；协作文档、本地数据库只有它有。[README](../../packages/client/README.zh-CN.md) |
+| Python | `pip install open-agent-artifacts` | 同步、异步各一套客户端，pydantic 模型，Python 3.9 起。[README](../../sdks/python/README.zh-CN.md) |
+| Go | `go get github.com/kadaliao/open-agent-artifacts/sdks/go` | 只用标准库，Go 1.23 起。[README](../../sdks/go/README.zh-CN.md) |
+| Rust | `cargo add open-agent-artifacts` | async（tokio + reqwest），Rust 1.85 起。[README](../../sdks/rust/README.zh-CN.md) |
+| JS / TS | `npm i @open-agent-artifacts/client` | 浏览器和 Node 18+；协作文档、本地数据库只有它有。[README](../../packages/client/README.zh-CN.md) |
 
-前端的包：`@open-agent-docs/elements` 是 Web Component，任何前端框架都能用；`@open-agent-docs/editor` 是 React 组件；
-`@open-agent-docs/markdown` 把文档转成只读 HTML。见[嵌入到自己的应用](embedding.md)。
+前端的包：`@open-agent-artifacts/elements` 是 Web Component，任何前端框架都能用；`@open-agent-artifacts/editor` 是 React 组件；
+`@open-agent-artifacts/markdown` 把文档转成只读 HTML。见[嵌入到自己的应用](embedding.md)。
 
 SDK 和服务器版本号相同，一起发布。服务器的 `/api/v1` 只加不删，所以新 SDK 也能连旧服务器，只是旧服务器没有的接口会报 404。
 
@@ -23,14 +23,16 @@ SDK 和服务器版本号相同，一起发布。服务器的 `/api/v1` 只加�
 | --- | --- |
 | 自己的后端替登录的用户读写文档 | SDK 加 `with_user`（下面的[替用户调](#替用户调)） |
 | 写一个 Agent：有人在评论里 @ 它就干活 | MCP 最省事（见 [Agent](agents.md)）；要自己写循环就用 SDK 的通知流或 webhook |
-| 在自己的网页里给人编辑 | `<oad-editor>`（Web Component）、React 的 `@open-agent-docs/editor`，或者 iframe |
+| 在自己的网页里给人编辑 | `<oad-editor>`（Web Component）、React 的 `@open-agent-artifacts/editor`，或者 iframe |
 | 只给人看 | `pages.content.get(id, format="html")` 拿 HTML 自己放进页面，或者 `<oad-viewer>` |
+| 把构建出来的报告、网站发到作品库（CI） | `publish_dir`（[发布作品](#发布作品)） |
+| 在自己的网页里放一个作品 | `<oaa-artifact>`（见[嵌入 · 作品](embedding.md#作品oaa-artifact)） |
 | 测试、本机开发要一个服务器 | 各 SDK 的 `start()` |
 
 ## 建客户端
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 client = oad.Client(base_url="https://docs.example.com", token="oad_…")
 ```
 
@@ -46,7 +48,7 @@ let client = oad::Client::builder().base_url("https://docs.example.com").token("
 const client = createClient({ baseUrl: 'https://docs.example.com', token: 'oad_…' })
 ```
 
-不传参数时，各 SDK 读环境变量 `OAD_BASE_URL`（默认 `http://127.0.0.1:8848`）和 `OAD_TOKEN`。token 可以是 Agent 的 token（`oad_…`）、
+不传参数时，各 SDK 读环境变量 `OAA_BASE_URL`（默认 `http://127.0.0.1:8848`）和 `OAA_TOKEN`。token 可以是 Agent 的 token（`oad_…`）、
 登录后的会话令牌，或者宿主签的 JWT。
 
 ## 建页面、写 Markdown
@@ -77,8 +79,8 @@ await client.putContent(page.id, { markdown: '# 本周\n\n- 上线了 SDK' })
 
 ## 替用户调
 
-宿主自己做登录，后端用当前用户的身份调 Open Agent Docs。服务器配 `OAD_AUTH=header` 和 `OAD_HEADER_SECRET`，
-或者 `OAD_AUTH=jwt` 和 `OAD_JWT_SECRET`，SDK 里给对应的密钥：
+宿主自己做登录，后端用当前用户的身份调 Open Agent Artifacts。服务器配 `OAA_AUTH=header` 和 `OAA_HEADER_SECRET`，
+或者 `OAA_AUTH=jwt` 和 `OAA_JWT_SECRET`，SDK 里给对应的密钥：
 
 ```python
 admin = oad.Client(base_url=URL, jwt_secret=SECRET)          # 或 header_secret=
@@ -96,7 +98,7 @@ let u = admin.with_user(oad::User::new("u-42").name("王小明"))?;
 ```
 
 ```ts
-import { createClient } from '@open-agent-docs/client/node'
+import { createClient } from '@open-agent-artifacts/client/node'
 const u = createClient({ baseUrl, jwtSecret }).withUser('u-42', { name: '王小明' })
 ```
 
@@ -105,7 +107,7 @@ const u = createClient({ baseUrl, jwtSecret }).withUser('u-42', { name: '王小�
 
 ## 嵌入：签 JWT、iframe 地址
 
-浏览器直接连 Open Agent Docs 时，后端给它签一个短期 JWT：
+浏览器直接连 Open Agent Artifacts 时，后端给它签一个短期 JWT：
 
 ```python
 token = oad.sign_jwt(SECRET, "u-42", name="王小明", ttl=3600)
@@ -117,11 +119,41 @@ Go 用 `oad.SignJWT`、`oad.EmbedURL`，Rust 用 `oad::sign_jwt`、`oad::embed_u
 token 放在 `#` 后面，不会进服务器日志和 Referer。iframe、Web Component、token 快过期时怎么续，见[嵌入](embedding.md)。
 
 > **只读 HTML 里的图片地址有有效期。** `format=html` 返回的 HTML 里，图片和文件的地址带签名，不登录也能打开，
-> 有效期默认 24 小时（`OAD_SIGNED_URL_TTL`）。所以：
+> 有效期默认 24 小时（`OAA_SIGNED_URL_TTL`）。所以：
 > - 把 HTML 缓存起来的（比如知识库前台），缓存时间别超过有效期，到期前重新取一次；
 > - 拿到这段 HTML 的人，在有效期内都能打开里面的文件。内容不该外传的，把有效期调短；要长期公开的，用分享链接。
 >
 > 细节见[嵌入 · 只读 HTML](embedding.md)。
+
+## 发布作品
+
+四种 SDK 都有作品的全部接口（`artifacts.*`：建、发布新版本、按原文改、版本、文件、共享状态、作品的 db），另外各有一个
+`publish_dir`：把一个目录发布成作品，不给作品编号就新建，给了就带 `base_version` 发新版本。适合在 CI 里把构建出来的报告、网站发到作品库：
+
+```python
+art = oad.publish_dir(client, "dist", title="周报")                                          # 新建
+art = oad.publish_dir(client, "dist", artifact_id=art.id, base_version=art.live_version)      # 发新版本
+```
+
+```go
+art, err := client.PublishDir(ctx, "dist", oad.PublishDirParams{Title: "周报"})
+art, err = client.PublishDir(ctx, "dist", oad.PublishDirParams{ArtifactID: art.ID, BaseVersion: art.LiveVersion})
+```
+
+```rust
+let art = client.publish_dir("dist", oad::PublishDirOptions::new().title("周报")).await?;
+let art = client.publish_dir("dist", oad::PublishDirOptions::update(&art.id, art.live_version)).await?;
+```
+
+```ts
+import { createClient, publishDir } from '@open-agent-artifacts/client/node'
+const art = await publishDir(createClient(), './dist', { title: '周报' })
+```
+
+- 以 `.` 开头的文件、目录（`.git`、`.env`……）和符号链接跳过；html、css、js、json、svg、md 这类按文本发，别的按 base64。
+- 单个文件超过上限（默认 100 MB）时一个请求都不发，直接报错。
+- 发新版本默认 `replace`：目录就是作品的全部，目录里没有的文件会被去掉；`patch` 只加、只换。
+- 中间有人先发了一版是 409 `version_conflict`，错误里的 `live_version` 是最新版本号。
 
 ## 实时事件
 
@@ -178,9 +210,9 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
     client = oad.Client(base_url=server.url, header_secret="dev")
 ```
 
-- Python 装了 `open-agent-docs[server]` 就在进程内跑；Node 用 `@open-agent-docs/server`，同样在进程内跑。
+- Python 装了 `open-agent-artifacts[server]` 就在进程内跑；Node 用 `@open-agent-artifacts/server`，同样在进程内跑。
 - 其他情况（包括 Go、Rust 的 `launcher` feature）会去发布页下载同版本的二进制，用 `SHA256SUMS` 校验，然后作为子进程启动。
-  设了 `OAD_BINARY` 就直接用它。
+  设了 `OAA_BINARY` 就直接用它。
 - 支持 macOS 11+ 和 Linux（x86_64、arm64，**glibc 2.34 起**，即 Ubuntu 22.04+、Debian 12+、RHEL 9+），更老的系统和 Windows 请用 Docker，见[系统要求](quickstart.md#系统要求)。
   SDK 本身（只连服务器）没有这个限制。
 

@@ -2,16 +2,16 @@
 
 [简体中文](../zh/deployment.md) · [Contents](README.md)
 
-To serve others: run Open Agent Docs on a loopback or private address and put an HTTPS reverse proxy in front.
+To serve others: run Open Agent Artifacts on a loopback or private address and put an HTTPS reverse proxy in front.
 
 ```sh
-OAD_HOST=127.0.0.1 OAD_PORT=8848 OAD_DATA_DIR=/var/lib/oad \
-OAD_PUBLIC_URL=https://docs.example.com OAD_COOKIE_SECURE=true \
-  open-agent-docs serve
+OAA_HOST=127.0.0.1 OAA_PORT=8848 OAA_DATA_DIR=/var/lib/oad \
+OAA_PUBLIC_URL=https://docs.example.com OAA_COOKIE_SECURE=true \
+  open-agent-artifacts serve
 ```
 
-- `OAD_PUBLIC_URL`: the public address, used in links in notifications, webhooks and shares; its Host and Origin are allowed.
-- `OAD_COOKIE_SECURE=true`: the sign-in cookie only travels over HTTPS.
+- `OAA_PUBLIC_URL`: the public address, used in links in notifications, webhooks and shares; its Host and Origin are allowed.
+- `OAA_COOKIE_SECURE=true`: the sign-in cookie only travels over HTTPS.
 - Everything else: [Configuration](configuration.md).
 
 ## Reverse proxy
@@ -22,7 +22,7 @@ Forward every path (web app, `/api`, `/mcp`, share pages at `/s/…`). In partic
 - `/api/v1/workspaces/*/events` and `/api/v1/agent/notifications/stream` are SSE and must not be buffered;
 - `/mcp` is Streamable HTTP (which also uses SSE);
 - pass the original `Host` (or `X-Forwarded-Host`); the server uses it for same-origin checks;
-- for the audit log and the login limit to see the real client IP, put the proxy's address in `OAD_TRUSTED_PROXIES`
+- for the audit log and the login limit to see the real client IP, put the proxy's address in `OAA_TRUSTED_PROXIES`
   (`127.0.0.1` in the examples below) so the server reads the `X-Forwarded-For` the proxy adds. Without it the proxy's
   address is recorded (an `X-Forwarded-For` sent by the client itself is never trusted).
 
@@ -44,7 +44,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/docs.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/docs.example.com/privkey.pem;
 
-    client_max_body_size 100m;          # match OAD_MAX_UPLOAD_MB
+    client_max_body_size 100m;          # match OAA_MAX_UPLOAD_MB
 
     location / {
         proxy_pass http://127.0.0.1:8848;
@@ -66,18 +66,18 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 ## systemd
 
 ```ini
-# /etc/systemd/system/open-agent-docs.service
+# /etc/systemd/system/open-agent-artifacts.service
 [Unit]
-Description=Open Agent Docs
+Description=Open Agent Artifacts
 After=network.target
 
 [Service]
 User=oad
-Environment=OAD_DATA_DIR=/var/lib/oad
-Environment=OAD_PUBLIC_URL=https://docs.example.com
-Environment=OAD_COOKIE_SECURE=true
-Environment=OAD_TRUSTED_PROXIES=127.0.0.1
-ExecStart=/usr/local/bin/open-agent-docs serve
+Environment=OAA_DATA_DIR=/var/lib/oad
+Environment=OAA_PUBLIC_URL=https://docs.example.com
+Environment=OAA_COOKIE_SECURE=true
+Environment=OAA_TRUSTED_PROXIES=127.0.0.1
+ExecStart=/usr/local/bin/open-agent-artifacts serve
 Restart=on-failure
 
 [Install]
@@ -88,28 +88,28 @@ On SIGTERM the server finishes writing pending changes before it exits.
 
 ## Docker Compose
 
-The [docker-compose.yml](../../docker-compose.yml) at the repository root works as is (`curl -fsSLO https://raw.githubusercontent.com/kadaliao/open-agent-docs/main/docker-compose.yml`). For a public
+The [docker-compose.yml](../../docker-compose.yml) at the repository root works as is (`curl -fsSLO https://raw.githubusercontent.com/kadaliao/open-agent-artifacts/main/docker-compose.yml`). For a public
 deployment it looks roughly like this:
 
 ```yaml
 services:
   oad:
-    image: ghcr.io/kadaliao/open-agent-docs:latest   # or build: . to build it yourself
+    image: ghcr.io/kadaliao/open-agent-artifacts:latest   # or build: . to build it yourself
     restart: unless-stopped
     ports: ["127.0.0.1:8848:8848"]
     volumes: ["oad-data:/data"]
     environment:
-      OAD_PUBLIC_URL: https://docs.example.com
-      OAD_COOKIE_SECURE: "true"
-      OAD_ADMIN_EMAIL: me@example.com
-      OAD_ADMIN_PASSWORD: ${OAD_ADMIN_PASSWORD}
+      OAA_PUBLIC_URL: https://docs.example.com
+      OAA_COOKIE_SECURE: "true"
+      OAA_ADMIN_EMAIL: me@example.com
+      OAA_ADMIN_PASSWORD: ${OAA_ADMIN_PASSWORD}
 volumes:
   oad-data:
 ```
 
 ## Backups
 
-All data lives in `OAD_DATA_DIR`:
+All data lives in `OAA_DATA_DIR`:
 
 | Path | Contents | Back up |
 | --- | --- | --- |

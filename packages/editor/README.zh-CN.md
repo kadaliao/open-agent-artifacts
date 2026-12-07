@@ -1,20 +1,20 @@
-# @open-agent-docs/editor
+[English](https://github.com/kadaliao/open-agent-artifacts/blob/main/packages/editor/README.md) | 简体中文
 
-[English](https://github.com/kadaliao/open-agent-docs/blob/main/packages/editor/README.md) | 简体中文
+# @open-agent-artifacts/editor
 
-Open Agent Docs 的编辑器和组件：协作编辑器（Tiptap + Yjs）、标题、评论栏、数据库视图，加一个 `useOadPage` hook。
+Open Agent Artifacts 的编辑器和组件：协作编辑器（Tiptap + Yjs）、标题、评论栏、数据库视图，加一个 `useOadPage` hook。
 React 19，样式是一个单独的 CSS 文件。
 
 ```sh
-npm i @open-agent-docs/editor @open-agent-docs/client react react-dom yjs
+npm i @open-agent-artifacts/editor @open-agent-artifacts/client react react-dom yjs
 ```
 
 ```tsx
-import { createClient } from '@open-agent-docs/client'
-import { OadComments, OadDatabaseView, OadEditor, OadProvider, OadTitle, useOadPage } from '@open-agent-docs/editor'
-import '@open-agent-docs/editor/style.css'
+import { createClient } from '@open-agent-artifacts/client'
+import { OadComments, OadDatabaseView, OadEditor, OadProvider, OadTitle, useOadPage } from '@open-agent-artifacts/editor'
+import '@open-agent-artifacts/editor/style.css'
 
-const client = createClient({ baseUrl: '' }) // 同源（宿主把 /api 转给 Open Agent Docs）
+const client = createClient({ baseUrl: '' }) // 同源（宿主把 /api 转给 Open Agent Artifacts）
 
 function Doc({ id, me }) {
   const user = { id: me.user.id, name: me.user.name, color: '#3e63dd' }
@@ -39,10 +39,10 @@ function Doc({ id, me }) {
 | `OadEditor` | 正文编辑器（`ydoc`、`provider`、`user`、`editable`、`onComment`、`media`……） |
 | `OadTitle` | 标题（`ydoc` 里的 `title`） |
 | `OadComments` | 评论栏；配 `usePageComments(client, pageId, events)`、`usePeople(...)` |
-| `OadDatabaseView` | 数据库：表格、看板、日历、画廊、列表（按需加载；`@open-agent-docs/editor/database` 里有不按需加载的版本） |
+| `OadDatabaseView` | 数据库：表格、看板、日历、画廊、列表（按需加载；`@open-agent-artifacts/editor/database` 里有不按需加载的版本） |
 | `useOadPage(client, id)` | 打开一页的协作文档，卸载时关掉 |
 | `OadProvider` / `useOadClient` | 把客户端放进上下文，组件就不用一个个传 `client` |
-| `setLocale('zh' \| 'en' \| 'auto')` | 界面语言（默认跟浏览器），换了不用刷新（`@open-agent-docs/editor/i18n`） |
+| `setLocale('zh' \| 'en' \| 'auto')` | 界面语言（默认跟浏览器），换了不用刷新（`@open-agent-artifacts/editor/i18n`） |
 
 ## 换主题
 
@@ -65,9 +65,9 @@ function Doc({ id, me }) {
 
 ## 打进来的 y-prosemirror
 
-`dist/` 里带了一份打过补丁的 [y-prosemirror](https://github.com/yjs/y-prosemirror) 1.3.7，不用另外装。补丁修的是原版的一个问题：你选中一个原子块（占位块、分割线、图片）时别人把它删了，这次远端改动没进编辑器，之后你本地随便一个操作都会把旧内容写回去，盖掉别人的改动。它引用的 ProseMirror 换成了 `@tiptap/pm`，和 Tiptap 用同一份。许可证见 [THIRD_PARTY_LICENSES.md](https://github.com/kadaliao/open-agent-docs/blob/main/packages/editor/THIRD_PARTY_LICENSES.md)。
+`dist/` 里带了一份打过补丁的 [y-prosemirror](https://github.com/yjs/y-prosemirror) 1.3.7，不用另外装。补丁修的是原版的一个问题：你选中一个原子块（占位块、分割线、图片）时别人把它删了，这次远端改动没进编辑器，之后你本地随便一个操作都会把旧内容写回去，盖掉别人的改动。它引用的 ProseMirror 换成了 `@tiptap/pm`，和 Tiptap 用同一份。许可证见 [THIRD_PARTY_LICENSES.md](https://github.com/kadaliao/open-agent-artifacts/blob/main/packages/editor/THIRD_PARTY_LICENSES.md)。
 
 ## 更多
 
-- [嵌入到自己的应用](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/embedding.md)（[English](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/embedding.md)）
-- [`@open-agent-docs/elements`](https://www.npmjs.com/package/@open-agent-docs/elements)：同一个编辑器的 Web Components 版，宿主不用 React 也能用
+- [嵌入到自己的应用](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/embedding.md)（[English](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/embedding.md)）
+- [`@open-agent-artifacts/elements`](https://www.npmjs.com/package/@open-agent-artifacts/elements)：同一个编辑器的 Web Components 版，宿主不用 React 也能用

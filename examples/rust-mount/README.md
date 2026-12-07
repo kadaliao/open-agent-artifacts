@@ -1,9 +1,9 @@
-# rust-mount：把 Open Agent Docs 挂进自己的 axum 服务
+# rust-mount：把 Open Agent Artifacts 挂进自己的 axum 服务
 
 宿主是一个 Rust（axum）服务，已经有自己的登录。做法：
 
 1. 依赖 `oad-core`、`oad-server`；
-2. 实现自己的 `AuthProvider`（`src/lib.rs` 的 `DemoAuth`：从宿主的会话认出是谁，按外部 id 在 Open Agent Docs 里找到 / 建用户，加进默认工作区），
+2. 实现自己的 `AuthProvider`（`src/lib.rs` 的 `DemoAuth`：从宿主的会话认出是谁，按外部 id 在 Open Agent Artifacts 里找到 / 建用户，加进默认工作区），
    用 `AuthConfig::Custom(...)` 交给 `Core::open_full`；
 3. `oad_server::router(AppState::new(core, ServerConfig::default()))` 和自己的路由 `merge` 在一起（要只出接口、不出网页用 `oad_server::api_router`）。
 

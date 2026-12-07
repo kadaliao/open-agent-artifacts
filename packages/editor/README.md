@@ -1,20 +1,20 @@
-# @open-agent-docs/editor
+English | [简体中文](https://github.com/kadaliao/open-agent-artifacts/blob/main/packages/editor/README.zh-CN.md)
 
-English | [简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/packages/editor/README.zh-CN.md)
+# @open-agent-artifacts/editor
 
-The editor and components for [Open Agent Docs](https://github.com/kadaliao/open-agent-docs): a collaborative editor (Tiptap + Yjs), a title,
+The editor and components for [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts): a collaborative editor (Tiptap + Yjs), a title,
 a comments sidebar, database views, and a `useOadPage` hook. React 19; the styles are a single CSS file.
 
 ```sh
-npm i @open-agent-docs/editor @open-agent-docs/client react react-dom yjs
+npm i @open-agent-artifacts/editor @open-agent-artifacts/client react react-dom yjs
 ```
 
 ```tsx
-import { createClient } from '@open-agent-docs/client'
-import { OadComments, OadDatabaseView, OadEditor, OadProvider, OadTitle, useOadPage } from '@open-agent-docs/editor'
-import '@open-agent-docs/editor/style.css'
+import { createClient } from '@open-agent-artifacts/client'
+import { OadComments, OadDatabaseView, OadEditor, OadProvider, OadTitle, useOadPage } from '@open-agent-artifacts/editor'
+import '@open-agent-artifacts/editor/style.css'
 
-const client = createClient({ baseUrl: '' }) // same origin (the host forwards /api to Open Agent Docs)
+const client = createClient({ baseUrl: '' }) // same origin (the host forwards /api to Open Agent Artifacts)
 
 function Doc({ id, me }) {
   const user = { id: me.user.id, name: me.user.name, color: '#3e63dd' }
@@ -39,10 +39,10 @@ function Doc({ id, me }) {
 | `OadEditor` | The body editor (`ydoc`, `provider`, `user`, `editable`, `onComment`, `media`…) |
 | `OadTitle` | The title (`title` in the `ydoc`) |
 | `OadComments` | The comments sidebar; use it with `usePageComments(client, pageId, events)` and `usePeople(...)` |
-| `OadDatabaseView` | Databases: table, board, calendar, gallery and list (loaded on demand; `@open-agent-docs/editor/database` has a version that isn't) |
+| `OadDatabaseView` | Databases: table, board, calendar, gallery and list (loaded on demand; `@open-agent-artifacts/editor/database` has a version that isn't) |
 | `useOadPage(client, id)` | Opens a page's collaborative document and closes it on unmount |
 | `OadProvider` / `useOadClient` | Puts the client in context so you don't pass `client` to every component |
-| `setLocale('zh' \| 'en' \| 'auto')` | UI language (follows the browser by default); takes effect without a reload (`@open-agent-docs/editor/i18n`) |
+| `setLocale('zh' \| 'en' \| 'auto')` | UI language (follows the browser by default); takes effect without a reload (`@open-agent-artifacts/editor/i18n`) |
 
 ## Theming
 
@@ -67,9 +67,9 @@ CSS overrode those, add the prefix (`.composer` → `.oad-composer`, `.is-active
 
 ## Bundled y-prosemirror
 
-`dist/` includes a patched copy of [y-prosemirror](https://github.com/yjs/y-prosemirror) 1.3.7, so you don't need to install it. The patch fixes one bug in the upstream release: when you had an atom node selected (a placeholder, a divider, an image) and someone else deleted it, the remote change was dropped, and your next local edit wrote the old content back over theirs. Its ProseMirror imports point at `@tiptap/pm`, so it shares one ProseMirror with Tiptap. License: [THIRD_PARTY_LICENSES.md](https://github.com/kadaliao/open-agent-docs/blob/main/packages/editor/THIRD_PARTY_LICENSES.md).
+`dist/` includes a patched copy of [y-prosemirror](https://github.com/yjs/y-prosemirror) 1.3.7, so you don't need to install it. The patch fixes one bug in the upstream release: when you had an atom node selected (a placeholder, a divider, an image) and someone else deleted it, the remote change was dropped, and your next local edit wrote the old content back over theirs. Its ProseMirror imports point at `@tiptap/pm`, so it shares one ProseMirror with Tiptap. License: [THIRD_PARTY_LICENSES.md](https://github.com/kadaliao/open-agent-artifacts/blob/main/packages/editor/THIRD_PARTY_LICENSES.md).
 
 ## More
 
-- [Embedding in your own app](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/embedding.md) ([简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/embedding.md))
-- [`@open-agent-docs/elements`](https://www.npmjs.com/package/@open-agent-docs/elements): the same editor as Web Components, for hosts that don't use React
+- [Embedding in your own app](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/embedding.md) ([简体中文](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/embedding.md))
+- [`@open-agent-artifacts/elements`](https://www.npmjs.com/package/@open-agent-artifacts/elements): the same editor as Web Components, for hosts that don't use React

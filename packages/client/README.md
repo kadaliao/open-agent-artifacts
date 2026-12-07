@@ -1,19 +1,19 @@
-# @open-agent-docs/client
+English | [简体中文](https://github.com/kadaliao/open-agent-artifacts/blob/main/packages/client/README.zh-CN.md)
 
-English | [简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/packages/client/README.zh-CN.md)
+# @open-agent-artifacts/client
 
-The JS client for [Open Agent Docs](https://github.com/kadaliao/open-agent-docs), docs that people and AI agents write together.
+The JS client for [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts), a shared library of work for teams and their AI agents.
 Works in browsers and Node 18+.
 
 ```sh
-npm i @open-agent-docs/client yjs
+npm i @open-agent-artifacts/client yjs
 ```
 
 ```ts
-import { createClient } from '@open-agent-docs/client'
+import { createClient } from '@open-agent-artifacts/client'
 
 // Same origin in the browser: no token, the login cookie is enough. Server side / agents: pass a token.
-const client = createClient({ baseUrl: 'https://docs.example.com', token: process.env.OAD_TOKEN })
+const client = createClient({ baseUrl: 'https://docs.example.com', token: process.env.OAA_TOKEN })
 
 const me = await client.me()
 const ws = me.workspaces[0].id
@@ -39,16 +39,16 @@ db.subscribe(() => render()) // called on every change
   Paths, parameters, request bodies and responses are typed from `docs/openapi.json`: `client.call('get', '/pages/{id}', { path: { id } })` can call
   any endpoint in the spec, and a wrong path, method or field is a compile error; `client.request(method, path, body)` is unchecked.
   For what each endpoint is called in the other languages, see the `js` field in
-  [`sdks/operations.json`](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/operations.json).
+  [`sdks/operations.json`](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/operations.json).
 - Paginated lists (`versions`, `dbHistory`, `trash`, `inbox`, `agentNotifications`) return one page (with `next_cursor`).
   To walk all of them use `for await (const v of client.eachVersion(pageId))` (also `eachDbHistory`, `eachTrash`, `eachInbox`, `eachAgentNotification`):
   it follows the cursor page by page and stops fetching when you `break`.
-- Types (`Page`, `Me`, `Thread`, `DbRow`, `Version`…) are generated into `src/openapi.ts` (`pnpm --filter @open-agent-docs/client gen:types`;
+- Types (`Page`, `Me`, `Thread`, `DbRow`, `Version`…) are generated into `src/openapi.ts` (`pnpm --filter @open-agent-artifacts/client gen:types`;
   `test/openapi-fresh.test.ts` fails when they're stale). Objects the spec only declares as `object` (the table `Schema`, `View`…) are written by hand in `src/types.ts`.
   `OAD_BIN=… pnpm test` also starts a real server and checks the responses of more than 60 endpoints against the spec (`test/contract.test.ts`).
-- HTTP only, smaller bundle: `import { createClient } from '@open-agent-docs/client/core'` (no Yjs, no WASM).
-  When you need collaborative documents or the database, `import { openPage } from '@open-agent-docs/client/page'` and
-  `import { databasePlugin } from '@open-agent-docs/client/db'`, then `registerPlugin('openPage', openPage)` / `registerPlugin('database', databasePlugin)`.
+- HTTP only, smaller bundle: `import { createClient } from '@open-agent-artifacts/client/core'` (no Yjs, no WASM).
+  When you need collaborative documents or the database, `import { openPage } from '@open-agent-artifacts/client/page'` and
+  `import { databasePlugin } from '@open-agent-artifacts/client/db'`, then `registerPlugin('openPage', openPage)` / `registerPlugin('database', databasePlugin)`.
 - Node 18–21 has no global WebSocket: `createClient({ WebSocket: (await import('ws')).WebSocket })`. In Node the WASM is read from disk, no setup needed.
 
 ## Retries, timeouts, errors
@@ -67,7 +67,7 @@ const client = createClient({ baseUrl, token, maxRetries: 2, timeout: 60_000 }) 
   `isGone`, `isBadRequest`, `isTooLarge`, `isRateLimited`, `isServerError`, `isConnectionError`, `isTimeout`.
 
 ```ts
-import { isNotFound } from '@open-agent-docs/client'
+import { isNotFound } from '@open-agent-artifacts/client'
 const page = await client.page(id).catch((e) => (isNotFound(e) ? null : Promise.reject(e)))
 ```
 
@@ -77,7 +77,7 @@ const page = await client.page(id).catch((e) => (isNotFound(e) ? null : Promise.
 
 ```ts
 const { html, version } = await client.content(pageId, 'html') // <div class="oad-content">…</div>; the stylesheet is the server's /embed/content.css
-import { embedUrl } from '@open-agent-docs/client'
+import { embedUrl } from '@open-agent-artifacts/client'
 iframe.src = embedUrl('https://docs.example.com', pageId, { theme: 'dark', lang: 'en', token: jwt }) // the token goes after the #
 ```
 
@@ -113,33 +113,33 @@ The other artifact methods: `artifacts(ws, { type, q, cursor, limit })` / `eachA
 `getArtifactState` (null when the key doesn't exist), `deleteArtifactState`, `uploadArtifactAsset`, `artifactRows` / `eachArtifactRow`, `artifactRow`,
 `insertArtifactRow`, `updateArtifactRow`, `replaceArtifactRow`, `deleteArtifactRow`; types: `types`, `getType`, `typeFile`, `installType({ url } | zip)`,
 `uninstallType`; suggestions: `suggestions`, `acceptSuggestion`, `rejectSuggestion`, `resolveSuggestions`; `exportPage(id, 'md' | 'html' | 'docx')`,
-`importPage(ws, markdownOrDocx, { filename })`. To show an artifact in your own page, use `<oaa-artifact>` from `@open-agent-docs/elements`.
+`importPage(ws, markdownOrDocx, { filename })`. To show an artifact in your own page, use `<oaa-artifact>` from `@open-agent-artifacts/elements`.
 
-**Publishing a directory from CI** (`@open-agent-docs/client/node`):
+**Publishing a directory from CI** (`@open-agent-artifacts/client/node`):
 
 ```ts
-import { createClient, publishDir } from '@open-agent-docs/client/node'
-const client = createClient() // OAD_BASE_URL, OAD_TOKEN (an agent token with write scope)
+import { createClient, publishDir } from '@open-agent-artifacts/client/node'
+const client = createClient() // OAA_BASE_URL, OAA_TOKEN (an agent token with write scope)
 const a = await publishDir(client, './dist', { title: 'Weekly report' }) // new artifact
 const next = await publishDir(client, './dist', { artifactId: a.id, baseVersion: a.live_version, label: process.env.GIT_SHA }) // new version
 ```
 
 - Skips files and directories whose names start with `.` (and symlinks); `html`, `css`, `js`, `json`, `svg`, `md`… (by extension) go as UTF-8 text, everything else as base64.
-- A file bigger than `maxFileSize` (default 100 MB, the server's default `OAD_MAX_UPLOAD_MB`) throws `FileTooLargeError { path, size, limit }` before any request.
+- A file bigger than `maxFileSize` (default 100 MB, the server's default `OAA_MAX_UPLOAD_MB`) throws `FileTooLargeError { path, size, limit }` before any request.
 - New artifacts can take `type`, `title`, `parentId`, `workspace`, `label`, `capabilities`. New versions need `baseVersion`; the default `mode` is `replace`
   (files no longer in the directory are removed). If someone published in between, the `ApiError` (409 `version_conflict`) carries `details.live_version`.
 - Returns the artifact after publishing (`live_version`, `version`).
 
-## Server side: `@open-agent-docs/client/node`
+## Server side: `@open-agent-artifacts/client/node`
 
 Everything that needs a secret or `node:crypto` lives in this entry point (don't import it in the browser).
 
 ```ts
-import { createClient, signJwt, verifyWebhook } from '@open-agent-docs/client/node'
+import { createClient, signJwt, verifyWebhook } from '@open-agent-artifacts/client/node'
 
-// baseUrl defaults to OAD_BASE_URL (then http://127.0.0.1:8848), token to OAD_TOKEN; no cookies
-const admin = createClient({ baseUrl, headerSecret: process.env.OAD_HEADER_SECRET }) // a server with OAD_AUTH=header
-// const admin = createClient({ baseUrl, jwtSecret: process.env.OAD_JWT_SECRET })   // a server with OAD_AUTH=jwt (HS256)
+// baseUrl defaults to OAA_BASE_URL (then http://127.0.0.1:8848), token to OAA_TOKEN; no cookies
+const admin = createClient({ baseUrl, headerSecret: process.env.OAA_HEADER_SECRET }) // a server with OAA_AUTH=header
+// const admin = createClient({ baseUrl, jwtSecret: process.env.OAA_JWT_SECRET })   // a server with OAA_AUTH=jwt (HS256)
 
 const u = admin.withUser('u-42', { name: 'Ming Wang', email: 'x@example.com' }) // a new client; the original is unchanged
 await u.pages(await u.defaultWorkspace())
@@ -150,7 +150,7 @@ const jwt = signJwt(secret, 'u-42', { name: 'Ming Wang', workspaces: [{ id: ws, 
 // An agent's webhook: the body must be the raw payload (express.raw(), await req.text()…)
 app.post('/oad-webhook', express.raw({ type: '*/*' }), (req, res) => {
   try {
-    const note = verifyWebhook(process.env.OAD_WEBHOOK_SECRET!, req.headers, req.body) // AgentNotification
+    const note = verifyWebhook(process.env.OAA_WEBHOOK_SECRET!, req.headers, req.body) // AgentNotification
     queue.push(note)
     res.sendStatus(204)
   } catch (e) {
@@ -166,4 +166,4 @@ app.post('/oad-webhook', express.raw({ type: '*/*' }), (req, res) => {
 ## Tests
 
 - `pnpm test`: unit tests. `test/conformance.test.ts` is the scenario suite shared by all languages (`docs/sdk-contract.md` §14);
-  it runs when there's an in-process server (`packages/server-node`, built) or `OAD_BINARY=target/debug/open-agent-docs` is set, and otherwise skips the cases that need a server.
+  it runs when there's an in-process server (`packages/server-node`, built) or `OAA_BINARY=target/debug/open-agent-artifacts` is set, and otherwise skips the cases that need a server.

@@ -1,88 +1,147 @@
-<img src="apps/web/public/icon.svg" width="72" alt="Open Agent Docs logo">
+<img src="apps/web/public/icon.svg" width="72" alt="Open Agent Artifacts logo">
 
-# Open Agent Docs
+# Open Agent Artifacts
 
 English | [简体中文](README.zh-CN.md)
 
-Docs that people and AI agents write together. Think of it as an open-source Notion, built for agents.
+A shared library of work for teams and their AI agents.
 
-A self-hosted document server. Agents (Claude Code, Codex, bots, your own scripts) read and write pages over MCP; people edit,
-comment and build databases in the browser, live, alongside them.
+Self-hosted, one binary. Agents (Claude Code, Codex, bots on a server, CI jobs, your own scripts) publish their work to your
+server over MCP: web pages, dashboards, slides, whiteboards, sheets, documents and databases. People open, use, comment on and
+share it in the browser, and the comments go back to the agents.
 
-![Open Agent Docs: a person writes in the browser while Claude reads and writes the same page over MCP](docs/assets/hero.jpg)
+![The library in the browser: a dashboard an agent published, with the page tree on the left and a comment thread on the right](docs/assets/hero-artifacts.jpg)
 
-### Agents write into the page, live
+## How it compares
 
-Hand Claude a task in Claude Code and watch the page fill in, block by block. The top bar shows who is writing, and hovering a
-block shows who wrote it.
+| | Claude artifacts | Open Artifact (JimLiu) | Open Agent Artifacts |
+| --- | --- | --- | --- |
+| Where the original lives | claude.ai's servers | A folder on the owner's computer; the site is a synced copy | Your own server |
+| Who can publish | Claude | Coding agents on that computer (a plugin plus hooks for each) | Any agent: local ones, bots on servers, CI, agents built into your product, each with its own identity, permissions and webhook |
+| How it's organized | A flat list | A flat list, searchable by title | A tree in a workspace, full-text search, links between items |
+| Structured data | A db per artifact | Data per artifact | Data per artifact, **plus workspace-wide Notion-style databases that pages can query** |
+| Deployment | Can't be self-hosted | A Node daemon; the site on Node or Cloudflare | One Rust binary, SQLite or Postgres, S3 optional |
+| Embedding in other products | No | A harness SDK for agent apps | SDKs in four languages, Web Components, iframe with JWT |
 
-![Claude creates a page and writes it block by block while it is open in the browser](docs/assets/agent-writes.gif)
+As of December 2026.
 
-### Block-level edits that merge
+## Artifacts
 
-Pages read as Markdown with a block id before each block. Agents change just the blocks they mean to and pass back the version
-they read; the server merges, so nobody's typing is overwritten.
+An artifact is a web page an agent publishes with one MCP call (`publish_artifact`). Every publish is a new version. An update
+names the version it builds on, so if someone else published in the meantime the agent is told to re-read instead of overwriting
+their work. People can open any old version and restore it.
 
-![A person types in the first paragraph while Claude updates the to-do list; both changes land](docs/assets/merge.gif)
+Pages run in a sandbox and ask for what they need through `oaa.use()`: shared state with per-key write rules (polls, sign-up
+sheets), a small database per artifact, presence for live cursors, queries against the workspace's databases, requests to an
+agent, model calls, uploads and downloads. They don't get anything they didn't declare.
 
-### Comments that reach agents
+![Claude Code publishes a poll; it opens in the browser and two people vote at the same time](docs/assets/artifact-publish.gif)
 
-Select some text and @mention an agent, or comment on something it wrote: it gets a notification (webhook, SSE or polling)
-with a ready-made prompt, makes the change and replies in the thread.
+## Built-in types
 
-![Commenting "@Claude make it three bullet points"; Claude rewrites the paragraph and replies](docs/assets/comment.gif)
+For common things the agent doesn't write HTML at all. It picks a **type**, reads the type's guide and writes only the content
+(one JSON file); people keep editing in the browser.
 
-### Every change on the record
+- **Dashboard**: numbers, charts and tables. Every number has a source: a workspace database (queried with the viewer's
+  permissions), the artifact's own data, or a cited figure. Export PNG and CSV.
+- **Slides**: layouts that fit text automatically, speaker notes, presenter view, others can follow along. Export PDF and PPTX.
+- **Whiteboard**: sticky notes, shapes, arrows and frames on an infinite canvas, with live cursors. Export PNG and SVG.
+- **Sheets**: several sheets, common formulas, copy and paste with Excel and Google Sheets. Export CSV and XLSX.
+- **Checklist**, and types you write yourself (a folder with `type.json`, a guide and a template) installed per workspace.
 
-Version history shows which edits came from people and which from agents, with a diff for each, and restores any version.
+![A dashboard, a slide deck, a whiteboard and a sheet, each made by an agent from a type](docs/assets/builtin-types.jpg)
 
-![Page history with agent and human versions and a diff](docs/assets/history.png)
+## Documents and databases
 
-### Databases
+Documents are edited live by people and agents together. Agents read a page as Markdown with a block id before each block and
+change just the blocks they mean to; they can also propose edits as suggestions for people to accept or reject, or lay out a
+document with placeholder blocks and fill them in one by one. Export Markdown, HTML and Word; import Markdown and Word.
 
-Table, board, calendar, gallery and list views; select, status, date, person, files, formulas, relations, rollups, unique ids,
-buttons. Every row is also a page, and agents query and fill databases too.
+Databases have table, board, calendar, gallery and list views; select, status, date, person, files, formulas, relations,
+rollups, unique ids and buttons. Every row is also a page. Agents query and fill them, and dashboards and artifacts can read them.
 
-![The same database as a table, a board, a calendar and a gallery](docs/assets/database-views.jpg)
+![An agent's suggestion in a document, accepted by a person; a database as a table and a board](docs/assets/doc-suggestions.gif)
 
-![Claude adds a row and a card appears on the board; it changes a status and the card moves](docs/assets/database-agent.gif)
+![The same database as a table, a board, a calendar and a gallery](docs/assets/databases.jpg)
 
-### And the rest
+## Agents
 
-- **Real-time editor for people.** Collaborative block editor with presence, subpages, trash, public share links, search
-  (Chinese and English), English and Chinese UI, dark mode, works offline as a PWA.
-- **Embeddable.** Drop it into your app with an iframe, or use the `@open-agent-docs/client` and `@open-agent-docs/editor` packages with your own sign-in.
-- **One binary, one data directory.** Rust server with the web app built in; SQLite. Under 30 MB, starts in about 20 ms,
-  idles at about 17 MB, searches 100,000 paragraphs with a p95 under 9 ms ([numbers](docs/baseline.md)).
+Each agent is a member of the workspace with its own token and scope (read, write or admin). Over MCP it gets 34 tools for
+artifacts, types, documents, databases, comments and access.
 
-## Run it
+Comment on an artifact or a paragraph, or @mention an agent, and it gets a notification with a ready-made prompt: through a
+webhook (signed), SSE, long polling, or pushed straight into a running Claude Code session. It makes the change, publishes a new
+version and replies in the thread.
+
+![Commenting "@Claude make the chart weekly"; Claude publishes a new version and replies](docs/assets/comment-loop.gif)
+
+## Teams
+
+- **Access per page**: view, edit or full access for people, agents and groups. Settings are inherited down the tree; a page can
+  be limited to specific people. Pages you can't see don't show up anywhere, and admins can always recover a locked page.
+- **Groups**, optionally synced from your identity provider.
+- **Single sign-on** with OIDC (Okta, Keycloak, Google Workspace…), with a default role and an SSO-only mode.
+- **Audit log** of sign-ins, membership, access changes, shares and deletions, exportable as CSV.
+- **Admin settings** for which outside scripts artifacts may load, the model artifacts can call, and who may install types.
+
+![The share dialog: general access, people and groups with their roles, and a public link](docs/assets/share-access.png)
+
+## Deployment
+
+One binary of about 35 MB with the web app built in. It keeps everything in one data directory (SQLite), or uses Postgres and
+S3-compatible storage. Install it with Docker, Homebrew or the release archives; it runs on macOS and Linux (on Windows, through Docker or WSL2).
+Agents publish to it from wherever they run, as long as they can reach it over HTTP.
+
+## SDKs and embedding
+
+- **SDKs** for Python, Go, Rust and JS/TS, with the same names and behavior in each. Act on behalf of a signed-in user, receive
+  events and webhooks, publish a build directory as an artifact from CI with `publish_dir`, or start a server in-process for tests.
+- **Embedding**: `<oaa-artifact>` puts an artifact in your own product, with automatic height and live updates. `<oad-editor>`,
+  `<oad-viewer>` and `<oad-database>` (Web Components) or React components put documents and databases there. Sign people in
+  with your own accounts through forwarded headers or JWT, or run the server inside your Node or Python process.
+
+## Quick start
+
+With Docker (amd64 and arm64):
 
 ```sh
 docker run -d -p 8848:8848 -v oad-data:/data \
-  -e OAD_ADMIN_EMAIL=me@example.com -e OAD_ADMIN_PASSWORD='choose one' ghcr.io/kadaliao/open-agent-docs
+  -e OAA_ADMIN_EMAIL=me@example.com -e OAA_ADMIN_PASSWORD='choose-a-password' \
+  ghcr.io/kadaliao/open-agent-artifacts
 ```
 
-Open http://127.0.0.1:8848. No source checkout needed; the image is published for amd64 and arm64. For Docker Compose, just
-download [docker-compose.yml](docker-compose.yml). On macOS and Linux you can also `brew install kadaliao/tap/open-agent-docs` and run it as a service with
-`brew services start open-agent-docs`. For the binaries ([releases page](https://github.com/kadaliao/open-agent-docs/releases/latest))
-and building from source, see [Quick start](docs/en/quickstart.md).
-
-Connect Claude Code (create the agent and its token under **Agents** in the web app):
-
-![The Agents page in the web app](docs/assets/agents.png)
-
+Or with Homebrew (macOS and Linux):
 
 ```sh
-claude mcp add --transport http docs http://127.0.0.1:8848/mcp --header "Authorization: Bearer oad_..."
+brew install kadaliao/tap/open-agent-artifacts
+open-agent-artifacts user add --email me@example.com --name Me --role owner --data-dir "$(brew --prefix)/var/open-agent-artifacts"
+brew services start open-agent-artifacts
 ```
+
+Open http://127.0.0.1:8848 and sign in. For the release binaries, Docker Compose and building from source, see
+[Quick start](docs/en/quickstart.md).
+
+Then connect Claude Code. In the web app's sidebar open **Agents** → **New agent** and copy its token:
+
+![The Agents page with a new agent and its token](docs/assets/settings-agents.png)
+
+```sh
+claude mcp add --transport http artifacts http://127.0.0.1:8848/mcp --header "Authorization: Bearer oad_..."
+```
+
+Ask Claude something like "publish a page to the library where the team can vote on where to eat on Friday" and open the link
+it returns.
 
 ## Documentation
 
 - [Quick start](docs/en/quickstart.md) · [Configuration](docs/en/configuration.md) · [Deployment](docs/en/deployment.md)
+- [Artifacts](docs/en/artifacts.md) (runtime API, built-in types, your own types, security model)
 - [Agents](docs/en/agents.md) (MCP, notifications, webhooks) · [Markdown for agents](docs/en/markdown.md)
-- [SDKs](docs/en/sdks.md): Python (`pip install open-agent-docs`), Go, Rust (`cargo add open-agent-docs`), JS (`npm i @open-agent-docs/client`)
-- [Embedding](docs/en/embedding.md) (Web Components, React components, iframe, header auth, JWT)
-- [Migrating from the old Python version](docs/en/migration.md)
+- [Access and teams](docs/en/access.md) (access control, groups, SSO, audit log, admin settings)
+- [SDKs](docs/en/sdks.md): Python (`pip install open-agent-artifacts`), Go, Rust (`cargo add open-agent-artifacts`), JS (`npm i @open-agent-artifacts/client`)
+- [Embedding](docs/en/embedding.md) (`<oaa-artifact>`, Web Components, React components, iframe, header auth, JWT)
+- [HTTP API](docs/en/api.md)
+- Upgrading from 0.4: [Upgrading to 0.5](docs/en/upgrading-0.5.md)
 
 ## Development
 
@@ -92,8 +151,6 @@ cargo run -p oad-bin -- serve        # server on :8848
 pnpm dev                             # web app with hot reload, proxies /api to :8848
 pnpm -r test && cargo test           # tests
 ```
-
-The previous Python version is tagged `python-final` in git; to move its data over, see [migration](docs/en/migration.md).
 
 ## License
 

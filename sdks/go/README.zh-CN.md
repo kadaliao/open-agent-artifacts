@@ -1,21 +1,21 @@
-# Open Agent Docs Go SDK
+[English](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/go/README.md) | 简体中文
 
-[English](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/go/README.md) | 简体中文
+# Open Agent Artifacts Go SDK
 
-Open Agent Docs 的 Go 客户端。只用标准库，Go 1.23 起。
+[Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts)（团队和 AI Agent 共用的作品库）的 Go 客户端。只用标准库，Go 1.23 起。
 
 ```sh
-go get github.com/kadaliao/open-agent-docs/sdks/go
+go get github.com/kadaliao/open-agent-artifacts/sdks/go
 ```
 
 ```go
-import oad "github.com/kadaliao/open-agent-docs/sdks/go"
+import oad "github.com/kadaliao/open-agent-artifacts/sdks/go"
 
 client := oad.NewClient(
 	oad.WithBaseURL("https://docs.example.com"),
-	oad.WithToken(os.Getenv("OAD_TOKEN")), // Agent token（oad_…）、会话令牌或 JWT
+	oad.WithToken(os.Getenv("OAA_TOKEN")), // Agent token（oad_…）、会话令牌或 JWT
 )
-// oad.NewClient() 读环境变量 OAD_BASE_URL、OAD_TOKEN
+// oad.NewClient() 读环境变量 OAA_BASE_URL、OAA_TOKEN
 
 ws, err := client.DefaultWorkspace(ctx) // /me 里第一个工作区
 page, err := client.Pages.Create(ctx, ws, oad.PagesCreateParams{
@@ -26,12 +26,12 @@ content, err := client.Pages.Content.Get(ctx, page.ID, oad.PagesContentGetParams
 fmt.Println(content.Markdown.Value())
 ```
 
-完整的例子在 [`examples/`](https://github.com/kadaliao/open-agent-docs/tree/main/sdks/go/examples)：`basic`（建页面写 Markdown）、`embed-host`（宿主登录后签 JWT、返回 iframe 地址）、`webhook`（收 Agent 的 webhook）。
+完整的例子在 [`examples/`](https://github.com/kadaliao/open-agent-artifacts/tree/main/sdks/go/examples)：`basic`（建页面写 Markdown）、`embed-host`（宿主登录后签 JWT、返回 iframe 地址）、`webhook`（收 Agent 的 webhook）。
 godoc 里每个主要功能都有 `Example`。
 
 ## 名字
 
-接口的名字按 [`sdks/operations.json`](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/operations.json)：点路径 `pages.versions.list` 是 `client.Pages.Versions.List(ctx, …)`，只有一段的（`search`）挂在客户端上：`client.Search(ctx, ws, …)`。
+接口的名字按 [`sdks/operations.json`](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/operations.json)：点路径 `pages.versions.list` 是 `client.Pages.Versions.List(ctx, …)`，只有一段的（`search`）挂在客户端上：`client.Search(ctx, ws, …)`。
 缩写按 Go 的习惯：`ID`、`URL`、`CSV`、`HTML`（`Databases.ImportCSV`、`Files.DownloadNamed`）。模型和 openapi.json 里同名（`oad.Page`、`oad.CreatePage`）。
 
 - 路径参数是位置参数；查询参数和请求体字段放进最后一个参数 `XxxParams`（名字是点路径拼起来：`PagesVersionsListParams`）。全是可选的可以传零值 `oad.XxxParams{}`；没有参数的接口没有这个参数。
@@ -93,10 +93,10 @@ if errors.As(err, &ae) {
 
 | 选项 | 默认 | 说明 |
 | --- | --- | --- |
-| `WithBaseURL` | `OAD_BASE_URL`，再没有是 `http://127.0.0.1:8848` | `/api/v1` 由 SDK 拼 |
-| `WithToken` | `OAD_TOKEN` | 带成 `Authorization: Bearer` |
-| `WithHeaderSecret` | | `OAD_AUTH=header` 的服务器，配合 `WithUser` |
-| `WithJWTSecret`、`WithJWTIssuer`、`WithJWTAudience`、`WithJWTTTL` | ttl 1 小时 | `OAD_AUTH=jwt` 的服务器，配合 `WithUser` |
+| `WithBaseURL` | `OAA_BASE_URL`，再没有是 `http://127.0.0.1:8848` | `/api/v1` 由 SDK 拼 |
+| `WithToken` | `OAA_TOKEN` | 带成 `Authorization: Bearer` |
+| `WithHeaderSecret` | | `OAA_AUTH=header` 的服务器，配合 `WithUser` |
+| `WithJWTSecret`、`WithJWTIssuer`、`WithJWTAudience`、`WithJWTTTL` | ttl 1 小时 | `OAA_AUTH=jwt` 的服务器，配合 `WithUser` |
 | `WithTimeout` | 60 秒 | 单个请求；事件流和下载只管到收到响应头 |
 | `WithMaxRetries` | 2 | 见下 |
 | `WithLocale` | | `zh` / `en`：服务器错误信息的语言 |
@@ -107,7 +107,7 @@ if errors.As(err, &ae) {
 有 `Retry-After` 照它等（最多 60 秒），没有就 0.5 秒 × 2^n（最多 8 秒）加 0–25% 的随机。POST、PATCH 遇到 5xx 不重试（可能已经生效了）。
 上传的 `io.Reader` 能 `Seek` 的才会重发，不能的不重试。
 
-gzip 由 Go 的 HTTP 库自动处理（不声明 br：标准库解不了）。每个请求带 `User-Agent: open-agent-docs-go/<版本>`。
+gzip 由 Go 的 HTTP 库自动处理（不声明 br：标准库解不了）。每个请求带 `User-Agent: open-agent-artifacts-go/<版本>`。
 
 ## 翻页
 
@@ -216,7 +216,7 @@ src := oad.EmbedURL("https://docs.example.com", pageID, oad.EmbedOptions{Theme: 
 ```
 
 token 放在 `#` 后面：不进服务器日志、不进 Referer。`SignJWT` 只做 HS256（claims：`sub`、`name`、`email`、`workspaces`、`iat`、`exp`、`iss`、`aud`）；
-要 RS256 / ES256 的用自己的 JWT 库签同样的 claims，服务器配 `OAD_JWT_JWKS_URL`。跨域 iframe 的换 token 流程见 [`docs/zh/embedding.md`](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/embedding.md) 和 `examples/embed-host`。
+要 RS256 / ES256 的用自己的 JWT 库签同样的 claims，服务器配 `OAA_JWT_JWKS_URL`。跨域 iframe 的换 token 流程见 [`docs/zh/embedding.md`](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/embedding.md) 和 `examples/embed-host`。
 
 ## Webhook
 
@@ -240,9 +240,9 @@ defer srv.Close()
 client := oad.NewClient(oad.WithBaseURL(srv.URL), oad.WithHeaderSecret("dev"))
 ```
 
-- 二进制从哪来：`StartOptions.Binary` → 环境变量 `OAD_BINARY` → 缓存（`os.UserCacheDir()/open-agent-docs/v<版本>/`）→ 从 GitHub release 下载 tar.gz，用同一个 release 的 `SHA256SUMS` 校验。
-  支持 macOS 11+（arm64、x86_64）、Linux（x86_64、arm64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+）；更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/quickstart.md#系统要求)。默认下载和 SDK 同版本（`oad.Version`）的。
-- `Env` 里的键转成 `OAD_<键大写>`（`"public_url"` → `OAD_PUBLIC_URL`）。`Port` 不给时挑一个空端口。
+- 二进制从哪来：`StartOptions.Binary` → 环境变量 `OAA_BINARY` → 缓存（`os.UserCacheDir()/open-agent-artifacts/v<版本>/`）→ 从 GitHub release 下载 tar.gz，用同一个 release 的 `SHA256SUMS` 校验。
+  支持 macOS 11+（arm64、x86_64）、Linux（x86_64、arm64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+）；更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)。默认下载和 SDK 同版本（`oad.Version`）的。
+- `Env` 里的键转成 `OAA_<键大写>`（`"public_url"` → `OAA_PUBLIC_URL`）。`Port` 不给时挑一个空端口。
 - 等 `GET /api/v1/auth/config` 回 200（最多 30 秒）；没起来就退出了，错误里带它 stderr 的末尾。
 - `Close()`：SIGTERM，等它把页面存好；10 秒内没退出再强制结束。
 
@@ -252,7 +252,7 @@ client := oad.NewClient(oad.WithBaseURL(srv.URL), oad.WithHeaderSecret("dev"))
 cd sdks/go
 go generate ./...   # openapi.json / operations.json 改了以后重新生成 zz_generated_*.go（生成的代码要提交）
 go test ./...       # 单元测试；TestGeneratedUpToDate 检查生成结果是最新的
-OAD_BINARY=../../target/debug/open-agent-docs go test ./... -run Conformance   # 统一测试的场景 S1–S19
+OAA_BINARY=../../target/debug/open-agent-artifacts go test ./... -run Conformance   # 统一测试的场景 S1–S19
 ```
 
 生成器在 `internal/codegen`，手写的运行时（客户端、重试、事件流、webhook、启动）和生成的代码分开放。

@@ -186,8 +186,6 @@
 
 ## 9. 实现时的调整
 
-（开发中填）
-
 ### R
 
 **环境变量（§2）**
@@ -256,3 +254,50 @@
 | 环境变量兼容 | `cargo test -p oad-bin --test env_compat`；另外手动用 Postgres（`OAD_DATABASE_URL` / `OAA_DATABASE_URL` 指两个 schema） | 只设旧名字、只设新名字：能登录，表建在指定的 schema 里，数据目录里没有 oad.db；新旧都设、值不同：用的是新名字的库和密码，日志里四行“都设了”，没有值 |
 | 打包空跑 | 7 个 npm 包 `npm pack --dry-run`；`uv build sdks/python`、`maturin sdist` + `twine check`；`cargo publish --dry-run -p open-agent-artifacts`；actionlint 三个 workflow | 都过（crates.io 空跑有一条 `pin-project-lite` 被撤回的警告，原来就有） |
 | 体积 | `cargo build --release -p oad-bin` | 36,542,352 字节，M5 参考 36,442,944，多 99,408 字节（0.095 MiB）。参考是 11:02 编的，那时 M5 安全修复第二轮还没合进来，这个差值里也有它 |
+
+### W-docs
+
+**做了什么**
+
+- 根目录 `README.md`（英文）、`README.zh-CN.md`：按 §4 重写。开头一句话、对比表（表下注明“2026 年 12 月的情况”）、七节依次讲、快速开始（Docker、Homebrew、接 Claude Code）。
+  旧 README 里的 `docs/baseline.md` 性能数字没再引用（那是改写前测的），只写了二进制约 35 MB（M5 的正式版 36,178,224 字节）。
+- 截图没拍：README 引用新文件名，`docs/assets/SHOTS.md` 写了每张图的场景、数据、亮暗、尺寸、用在哪一节，以及不再引用的 16 张旧图。
+  **和 §4 不一样**：旧图先不删（用户这次的要求），等新图拍好再删。
+- `docs/zh|en/*.md`：全部换名字。新加 `access.md`（访问控制、组、SSO、审计、管理员设置）、`upgrading-0.5.md`；
+  `artifacts.md` 补 `content` 能力、`lang`、内置类型一节、`OAA_TYPES_DIR` 每秒自动重载、安装权限（`types_install` / `can_install`）、登录用户的票据每次复查、按工作区的 CSP；
+  `agents.md` 补作品、类型、访问控制的工具（一共 34 个）和 Agent 的权限封顶；`embedding.md` 补 `<oaa-artifact>`，删了“还没发布到 npm”；`sdks.md` 补 `publish_dir`。
+- `configuration.md`：开头加“旧名字继续认”；变量对照代码核过（`crates/oad-bin`、`oad-core`、`oad-server`），补了 `OAA_AUDIT_DAYS`、channel 子命令的 `OAA_URL` / `OAA_TOKEN`；只在测试里用的单独一节，不改名。
+- `docs/releases/0.5.0.md`：先英文后中文，格式照 v0.4.1。
+- 各包、SDK、示例的 README：头一行语言切换（中英两版都是），链接都是新仓库的绝对地址，版本号到 0.5（Rust `"0.5"`、elements 的 CDN `@0.5.0`）。
+- `crates/oad-mcp/src/guide/pages.{zh,en}.md`：加了一句“CSP 白名单是默认的，管理员可以改”。别的指南、`types/*/SKILL.md` 里没有产品名。
+- `scripts/check-md-links.mjs`：查所有 md 的相对链接和锚点（GitHub 的锚点规则），新仓库的 `blob/main`、`tree/main`、`raw.githubusercontent.com` 地址映射到本地文件；
+  `SHOTS.md` 里列着、还没拍的图（连同 `-zh` 版）只提示不算错，`--strict` 时算错。
+
+**和约定不一样、或者约定没写到的地方**
+
+1. **迁移号到 013，不是 012**：M5 的安全修复加了 013（文件归属）。升级说明写的是“迁移 007 到 013”（0.4.1 停在 006）。
+2. **升级说明写的是“从 0.4 升级”**（§4 写的 0.3.x）：最新的正式版是 0.4.1；文中说了从 0.3 或更早升上来步骤一样。
+3. **SDK、channel、迁移脚本的环境变量也写成了新名字**：SDK 的 `OAA_BASE_URL`、`OAA_TOKEN`、`OAA_BINARY`，channel 的 `OAA_URL`、`OAA_TOKEN`，`scripts/migrate-legacy` 的 `OAA_URL`、`OAA_TOKEN`。
+   §2 只说了 `configuration.md` 里的变量。**R 要让这些也先认 `OAA_` 再认 `OAD_`**；没做的话合并时把这几处文档改回 `OAD_`。
+4. `OAD_UNFURL_SKIP` 算只在测试里用的，没改名（和 `OAD_TEST_*` 放在一起）。
+5. **假定 R 做了的**：Rust SDK 的目录改成 `sdks/rust/open-agent-artifacts/`（不改的话 `sdks/rust/README*.md` 里 4 个示例链接是坏的，链接检查现在就报这 4 个）；
+   Python 服务器的模块名 `open_agent_artifacts_server`；Homebrew 的数据目录 `var/open-agent-artifacts`、日志 `var/log/open-agent-artifacts.log`；MCP 报给客户端的名字 `open-agent-artifacts`。
+6. Docker 的数据卷 `oad-data`、容器名 `oad`、systemd 例子里的数据目录 `/var/lib/oad` 都没改：老用户照着升级不会换到一个空卷上。
+7. 文档里 MCP 例子的服务器名从 `docs` 改成了 `artifacts`（`claude mcp add … artifacts …`），channel 的从 `docs-channel` 改成 `artifacts-channel`。这是用户自己起的名字，老配置不受影响。
+8. `examples/*/README.md` 原来只有中文，还是只有中文，只把相对链接改成了绝对地址。
+9. 链接检查算锚点时，标题里行内代码的字照算（`` ## Artifacts: `<oaa-artifact>` `` → `#artifacts-oaa-artifact`），代码外的 HTML 标签去掉，和 GitHub 一致。
+
+**验证**
+
+- `node scripts/check-md-links.mjs`：只剩上面第 5 条的 4 个（等 R 改目录）；还没拍的图 16 张（中英各 8）。
+- 旧名字：`git grep -nE 'open-agent-docs|Open Agent Docs|open_agent_docs|@open-agent-docs/' -- '*.md'` 剩下的都在：
+  升级说明、发布说明；历史文件（`docs/baseline.md`、`docs/phase*-contract.md`、`docs/rewrite-plan.md`、`docs/m*-contract.md`、`docs/pivot-plan.md`、`docs/sdk-contract.md`）；
+  `docs/{zh,en}/migration.md`（最早的 Python 版的命令和数据目录 `uv run open-agent-docs`、`~/.open-agent-docs`，是真实路径，不能改）。
+  R 的 `check-names.mjs` 白名单要放进 `docs/*/upgrading-0.5.md`、`docs/releases/`、`docs/*/migration.md`、`docs/baseline.md`、`docs/phase*-contract.md`、`docs/rewrite-plan.md`。
+- 每个命令、环境变量、接口、包名都对着代码或 M1–M5 约定核过；两个 README 按第一次来的人读了一遍，命令能直接复制。
+
+**留给别的路**
+
+- R：上面第 3、5 条；`types/checklist/style.css` 的注释里还写着 Open Agent Docs（不是 md，归 R）；`docker-compose.yml` 里的 `OAD_*` 和镜像名。
+- 截图和动图：照 `SHOTS.md` 拍，拍好后删旧图、把 `check-md-links.mjs --strict` 加进 CI。
+- 发布：`gh release edit v0.5.0 --notes-file docs/releases/0.5.0.md`。

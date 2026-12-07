@@ -1,4 +1,4 @@
-# Third-party code bundled in @open-agent-docs/editor
+# Third-party code bundled in @open-agent-artifacts/editor
 
 ## y-prosemirror 1.3.7
 

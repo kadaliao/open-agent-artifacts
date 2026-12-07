@@ -4,7 +4,7 @@
 
 The full reference is OpenAPI 3.1: `GET /api/v1/openapi.json` on a running server (no sign-in needed), with a copy in the repo at
 [docs/openapi.json](../openapi.json) (generated from the code; a test keeps it in sync). Generate a client from it with
-`npx openapi-typescript docs/openapi.json -o api.d.ts`, or use `@open-agent-docs/client` (generated the same way). Swagger UI, Scalar, Redocly and similar tools can display it.
+`npx openapi-typescript docs/openapi.json -o api.d.ts`, or use `@open-agent-artifacts/client` (generated the same way). Swagger UI, Scalar, Redocly and similar tools can display it.
 
 ## Basics
 
@@ -18,7 +18,7 @@ The full reference is OpenAPI 3.1: `GET /api/v1/openapi.json` on a running serve
   `?format=html` returns read-only HTML `{ html, version, assets_expire_at }` (wrapped in `<div class="oad-content">`, whitelisted tags only, styled by
   `GET /embed/content.css`; see [Embedding](embedding.md#read-only-html)): images and files the caller can see are [signed URLs](#signed-file-urls),
   and `assets_expire_at` is when those signatures expire (ms; `null` when there are none). Writing (`PUT`) takes Markdown or the document tree.
-- **Cross-origin**: pages on another domain calling the API directly need their origin in `OAD_ALLOWED_ORIGINS` (`/api/v1` sends CORS headers
+- **Cross-origin**: pages on another domain calling the API directly need their origin in `OAA_ALLOWED_ORIGINS` (`/api/v1` sends CORS headers
   only to those; see [Configuration](configuration.md#request-origin-host-and-origin)).
 - **First screen of a big page**: `GET /pages/{id}/content?limit=N` (any `format`) returns only the first N top-level blocks,
   plus `total` (how many there are).
@@ -31,8 +31,8 @@ Tried in this order (see [Configuration](configuration.md#sign-in) and [Embeddin
 | --- | --- |
 | Agent token | `Authorization: Bearer oad_…` (from the Agent settings; agents can also use MCP at `/mcp`) |
 | Session | The `oad_session` cookie after `POST /auth/login`, or `Authorization: Bearer <session token>` |
-| JWT (`OAD_AUTH=jwt`) | `Authorization: Bearer <jwt>`, `?token=<jwt>` or the `oad_token` cookie |
-| Header (`OAD_AUTH=header`) | The host forwards `X-OAD-Secret` and `X-OAD-User-Id` / `-Name` / `-Email` |
+| JWT (`OAA_AUTH=jwt`) | `Authorization: Bearer <jwt>`, `?token=<jwt>` or the `oad_token` cookie |
+| Header (`OAA_AUTH=header`) | The host forwards `X-OAD-Secret` and `X-OAD-User-Id` / `-Name` / `-Email` |
 
 WebSockets (`/api/v1/sync/{page}`) can't carry headers in browsers; use the cookie or `?token=`.
 
@@ -63,7 +63,7 @@ database history, trash, agent notifications, the inbox. Other lists (pages, mem
 
 ## Rate limits
 
-Each caller gets `OAD_RATE_LIMIT` requests per minute (default 1200, `0` = unlimited). A recognized sign-in (a valid session or token) is counted per
+Each caller gets `OAA_RATE_LIMIT` requests per minute (default 1200, `0` = unlimited). A recognized sign-in (a valid session or token) is counted per
 account, a file URL with a valid signature per file, and everything else (not signed in, an unknown token, a bad signature) per IP, so making up a
 new token for every request doesn't get you a fresh allowance. Every response carries:
 
@@ -118,14 +118,14 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/jso
   The returned `urls` match the request one to one and **only cover what the caller can see** (`null` for files in workspaces you're not in,
   missing files, or URLs that aren't this server's files); `expires_at` is the expiry (ms).
 - A signed URL is the original URL plus `?exp=<unix seconds>&sig=<base64url(HMAC-SHA256(key, "<file id or media hash>|<exp>"))>`. The signature
-  doesn't cover the thumbnail width `w` or the file name, so add `&w=320` yourself. Lifetime: `OAD_SIGNED_URL_TTL` (24 hours by default),
+  doesn't cover the thumbnail width `w` or the file name, so add `&w=320` yourself. Lifetime: `OAA_SIGNED_URL_TTL` (24 hours by default),
   rounded up to a step so URLs signed close together are identical (browser caches can reuse them).
 - With a valid signature the file is served without sign-in (browsers cache it until expiry); expired gives 403 `signature_expired`,
   wrong gives 403 `bad_signature` (still served if you're signed in and can see it).
 - Images and files in `GET /pages/{id}/content?format=html` are already signed; `assets_expire_at` is their expiry.
 
 > [!WARNING]
-> 1. **They expire**: signatures on image and file URLs in the `format=html` output expire after 24 hours by default (`OAD_SIGNED_URL_TTL`).
+> 1. **They expire**: signatures on image and file URLs in the `format=html` output expire after 24 hours by default (`OAA_SIGNED_URL_TTL`).
 >    If the host caches the HTML (knowledge-base front ends often do), don't cache it longer than that: fetch it again before it expires,
 >    or schedule a refresh from `assets_expire_at` in the response.
 > 2. **Whoever has it can open it**: anyone who gets this HTML (or a signed URL) can open its images and files without signing in until they
@@ -159,7 +159,7 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @report.docx \
 ```
 
 - `GET /pages/{id}/export?format=md|html|docx` (md by default) exports the original text (suggestions treated as rejected,
-  placeholders skipped), with this site's image, file and page URLs made absolute (`OAD_PUBLIC_URL`, or the request's host).
+  placeholders skipped), with this site's image, file and page URLs made absolute (`OAA_PUBLIC_URL`, or the request's host).
   `md` starts with `# Title`; `html` is a standalone file with inline styles; `docx` is generated on the server (headings,
   paragraphs, bold / italic / strikethrough / code / links, lists and to-dos, quotes, code blocks, tables, images, dividers), with
   images taken from storage (a link when unavailable) and embedded database views exported as tables (at most 1000 rows).

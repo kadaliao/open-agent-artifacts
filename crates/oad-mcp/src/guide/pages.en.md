@@ -31,7 +31,8 @@ artifact as described below.
   `<link rel="stylesheet" href="css/site.css">`, `fetch('data.json')`, `<img src="img/logo.png">`. Don't use paths starting with `/`.
 - What can be loaded from outside (CSP allow-list): scripts, styles and fonts from `https://cdnjs.cloudflare.com`,
   `https://cdn.jsdelivr.net`, `https://unpkg.com`, `https://cdn.tailwindcss.com`; fonts also from Google Fonts
-  (`fonts.googleapis.com`, `fonts.gstatic.com`). Libraries hosted anywhere else: download them and publish them as the
+  (`fonts.googleapis.com`, `fonts.gstatic.com`). That is the default list; server and workspace admins can change it, so when
+  in doubt, bundle the library. Libraries hosted anywhere else: download them and publish them as the
   artifact's own files. Images, audio and video must be the artifact's own files, or `data:` / `blob:` URLs.
 - `fetch` / `XMLHttpRequest` / `WebSocket` can only reach the artifact's own files: no external APIs and no APIs of this
   site. Data the page needs: publish it as `data.json`, or use the `state` capability (shared state).
