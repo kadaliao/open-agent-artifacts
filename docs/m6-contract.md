@@ -107,7 +107,10 @@
     - 编辑者把页面移到访问范围不同的地方，要“完全控制”；
     - OIDC 没配允许域名时，按邮箱登进已有账号要设 `OAA_OIDC_TRUST_EMAIL=1`；
     - 反向代理后面要设 `OAA_TRUSTED_PROXIES`，否则审计和限流记到的是代理的地址，`X-Forwarded-Host` 也不再被信任（没设 `OAA_PUBLIC_URL` 时导出的链接会用对端地址）；
-    - `header` 认证模式下限流按用户算，不再整个宿主共用一份。
+    - `header` 认证模式下限流按用户算，不再整个宿主共用一份；
+    - 升级后第一次启动会给已有文件找归属（只认上传者建过、编辑过的节点），做完才接请求。找不到的文件只有上传者和管理员能读：管理员用 `open-agent-artifacts file unowned` 列出来，用 `file claim <文件> <节点>` 归过去；
+    - 带 `?page_id=` 上传要能编辑这个节点；
+    - 自己实现 `Storage` 的（嵌入 `oad-core` 的人）要补 `backfill_file_homes`、`set_file_home`、`unowned_files` 三个方法。
 - **0.5.0 发布说明**：中英两份，放 `docs/releases/0.5.0.md`（发布时用 `gh release edit --notes-file`）。
 - **各包的 README**：都改。英文为主，头一行 `English | [简体中文](绝对地址)`，里面的链接都写成新仓库的绝对地址（npm、PyPI 不认相对链接）。
 - **链接**：全部指向新仓库名。
