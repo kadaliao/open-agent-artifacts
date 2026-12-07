@@ -225,7 +225,6 @@ jobs:
       contents: read
       actions: read
       id-token: write
-    secrets: inherit
 
   # crates.io 的 trusted publishing：用 OIDC 换一个临时 token（job 结束时作废），不用存密钥
   crates:
