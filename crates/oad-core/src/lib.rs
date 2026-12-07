@@ -638,9 +638,12 @@ impl Core {
                     .await
                     .map_err(conceal)?;
                 ix.note(&moved.id, moved.parent_id.as_deref());
+                // 看得到它的人收到 page.moved（按节点过滤），侧栏跟着变
                 self.events.page(EventKind::Moved, moved);
             }
-            self.access.bump(&page.workspace_id, true);
+            // 挪走的节点自己有设置，谁能看到、谁能改都不变：只让索引换代，不加 epoch、不给 SSE 发 resync（第二轮）。
+            // 以前发 resync，所有订阅者都收得到，删的人就知道了“这个节点下面有我看不到的东西”
+            self.access.bump(&page.workspace_id, false);
         }
         let gone = self.storage.delete_page(id).await?;
         self.storage

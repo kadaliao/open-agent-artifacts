@@ -170,14 +170,17 @@ impl Core {
                         .await
                         .map_err(crate::conceal)?;
                 } else {
-                    self.storage
+                    let moved = self
+                        .storage
                         .move_page(&h.id, None, Placement::Last)
                         .await
                         .map_err(crate::conceal)?;
+                    self.events.page(EventKind::Moved, moved);
                 }
                 ix.note(&h.id, None);
             }
-            self.access.bump(&p.workspace_id, true);
+            // 访问不变：只换代，不发 resync（同删除，第二轮）
+            self.access.bump(&p.workspace_id, false);
         }
         self.purge(&p).await?;
         if p.kind != "row" {
