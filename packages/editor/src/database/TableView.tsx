@@ -209,7 +209,7 @@ export function TableView({ view, result, onView, maxHeight }: Props) {
     e.clipboardData?.setData('text/plain', lines.join('\n'))
     e.preventDefault()
     const n = (range.r1 - range.r0 + 1) * (range.c1 - range.c0 + 1)
-    setToast(t('copyCells', { n }))
+    setToast(t(n === 1 ? 'copyCellsOne' : 'copyCells', { n }))
     setTimeout(() => setToast(null), 1400)
   }
   const paste = (e: ClipboardEvent) => {
@@ -245,7 +245,7 @@ export function TableView({ view, result, onView, maxHeight }: Props) {
     }
     store.setCells(ops)
     if (bad) {
-      setToast(t('pasteSkipped', { n: bad }))
+      setToast(t(bad === 1 ? 'pasteSkippedOne' : 'pasteSkipped', { n: bad }))
       setTimeout(() => setToast(null), 2400)
     }
   }
@@ -488,7 +488,7 @@ export function TableView({ view, result, onView, maxHeight }: Props) {
           <div className="oad-db-tfoot" style={{ width: totalW }}>
             {cols[0] && (
               <div className="oad-db-tf oad-is-sticky" style={{ width: titleW }}>
-                <span className="oad-db-tf-count">{t('rows', { n: result.ids.length })}</span>
+                <span className="oad-db-tf-count">{t(result.ids.length === 1 ? 'rowsOne' : 'rows', { n: result.ids.length })}</span>
               </div>
             )}
             <div style={{ width: leftPad, flex: 'none' }} />

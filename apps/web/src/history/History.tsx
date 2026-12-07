@@ -21,7 +21,7 @@ function Avatars({ people }: { people?: Person[] }) {
           {p.kind === 'agent' ? '✦' : initials(p.name)}
         </span>
       ))}
-      <span className="hist-names">{people.map((p) => p.name).join('、')}</span>
+      <span className="hist-names">{people.map((p) => p.name).join(t('listSep'))}</span>
     </span>
   )
 }
@@ -270,7 +270,7 @@ function DiffRow({ b }: { b: DiffBlock }) {
       {b.op !== 'same' && (
         <span className="hd-tag">
           {b.op === 'added' ? t('diffAdded') : b.op === 'removed' ? t('diffRemoved') : t('diffChanged')}
-          {b.by?.length ? ' · ' + t('diffBy', { name: b.by.map((p) => p.name).join('、') }) : ''}
+          {b.by?.length ? ' · ' + t('diffBy', { name: b.by.map((p) => p.name).join(t('listSep')) }) : ''}
         </span>
       )}
       {lines ? (

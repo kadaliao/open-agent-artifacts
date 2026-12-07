@@ -408,7 +408,7 @@ function WorkspaceSettings({ store, me, onMe, isAdmin }: { store: PageStore; me:
                   <code className="set-invite-url">{url.replace(/^https?:\/\//, '')}</code>
                   <span className="muted">
                     {inv.expires_at ? t('expiresAt', { when: new Date(inv.expires_at).toLocaleDateString() }) : t('expiresNever')}
-                    {inv.uses ? ' · ' + t('inviteUses', { n: inv.uses }) : ''}
+                    {inv.uses ? ' · ' + (inv.uses === 1 ? t('inviteUsesOne') : t('inviteUses', { n: inv.uses })) : ''}
                   </span>
                   <button className="btn btn-sm" onClick={() => copyText(url).then(() => invFlash(true, t('copied')))}>
                     {t('copy')}

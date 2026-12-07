@@ -118,7 +118,7 @@ export default function TypesSettings({ store, isAdmin }: { store: PageStore; is
       load()
     } catch (e) {
       const err = e as TypeApiError
-      if (err instanceof ApiError && err.code === 'type_in_use') flash(false, err.count != null ? t('typesInUse', { name, n: err.count }) : t('typesInUseSome', { name }))
+      if (err instanceof ApiError && err.code === 'type_in_use') flash(false, err.count != null ? t(err.count === 1 ? 'typesInUseOne' : 'typesInUse', { name, n: err.count }) : t('typesInUseSome', { name }))
       else flash(false, t('typesFailed', { msg: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(null)

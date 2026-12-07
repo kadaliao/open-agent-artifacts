@@ -85,15 +85,21 @@ export default function AgentsPage({ store, canManage }: { store: PageStore; can
                       {a.about && <div className="agent-about">{a.about}</div>}
                       <div className="agent-meta">
                         <span>
-                          {t('lastUsed')}：{a.last_used_at ? ago(a.last_used_at) : t('never')}
+                          {t('lastUsed')}
+                          {t('colon')}
+                          {a.last_used_at ? ago(a.last_used_at) : t('never')}
                         </span>
                         {pending !== undefined && (
                           <span className={pending > 0 ? 'is-warn' : ''}>
-                            {t('pending')}：{pending}
+                            {t('pending')}
+                            {t('colon')}
+                            {pending}
                           </span>
                         )}
                         <span className={a.webhook_error ? 'is-bad' : ''} title={a.webhook_error ?? a.webhook ?? undefined}>
-                          {t('webhook')}：{!a.webhook ? t('webhookNone') : a.webhook_error ? `${t('webhookError')}（${a.webhook_error}）` : t('webhookOk')}
+                          {t('webhook')}
+                          {t('colon')}
+                          {!a.webhook ? t('webhookNone') : a.webhook_error ? t('withDetail', { text: t('webhookError'), detail: a.webhook_error }) : t('webhookOk')}
                         </span>
                       </div>
                     </div>

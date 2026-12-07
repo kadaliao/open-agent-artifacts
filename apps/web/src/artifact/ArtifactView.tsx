@@ -396,7 +396,7 @@ export default function ArtifactView({ pageId, me, store, canWrite, sidebarColla
       {pop?.kind === 'errors' && (
         <Popover anchor={pop.at} onClose={closePop} label={t('artErrors')} className="art-errors-pop" align="right">
           <div className="art-pop-head">
-            <b>{t('artErrorsCount', { n: errors.length })}</b>
+            <b>{t(errors.length === 1 ? 'artErrorsCountOne' : 'artErrorsCount', { n: errors.length })}</b>
             <span className="muted">{t('artErrorsHint')}</span>
           </div>
           <ol className="art-errors-list">
@@ -548,7 +548,7 @@ function VersionsPop({ anchor, artifact, viewing, onPick, onClose }: { anchor: D
           {v.seq === viewing && v.seq !== artifact.live_version && <span className="art-tag is-viewing">{t('artViewing')}</span>}
         </span>
         <span className="art-version-meta muted" title={v.created_at ? fmtDate(toMs(v.created_at), true) : undefined}>
-          {[v.author?.name, v.created_at ? fmtAgo(toMs(v.created_at)) : '', v.file_count ? t('artFiles', { n: v.file_count }) : ''].filter(Boolean).join(' · ')}
+          {[v.author?.name, v.created_at ? fmtAgo(toMs(v.created_at)) : '', v.file_count ? t(v.file_count === 1 ? 'artFilesOne' : 'artFiles', { n: v.file_count }) : ''].filter(Boolean).join(' · ')}
         </span>
       </span>
     </button>
@@ -587,7 +587,7 @@ function VersionsPop({ anchor, artifact, viewing, onPick, onClose }: { anchor: D
                   </span>
                   <span className="art-version-main">
                     <span className="art-version-line">
-                      <span className="art-version-label">{t('artAutosaves', { n: r.items.length })}</span>
+                      <span className="art-version-label">{t(r.items.length === 1 ? 'artAutosavesOne' : 'artAutosaves', { n: r.items.length })}</span>
                       <span className="art-version-chevron" aria-hidden="true">
                         {open.has(r.key) ? '▾' : '▸'}
                       </span>

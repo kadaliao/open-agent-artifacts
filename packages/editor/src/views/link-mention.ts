@@ -5,12 +5,13 @@ import { media } from '../extensions/media'
 import { host } from '../media/dom'
 import { resolveDeep } from '../media/resolve'
 import type { Unfurl } from '../media/types'
+import { t } from '../strings'
 
 function label(d: Unfurl | null, url: string) {
   if (!d) return host(url)
   if (d.embed?.type === 'github_issue') return `${d.embed.owner}/${d.embed.repo}#${d.embed.number}`
   if (d.embed?.type === 'github_repo') return `${d.embed.owner}/${d.embed.repo}`
-  if (d.embed?.type === 'x') return `${d.author?.name ?? 'X'}：${d.embed.text.slice(0, 40)}${d.embed.text.length > 40 ? '…' : ''}`
+  if (d.embed?.type === 'x') return `${d.author?.name ?? 'X'}${t('colon')}${d.embed.text.slice(0, 40)}${d.embed.text.length > 40 ? '…' : ''}`
   return d.title || host(url)
 }
 
