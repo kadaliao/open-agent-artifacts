@@ -13,7 +13,7 @@
 // 冲突里服务器说的最新版）。看的是最新版时 read / list 读 latest，看旧版本时一直读那一版；每个连接记着页面手里内容的版本
 // （read / save 之后变），save 拿它当 base_version，所以页面没重读就存会冲突，不会盖掉别人的版本。
 // onVersion：推过的最大版本号（notified）之后的才推，自己 save 出来的先推（在回答之后），SSE 再来同一个版本就不推了。
-import { METHODS, WRITE_METHODS, type ConnectInfo, type PageEventMessage, type RequestMessage, type RoomPush } from '../protocol.ts'
+import { isBenignPageError, METHODS, WRITE_METHODS, type ConnectInfo, type PageEventMessage, type RequestMessage, type RoomPush } from '../protocol.ts'
 import type {
   AgentRequest,
   ArtifactInfo,
@@ -808,6 +808,8 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     const cap = METHODS[method]
     if (!cap) throw bad(`unknown method ${method}`)
     if (cap === 'page') {
+      // 运行时已经不报 ResizeObserver 的无害提示；旧版的运行时（浏览器缓存里的、旧服务器发的）还会报上来：不记
+      if (isBenignPageError(String(p.message ?? ''))) return null
       opts.onPageError?.({
         message: String(p.message ?? ''),
         ...(typeof p.stack === 'string' && p.stack ? { stack: p.stack } : {}),

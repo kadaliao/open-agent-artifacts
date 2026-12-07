@@ -85,15 +85,21 @@ export default function AgentsPage({ store, canManage }: { store: PageStore; can
                       {a.about && <div className="agent-about">{a.about}</div>}
                       <div className="agent-meta">
                         <span>
-                          {t('lastUsed')}：{a.last_used_at ? ago(a.last_used_at) : t('never')}
+                          {t('lastUsed')}
+                          {t('colon')}
+                          {a.last_used_at ? ago(a.last_used_at) : t('never')}
                         </span>
                         {pending !== undefined && (
                           <span className={pending > 0 ? 'is-warn' : ''}>
-                            {t('pending')}：{pending}
+                            {t('pending')}
+                            {t('colon')}
+                            {pending}
                           </span>
                         )}
                         <span className={a.webhook_error ? 'is-bad' : ''} title={a.webhook_error ?? a.webhook ?? undefined}>
-                          {t('webhook')}：{!a.webhook ? t('webhookNone') : a.webhook_error ? `${t('webhookError')}（${a.webhook_error}）` : t('webhookOk')}
+                          {t('webhook')}
+                          {t('colon')}
+                          {!a.webhook ? t('webhookNone') : a.webhook_error ? t('withDetail', { text: t('webhookError'), detail: a.webhook_error }) : t('webhookOk')}
                         </span>
                       </div>
                     </div>
@@ -111,12 +117,15 @@ export default function AgentsPage({ store, canManage }: { store: PageStore; can
                         >
                           {t('reissueToken')}
                         </button>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => act(async () => setSecrets({ name: a.name, webhook_secret: (await api.reissueWebhookSecret(a.id)).webhook_secret }))}
-                        >
-                          {t('reissueSecret')}
-                        </button>
+                        {/* webhook 密钥只在设了 webhook 时有用：没设就不给重发（后来加了 webhook 再用这个按钮拿密钥） */}
+                        {a.webhook && (
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => act(async () => setSecrets({ name: a.name, webhook_secret: (await api.reissueWebhookSecret(a.id)).webhook_secret }))}
+                          >
+                            {t('reissueSecret')}
+                          </button>
+                        )}
                         <button
                           className="btn btn-sm btn-danger"
                           onClick={() => window.confirm(t('revokeConfirm', { name: a.name })) && act(() => api.revokeAgent(a.id))}
@@ -139,7 +148,8 @@ export default function AgentsPage({ store, canManage }: { store: PageStore; can
           onSubmit={async (v) => {
             const r = await api.createAgent(store.ws, { name: v.name, about: v.about || undefined, scope: v.scope, webhook: v.webhook || null })
             setCreating(false)
-            setSecrets({ name: r.agent.name, token: r.token, webhook_secret: r.webhook_secret })
+            // 接口总会发一个 webhook 密钥；没设 webhook 时用不上，不显示
+            setSecrets({ name: r.agent.name, token: r.token, webhook_secret: r.agent.webhook ? r.webhook_secret : undefined })
             refresh()
           }}
         />
@@ -286,8 +296,9 @@ function CopyField({ label, value, multiline, testid }: { label: string; value: 
 
 function SecretsDialog({ s, onClose }: { s: Secrets; onClose: () => void }) {
   const url = `${location.origin}/mcp`
+  // 服务器名和文档一致：artifacts
   const json = s.token
-    ? JSON.stringify({ mcpServers: { oad: { type: 'http', url, headers: { Authorization: `Bearer ${s.token}` } } } }, null, 2)
+    ? JSON.stringify({ mcpServers: { artifacts: { type: 'http', url, headers: { Authorization: `Bearer ${s.token}` } } } }, null, 2)
     : ''
   return (
     <Modal title={`${t('secretTitle')} · ${s.name}`} onClose={onClose}>
@@ -297,7 +308,7 @@ function SecretsDialog({ s, onClose }: { s: Secrets; onClose: () => void }) {
         {s.webhook_secret && <CopyField label={t('webhookSecret')} value={s.webhook_secret} testid="agent-webhook-secret" />}
         {s.token && (
           <>
-            <CopyField label={t('claudeCode')} value={`claude mcp add --transport http oad ${url} --header "Authorization: Bearer ${s.token}"`} testid="agent-claude-cmd" />
+            <CopyField label={t('claudeCode')} value={`claude mcp add --transport http artifacts ${url} --header "Authorization: Bearer ${s.token}"`} testid="agent-claude-cmd" />
             <CopyField label={t('mcpJson')} value={json} multiline />
           </>
         )}

@@ -98,7 +98,8 @@ function accessSide(x: unknown): string | null {
   if (o.inherit) return t('auditDetailInherit')
   if (!o.general || !['workspace', 'view', 'none'].includes(o.general)) return null
   const n = Array.isArray(o.grants) ? o.grants.length : 0
-  return generalLabel(o.general as GeneralAccess) + (n ? '（' + t('auditDetailGrants', { n }) + '）' : '')
+  const label = generalLabel(o.general as GeneralAccess)
+  return n ? t('withDetail', { text: label, detail: t(n === 1 ? 'auditDetailGrantsOne' : 'auditDetailGrants', { n }) }) : label
 }
 
 /** detail 里常见的几样写成一句话（表格里动作下面那行小字）；别的没有，点“详情”看原样 */

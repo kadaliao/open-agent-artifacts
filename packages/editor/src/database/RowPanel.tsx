@@ -64,7 +64,7 @@ export function RowProps({ rowId }: { rowId: string }) {
       <div className="oad-db-rowprops-foot">
         {empty.length > 0 && (
           <button type="button" className="oad-db-link-btn" onClick={() => setShowEmpty((v) => !v)}>
-            {showEmpty ? t('hideEmptyProps', { n: empty.length }) : t('showEmptyProps', { n: empty.length })}
+            {showEmpty ? t(empty.length === 1 ? 'hideEmptyPropsOne' : 'hideEmptyProps', { n: empty.length }) : t(empty.length === 1 ? 'showEmptyPropsOne' : 'showEmptyProps', { n: empty.length })}
           </button>
         )}
         {canWrite && (

@@ -173,6 +173,32 @@ body {
   color: var(--fg-2);
   font-weight: 550;
 }
+/* KPI 的标题只占一行，同一排几张卡片的数字才对得齐：放不下时来源标记先让位（只剩图标），
+   还放不下标题才用省略号（完整的字在悬停提示里）；改标题时整段都显示出来 */
+.card[data-kind='kpi'] .card-title:not(:focus) {
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.card[data-kind='kpi'] .src-btn {
+  flex: 0 1000 auto;
+  min-width: 29px;
+  margin-left: auto;
+  /* 名字放不全就整个换到第二行藏起来（不露半个字），图标靠右 */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
+  overflow: hidden;
+}
+.card[data-kind='kpi'] .src-btn > * {
+  height: 22px;
+  align-items: center;
+}
+.card[data-kind='kpi'] .src-name {
+  display: flex;
+}
 .card[data-kind='text'] .card-title:empty:not(:focus) {
   flex: 1;
 }

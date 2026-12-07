@@ -84,7 +84,7 @@ function GroupList({ store }: { store: PageStore }) {
                   </span>
                   {g.about && <span className="grp-about">{g.about}</span>}
                 </span>
-                <span className="grp-count">{t('groupsCount', { n: g.count })}</span>
+                <span className="grp-count">{t(g.count === 1 ? 'groupsCountOne' : 'groupsCount', { n: g.count })}</span>
                 <svg className="grp-chev" width="12" height="12" viewBox="0 0 10 10" aria-hidden>
                   <path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>

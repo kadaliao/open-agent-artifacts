@@ -23,4 +23,4 @@ export function Flash({ msg }: { msg: { ok: boolean; text: string } | null }) {
   )
 }
 
-export const errText = (e: unknown) => (e instanceof ApiError && e.status === 404 ? t('error') + '（404）' : e instanceof Error ? e.message : String(e))
+export const errText = (e: unknown) => (e instanceof ApiError && e.status === 404 ? t('withDetail', { text: t('error'), detail: '404' }) : e instanceof Error ? e.message : String(e))

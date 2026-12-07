@@ -86,6 +86,8 @@ export const zh = {
   embedHint: '链接卡片',
   // 卡片
   playVideo: '播放视频',
+  // 标签和后面的内容之间（中文全角，英文半角加空格）
+  colon: '：',
   openOriginal: '打开原网页',
   clickToLoad: '点一下加载',
   live: '直播',
@@ -218,6 +220,7 @@ export const en: EditorStrings = {
   detailsSummary: 'Toggle heading',
   embedHint: 'Link card',
   playVideo: 'Play video',
+  colon: ': ',
   openOriginal: 'Open original',
   clickToLoad: 'Click to load',
   live: 'Live',

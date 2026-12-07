@@ -129,7 +129,7 @@ function videoFacade(o: {
   const frame = h('div', { class: 'oad-c-video-frame' + (o.portrait ? ' oad-is-portrait' : '') })
   const cover = h(
     'button',
-    { class: 'oad-c-video-cover', type: 'button', 'aria-label': `${t('playVideo')}：${o.title ?? ''}` },
+    { class: 'oad-c-video-cover', type: 'button', 'aria-label': `${t('playVideo')}${t('colon')}${o.title ?? ''}` },
     img(o.thumb, 'oad-c-video-thumb'),
     h('span', { class: 'oad-c-video-shade' }),
     h('span', { class: 'oad-c-video-top' }, o.avatar ? img(o.avatar, 'oad-c-video-avatar') : null, h('span', { class: 'oad-c-video-titles' }, h('span', { class: 'oad-c-video-title' }, o.title ?? host(o.url)), o.channel ? h('span', { class: 'oad-c-video-channel' }, o.channel) : null)),

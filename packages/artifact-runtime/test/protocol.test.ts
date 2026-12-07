@@ -489,6 +489,33 @@ describe('主题、报错', () => {
     expect(errors[2]).toEqual({ message: 'Unhandled rejection: plain' })
     expect(errors[3].message).toContain('https://evil.example/x.js')
   })
+
+  it('ResizeObserver 的无害提示不算页面错误：运行时不报，旧运行时报上来宿主也不记；别的照报', async () => {
+    const errors: { message: string; stack?: string }[] = []
+    const s = setup({ onPageError: (e) => errors.push(e) })
+    const oaa = s.runtime()
+    await oaa.ready
+    const fire = (type: string, props: object) => s.child.dispatchEvent(Object.assign(new Event(type), props))
+    fire('error', { message: 'ResizeObserver loop completed with undelivered notifications.', error: null })
+    fire('error', { message: 'ResizeObserver loop limit exceeded', error: null })
+    // 页面自己抛的、只是开头一样的：照报
+    fire('error', { message: 'Uncaught Error: ResizeObserver loop completed with undelivered notifications.', error: { stack: 'Error: x' } })
+    fire('error', { message: 'ResizeObserver loop completed with undelivered notifications. And more', error: null })
+    await tick()
+    expect(errors.map((e) => e.message)).toEqual([
+      'Uncaught Error: ResizeObserver loop completed with undelivered notifications.',
+      'ResizeObserver loop completed with undelivered notifications. And more',
+    ])
+    // 旧运行时直接发 page.error（通知，不带 id）：宿主不记，别的照记
+    const old: { message: string }[] = []
+    const s2 = setup({ onPageError: (e) => old.push(e) })
+    const { port } = await rawPort(s2)
+    port.postMessage({ method: 'page.error', params: { message: 'ResizeObserver loop completed with undelivered notifications.', stack: 'index.html:0:0' } })
+    port.postMessage({ method: 'page.error', params: { message: 'TypeError: boom' } })
+    await until(() => old.length > 0)
+    await tick()
+    expect(old).toEqual([{ message: 'TypeError: boom' }])
+  })
 })
 
 describe('重新加载、拆掉', () => {

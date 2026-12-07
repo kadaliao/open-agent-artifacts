@@ -194,6 +194,45 @@ fn critic_inline_serialize() {
     roundtrip(&d);
 }
 
+#[test]
+fn critic_next_to_bold_stays_markdown() {
+    // 建议把粗体切成几段：建议记号后面紧跟的粗体（前面是 `]`）照样写成 **…**，不退成 <strong>
+    let b = || Mark::new("bold");
+    let d = doc(vec![para(vec![
+        t("Goes live on ", vec![]),
+        t("Monday", vec![full(DELETE, "s1"), b()]),
+        t("Tuesday", vec![full(INSERT, "s1"), b()]),
+        t(", December ", vec![b()]),
+        t("14", vec![full(DELETE, "s1"), b()]),
+        t("15", vec![full(INSERT, "s1"), b()]),
+        t(", after the freeze", vec![full(INSERT, "s1")]),
+        t(".", vec![]),
+    ])]);
+    let md = roundtrip(&d);
+    assert_eq!(
+        md,
+        "Goes live on {--**Monday**--}[^s:s1]{++**Tuesday**++}[^s:s1]**, December {--14--}[^s:s1]{++15++}[^s:s1]**{++, after the freeze++}[^s:s1].\n"
+    );
+    // 粗体在外层、建议在里面，结尾的 ** 前面是 `]`：后面紧跟字母时 ** 关不上，只有这一段用 HTML
+    let d = doc(vec![para(vec![
+        t("a ", vec![]),
+        t("bold ", vec![b()]),
+        t("new", vec![full(INSERT, "s2"), b()]),
+        t("x", vec![]),
+    ])]);
+    let md = roundtrip(&d);
+    assert!(!md.contains("**"), "{md}");
+    assert!(md.contains("<strong>"), "{md}");
+    // 同样的结构后面是空格：用 **
+    let d = doc(vec![para(vec![
+        t("a ", vec![]),
+        t("bold ", vec![b()]),
+        t("new", vec![full(INSERT, "s2"), b()]),
+        t(" x", vec![]),
+    ])]);
+    assert_eq!(roundtrip(&d), "a **bold {++new++}[^s:s2]** x\n");
+}
+
 fn with_suggestion(mut n: Node, kind: &str, id: &str) -> Node {
     n.attrs.insert(
         SUGGESTION.into(),

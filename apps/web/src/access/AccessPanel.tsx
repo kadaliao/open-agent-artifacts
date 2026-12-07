@@ -17,6 +17,8 @@ import { Picker, PrincipalAvatar, type PickOption } from './Picker'
 import './access.css'
 
 const REMOVE = '__remove'
+/** 用户组的人数（英文 1 个是单数） */
+const groupCount = (n: number) => t(n === 1 ? 'accessGroupCountOne' : 'accessGroupCount', { n })
 
 export function AccessPanel({ pageId, store, me, onInfo }: { pageId: string; store: PageStore; me: Me; onInfo?: (info: AccessInfo | null) => void }) {
   useLocale()
@@ -127,7 +129,7 @@ export function AccessPanel({ pageId, store, me, onInfo }: { pageId: string; sto
   const inheritedText = !info.root ? t('accessInheritedDefault') : rootTitle !== undefined ? t('accessInheritedFrom', { title: rootTitle || t('untitled') }) : t('accessInheritedParent')
 
   const options: PickOption[] = [
-    ...groups.map((g) => ({ type: 'group' as const, id: g.id, name: g.name, sub: t('accessKindGroup') + ' · ' + t('accessGroupCount', { n: g.count }) })),
+    ...groups.map((g) => ({ type: 'group' as const, id: g.id, name: g.name, sub: t('accessKindGroup') + ' · ' + groupCount(g.count) })),
     ...members.map((m) => ({ type: 'user' as const, id: m.user.id, name: m.user.name, sub: m.user.email ?? '' })),
     ...agents.filter((a) => !a.revoked_at).map((a) => ({ type: 'agent' as const, id: a.id, name: a.name, sub: t('accessKindAgent') + (a.about ? ' · ' + a.about : '') })),
   ].filter((o) => !info.grants.some((g) => sameGrant(g, { type: o.type, id: o.id })))
@@ -214,7 +216,7 @@ export function AccessPanel({ pageId, store, me, onInfo }: { pageId: string; sto
           const isMe = kind === 'user' && g.id === me.user.id
           const sub =
             kind === 'group'
-              ? t('accessKindGroup') + ' · ' + t('accessGroupCount', { n: g.members ?? group?.count ?? 0 })
+              ? t('accessKindGroup') + ' · ' + groupCount(g.members ?? group?.count ?? 0)
               : kind === 'agent'
                 ? agent?.scope === 'read' && g.role !== 'viewer'
                   ? t('accessReadAgent')

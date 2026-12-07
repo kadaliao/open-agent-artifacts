@@ -4,7 +4,7 @@
 // - 没有编辑权限的人只看到标记和说明，没有按钮。
 // 接受、拒绝都只调接口，结果通过同步回到文档；收到 SSE page.suggestions、文档里的建议编号变了时重新拉列表。
 import { suggestionInfo, type Editor, type OpenSuggestion, type SuggestionInfo } from '@open-agent-artifacts/editor'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError } from '../api'
 import { ago, colorFor, initials } from '../lib'
 import type { PageStore } from '../store'
@@ -70,10 +70,10 @@ export function SuggestionBar({ list, canWrite, busy, onAll }: { list: Suggestio
   const n = list.length
   const names = [...new Set(list.map((s) => s.author?.name).filter(Boolean))] as string[]
   return (
-    <div className="sugg-bar" role="region" aria-label={t('suggestionsCount', { n })} data-testid="suggestion-bar">
+    <div className="sugg-bar" role="region" aria-label={n === 1 ? t('suggestionsOne') : t('suggestionsCount', { n })} data-testid="suggestion-bar">
       <span className="sugg-bar-mark" aria-hidden />
       <span className="sugg-bar-count">{n === 1 ? t('suggestionsOne') : t('suggestionsCount', { n })}</span>
-      {names.length > 0 && <span className="sugg-bar-names">{names.slice(0, 3).join('、') + (names.length > 3 ? '…' : '')}</span>}
+      {names.length > 0 && <span className="sugg-bar-names">{names.slice(0, 3).join(t('listSep')) + (names.length > 3 ? '…' : '')}</span>}
       {canWrite ? (
         <span className="sugg-bar-actions">
           <button className="sugg-btn is-accept" disabled={busy} onClick={() => onAll('accept')} data-action="accept-all">
@@ -85,6 +85,21 @@ export function SuggestionBar({ list, canWrite, busy, onAll }: { list: Suggestio
         </span>
       ) : null}
     </div>
+  )
+}
+
+/** 一组建议里不连着的几段：编辑器和服务器都用 “ … ” 连起来。分开显示，中间的 … 颜色淡、不跟着删除划线 */
+const GAP = ' … '
+function Segments({ text }: { text: string }) {
+  return (
+    <span className="sugg-pop-text">
+      {text.split(GAP).map((s, i) => (
+        <Fragment key={i}>
+          {i > 0 && <span className="sugg-pop-gap">{GAP}</span>}
+          <span className="sugg-pop-seg">{s}</span>
+        </Fragment>
+      ))}
+    </span>
   )
 }
 
@@ -182,13 +197,13 @@ export function SuggestionPopover({
       {inserted && (
         <div className="sugg-pop-line is-ins">
           <span className="sugg-pop-tag">{t('suggestionInserted')}</span>
-          <span className="sugg-pop-text">{inserted}</span>
+          <Segments text={inserted} />
         </div>
       )}
       {deleted && (
         <div className="sugg-pop-line is-del">
           <span className="sugg-pop-tag">{t('suggestionDeleted')}</span>
-          <span className="sugg-pop-text">{deleted}</span>
+          <Segments text={deleted} />
         </div>
       )}
       {error && <div className="sugg-pop-error">{error}</div>}

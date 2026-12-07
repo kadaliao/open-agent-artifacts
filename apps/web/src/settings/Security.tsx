@@ -164,7 +164,7 @@ function CspCard({ ws, s, onSaved }: CardProps) {
           </p>
           {s.content_csp_default.length > 0 && (
             <p className="muted sec-ref">
-              {t('secCspDefaultLabel')}：<code>{s.content_csp_default.join('  ')}</code>
+              {t('secCspDefaultLabel')}{t('colon')}<code>{s.content_csp_default.join('  ')}</code>
             </p>
           )}
         </>
