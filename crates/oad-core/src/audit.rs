@@ -270,29 +270,36 @@ fn trim_to(s: Option<String>, max: usize) -> Option<String> {
     s.map(|v| v.chars().take(max).collect())
 }
 
-impl Core {
-    /// 记一条审计（不等写完；写不进去只记错误日志）。时间是现在，IP、User-Agent 取这次请求的。
-    pub fn audit(&self, e: Entry) {
+impl Entry {
+    /// 要写进库的一行：时间是现在，IP、User-Agent 取这次请求的（不在请求里时是空的）。
+    pub fn into_row(self) -> AuditRow {
         let req = current_request();
-        let row = AuditRow {
+        AuditRow {
             id: 0,
-            workspace_id: e.workspace_id,
+            workspace_id: self.workspace_id,
             at: ids::now_ms(),
-            actor_id: e.actor_id,
-            actor_name: e.actor_name.chars().take(200).collect(),
-            actor_kind: e.actor_kind.to_string(),
-            action: e.action,
-            target_type: e.target_type,
-            target_id: e.target_id,
-            target_name: trim_to(e.target_name, 300),
-            detail: if e.detail.is_object() {
-                e.detail.to_string()
+            actor_id: self.actor_id,
+            actor_name: self.actor_name.chars().take(200).collect(),
+            actor_kind: self.actor_kind.to_string(),
+            action: self.action,
+            target_type: self.target_type,
+            target_id: self.target_id,
+            target_name: trim_to(self.target_name, 300),
+            detail: if self.detail.is_object() {
+                self.detail.to_string()
             } else {
                 "{}".into()
             },
             ip: trim_to(req.ip, 64),
             user_agent: trim_to(req.user_agent, 300),
-        };
+        }
+    }
+}
+
+impl Core {
+    /// 记一条审计（不等写完；写不进去只记错误日志）。时间是现在，IP、User-Agent 取这次请求的。
+    pub fn audit(&self, e: Entry) {
+        let row = e.into_row();
         if self.audit_log.tx.send(Msg::Row(Box::new(row))).is_err() {
             tracing::error!("审计日志的写入任务不在了");
         }

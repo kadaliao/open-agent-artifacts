@@ -3,6 +3,7 @@
 pub mod channel;
 
 use oad_core::s3::{S3Blobs, S3Config};
+use oad_core::storage::InstanceLock;
 use oad_core::storage::pg::Postgres;
 use oad_core::storage::sqlite::Sqlite;
 use oad_core::{
@@ -99,23 +100,35 @@ pub fn key_name(k: &str) -> String {
 /// 存储：`OAD_DATABASE_URL` 是 postgres:// 就用 Postgres，否则用数据目录里的 oad.db（SQLite）。
 /// 数据目录照样放上传的文件和搜索索引。
 /// 多租户时每个租户一个 schema（`t_<租户>`）。
+///
+/// 一个数据库只给一个服务器进程用（docs/m5-contract.md §9“单进程”）：打开时拿单进程锁，`lock` 说怎么拿
+/// （服务器用 [`InstanceLock::default`]：被占着最多等 30 秒；命令行的一次性命令用 [`InstanceLock::Shared`]）。
 pub async fn open_storage(
     env: &Env,
     data_dir: &Path,
     tenant: Option<&str>,
+    lock: InstanceLock,
 ) -> Result<Arc<dyn Storage>, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("建数据目录失败：{e}"))?;
     if uses_postgres(env)
         && let Some(url) = env.get("OAD_DATABASE_URL")
     {
         let schema = tenant.map(|t| format!("t_{}", t.replace('-', "_")));
-        let s = Postgres::connect_with(&url, schema.as_deref(), 16)
+        let s = Postgres::connect_full(&url, schema.as_deref(), 16, lock)
             .await
-            .map_err(|e| format!("连 Postgres 失败：{e}"))?;
+            .map_err(|e| match e {
+                // 单进程锁的报错本身说清楚了，不再套“连 Postgres 失败”
+                oad_core::Error::Coded { .. } => e.to_string(),
+                e => format!("连 Postgres 失败：{e}"),
+            })?;
         info!(tenant = tenant.unwrap_or("-"), "存储：Postgres");
         return Ok(Arc::new(s));
     }
-    Sqlite::open(data_dir.join("oad.db"))
+    // 等锁会阻塞线程：放到 blocking 线程上，不占运行时（同一个进程里刚关掉的旧存储要靠运行时收尾才放锁）
+    let db = data_dir.join("oad.db");
+    tokio::task::spawn_blocking(move || Sqlite::open_with(db, lock))
+        .await
+        .map_err(|e| e.to_string())?
         .map(|s| Arc::new(s) as Arc<dyn Storage>)
         .map_err(|e| e.to_string())
 }
@@ -199,7 +212,7 @@ async fn build_core(
     tenant: Option<&str>,
 ) -> Result<Arc<Core>, String> {
     let env = &setup.env;
-    let storage = open_storage(env, data_dir, tenant).await?;
+    let storage = open_storage(env, data_dir, tenant, InstanceLock::default()).await?;
     let media = MediaConfig {
         blobs: open_blobs(env, data_dir, tenant)?,
         fetch: oad_unfurl_config(),
@@ -426,6 +439,25 @@ impl Running {
         match (&mut self.server).await {
             Ok(r) => r.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// 等到哪个存储的单进程锁丢了（Postgres 拿着锁的连接断了，见 `oad_core::storage::instance`）时返回。
+    /// 丢了以后这个进程不再写；命令行的 `serve` 看到就退出，让守护进程重启它（重启时照常等锁）。
+    pub fn lock_lost(&self) -> impl Future<Output = ()> + Send + use<> {
+        let cores = self.cores.clone();
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let lost = cores
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c.storage.instance_lock_lost());
+                if lost {
+                    return;
+                }
+            }
         }
     }
 
@@ -747,6 +779,47 @@ mod tests {
         assert!(std::net::TcpStream::connect(("127.0.0.1", b.port)).is_err());
         let _ = std::fs::remove_dir_all(dir);
         assert!(Background::start(Env::with([("auth".to_string(), "nope".to_string())])).is_err());
+    }
+
+    /// 单进程锁跟着服务器走：关掉以后同一个数据目录马上能再起（Node、Python 绑定也是这样起、这样关的）；
+    /// 跑着的时候命令行的一次性命令（`Shared`）不等也能打开，服务器那样等锁的打不开。
+    #[test]
+    fn background_restart_same_dir() {
+        let dir = std::env::temp_dir().join(format!("oad-bg-restart-{}", std::process::id()));
+        let env = || {
+            Env::with([
+                ("port".to_string(), "0".to_string()),
+                ("auth".into(), "none".into()),
+                ("dataDir".into(), dir.to_string_lossy().to_string()),
+            ])
+        };
+        let mut b = Background::start(env()).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let t = std::time::Instant::now();
+            let cli = open_storage(&env(), &dir, None, InstanceLock::Shared)
+                .await
+                .unwrap();
+            assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+            assert!(!cli.workspaces().await.unwrap().is_empty());
+            drop(cli);
+            let short = InstanceLock::Wait(Duration::from_millis(300));
+            let e = open_storage(&env(), &dir, None, short).await.err().unwrap();
+            assert!(e.contains("另一个服务器进程正在用这个数据目录"), "{e}");
+        });
+        b.close().unwrap();
+        let t = std::time::Instant::now();
+        let mut b = Background::start(env()).unwrap();
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "关掉以后要马上放锁：{:?}",
+            t.elapsed()
+        );
+        b.close().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

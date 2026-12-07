@@ -91,7 +91,8 @@ pub type TenantFactory =
 struct Tenants {
     resolver: Box<dyn TenantResolver>,
     factory: TenantFactory,
-    routers: tokio::sync::Mutex<()>,
+    /// 每个租户一把：同一个租户不会被建两次。按租户分：一个租户建得慢（比如等单进程锁，最多 30 秒）时不挡别的租户
+    building: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     built: Mutex<HashMap<String, Router>>,
 }
 
@@ -100,8 +101,14 @@ impl Tenants {
         if let Some(r) = self.built.lock().unwrap().get(t) {
             return Ok(r.clone());
         }
-        // 同一时间只建一个，免得同一个租户被建两次
-        let _g = self.routers.lock().await;
+        let gate = self
+            .building
+            .lock()
+            .unwrap()
+            .entry(t.to_string())
+            .or_default()
+            .clone();
+        let _g = gate.lock().await;
         if let Some(r) = self.built.lock().unwrap().get(t) {
             return Ok(r.clone());
         }
@@ -121,7 +128,7 @@ pub fn multi_tenant_boxed(resolver: Box<dyn TenantResolver>, factory: TenantFact
     let t = Arc::new(Tenants {
         resolver,
         factory,
-        routers: tokio::sync::Mutex::new(()),
+        building: Mutex::new(HashMap::new()),
         built: Mutex::new(HashMap::new()),
     });
     Router::new().fallback_service(tower::service_fn(move |req: Request<Body>| {

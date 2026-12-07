@@ -1,16 +1,21 @@
 //! Postgres。用同步的 postgres 驱动跑在 blocking 线程上，连接放在一个小池子里，每条连接缓存准备好的语句。
 //! 每次读写是一个事务：读用 REPEATABLE READ（几条 SELECT 看到同一个快照，和 SQLite 的读事务一样）；
-//! 写先拿一把事务级的 advisory 锁，同一个 schema 同时只有一个写事务（和 SQLite 只有一个写入者一样，
-//! 多个进程连同一个库也成立）。SQL 和逻辑在 [`super::sql`]，表结构在 migrations_pg/。
+//! 写先拿一把事务级的 advisory 锁，同一个 schema 同时只有一个写事务（和 SQLite 只有一个写入者一样）。
+//! 这只保证一条条写入不撞；树锁、文件内容的锁、打开着的文档、搜索索引、访问索引都在进程的内存里，
+//! 所以一个库（+ schema）只能给一个服务器进程用：打开时拿单进程锁，拿不到不启动（[`PgLock`]、[`super::instance`]）。
+//! SQL 和逻辑在 [`super::sql`]，表结构在 migrations_pg/。
 //! 地址里写 `sslmode=require` 时走 TLS（rustls，按公共 CA 验证书），否则不加密。
 use super::db::{Conn, DbError, PgClient, RowResult, Value, pg_sql};
+use super::instance::{self, InstanceLock};
 use super::sql::{Engine, SqlStore};
 use crate::{Error, Result};
 use postgres::types::ToSql;
 use postgres::{Client, Config, IsolationLevel, NoTls, Statement, Transaction};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const MIGRATIONS: &[&str] = &[
@@ -30,8 +35,15 @@ const MIGRATIONS: &[&str] = &[
 ];
 /// 默认最多几条连接。
 pub const MAX_CONNS: usize = 10;
-/// 写事务排队用的锁（按 schema 分）。
+/// 写事务排队用的锁（按 schema 分）。一个 bigint 的键。
 const WRITE_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext(coalesce(current_schema(), '')))";
+/// 单进程锁的两个 int4 键（advisory 锁本来就按库分，所以是“库 + schema”），连同给人看的库名和 schema 名。
+/// 两个 int4 的键和 [`WRITE_LOCK`] 一个 bigint 的键在 Postgres 里是分开的两个空间（`pg_locks.objsubid`
+/// 分别是 2 和 1），不会互相挡。
+const INSTANCE_KEYS: &str = "SELECT hashtext('oad-instance'), hashtext(coalesce(current_schema(), '')), \
+     current_database()::text, coalesce(current_schema(), '')::text";
+/// 隔多久查一次单进程锁还在不在。
+const CHECK_EVERY: Duration = Duration::from_secs(5);
 
 pub type Postgres = SqlStore<PgEngine>;
 
@@ -43,6 +55,8 @@ struct Pool {
     config: Config,
     idle: Mutex<Vec<PgConn>>,
     permits: Arc<Semaphore>,
+    /// 单进程锁（[`InstanceLock::Shared`] 没拿到时是 None）。放在池子里：正在跑的读写（拿着池子的 Arc）都做完才放。
+    lock: Mutex<Option<PgLock>>,
 }
 
 struct PgConn {
@@ -67,19 +81,182 @@ fn pe(e: postgres::Error) -> Error {
     DbError::from(e).into()
 }
 
+fn connect(config: &Config) -> Result<Client> {
+    match config.get_ssl_mode() {
+        // sslmode=require：加密，按公共 CA 验证书
+        postgres::config::SslMode::Require => config.connect(tls()).map_err(pe),
+        _ => config.connect(NoTls).map_err(pe),
+    }
+}
+
+/// 单进程锁：一条池子外的连接（在自己的线程上）拿着会话级的 advisory 锁，存储关掉时放（见 [`super::instance`]）。
+///
+/// 每 [`CHECK_EVERY`] 查一次锁还在不在（连接断了锁就没了）。没了就记 error 日志、从此不再写（写事务报
+/// `instance_lock_lost`），不重新拿：断开的这段时间里可能有别的进程拿到锁、改过库，这个进程内存里的东西
+/// （打开着的文档、访问索引）就旧了，接着写会盖掉别人写的。重启进程会从库里重建，重启时照常等锁。
+/// 命令行的 `serve` 看到锁没了会退出（让守护进程重启它），见 oad-bin。
+struct PgLock {
+    /// 断开（drop）就是叫线程放锁、关连接
+    stop: Option<mpsc::Sender<()>>,
+    /// 线程放完锁、关完连接时发
+    done: mpsc::Receiver<()>,
+    lost: Arc<AtomicBool>,
+    db: String,
+    schema: String,
+}
+
+/// 拿锁线程报告的结果：拿到了是 Some（库名、schema 名），`Shared` 时被占着是 None。
+type Taken = Result<Option<(String, String)>>;
+
+impl PgLock {
+    /// 起一个线程连上库、拿锁（按 `lock` 等）。拿到了返回 Some；`Shared` 时被占着返回 None（连接已关）。
+    async fn take(config: &Config, lock: InstanceLock) -> Result<Option<PgLock>> {
+        let mut config = config.clone();
+        // 网络断了、对面没了的时候，查锁的语句不会一直卡着：大约半分钟内报错
+        config
+            .keepalives(true)
+            .keepalives_idle(Duration::from_secs(10))
+            .keepalives_interval(Duration::from_secs(5))
+            .keepalives_retries(3);
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Taken>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = lost.clone();
+        std::thread::Builder::new()
+            .name("oad-pg-instance-lock".into())
+            .spawn(move || lock_thread(config, lock, ready_tx, stop_rx, done_tx, flag))
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        match ready_rx.await {
+            Ok(Ok(Some((db, schema)))) => Ok(Some(PgLock {
+                stop: Some(stop_tx),
+                done: done_rx,
+                lost,
+                db,
+                schema,
+            })),
+            Ok(Ok(None)) => Ok(None),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(Error::Internal("拿单进程锁的线程退出了".into())),
+        }
+    }
+}
+
+impl Drop for PgLock {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        // 等线程放完锁（正常是一个来回）：同一个进程里接着重新打开时不用等。连不上库时最多等 2 秒
+        let _ = self.done.recv_timeout(Duration::from_secs(2));
+    }
+}
+
+/// 单进程锁的线程：连上、拿锁、报告结果；然后拿着锁定时查，等叫停时放锁、关连接。
+fn lock_thread(
+    config: Config,
+    lock: InstanceLock,
+    ready: tokio::sync::oneshot::Sender<Taken>,
+    stop: mpsc::Receiver<()>,
+    done: mpsc::Sender<()>,
+    lost: Arc<AtomicBool>,
+) {
+    let prepared = connect(&config).and_then(|mut c| {
+        let r = c.query_one(INSTANCE_KEYS, &[]).map_err(pe)?;
+        let keys: (i32, i32) = (r.get(0), r.get(1));
+        Ok((c, keys, r.get::<_, String>(2), r.get::<_, String>(3)))
+    });
+    let (mut client, keys, db, schema) = match prepared {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
+    let got = instance::acquire(
+        lock,
+        &format!("库 {db}，schema {schema}"),
+        || {
+            client
+                .query_one("SELECT pg_try_advisory_lock($1, $2)", &[&keys.0, &keys.1])
+                .map(|r| r.get::<_, bool>(0))
+                .map_err(pe)
+        },
+        || instance::busy_pg(&db, &schema),
+        || ready.is_closed(),
+    );
+    match got {
+        Ok(true) => {
+            if ready.send(Ok(Some((db.clone(), schema.clone())))).is_err() {
+                // 等结果的一方不在了（打开被取消）：关掉连接，锁跟着放
+                return;
+            }
+        }
+        Ok(false) => {
+            let _ = ready.send(Ok(None));
+            return;
+        }
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    }
+    let mut held = true;
+    loop {
+        match stop.recv_timeout(CHECK_EVERY) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if !held {
+                    continue;
+                }
+                // 锁还在不在：pg_locks 里这条连接拿着的、两个 int4 键的那把（objsubid = 2）
+                let check = client
+                    .query_one(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted \
+                         AND pid = pg_backend_pid() AND classid = $1 AND objid = $2 AND objsubid = 2)",
+                        &[&(keys.0 as u32), &(keys.1 as u32)],
+                    )
+                    .map(|r| r.get::<_, bool>(0));
+                let why = match check {
+                    Ok(true) => continue,
+                    Ok(false) => "连接还在，锁不在了".to_string(),
+                    Err(e) => DbError::from(e).to_string(),
+                };
+                held = false;
+                lost.store(true, Ordering::Relaxed);
+                tracing::error!(
+                    "单进程锁丢了（库 {db}，schema {schema}）：{why}。这个进程已停止写入，重启服务器进程才能恢复"
+                );
+            }
+            // 叫停（存储关掉了）：放锁、关连接
+            _ => {
+                if held {
+                    let _ =
+                        client.query_one("SELECT pg_advisory_unlock($1, $2)", &[&keys.0, &keys.1]);
+                }
+                drop(client);
+                let _ = done.send(());
+                return;
+            }
+        }
+    }
+}
+
 impl Pool {
     fn take(&self) -> Result<PgConn> {
         if let Some(c) = self.idle.lock().unwrap().pop() {
             return Ok(c);
         }
         Ok(PgConn {
-            client: match self.config.get_ssl_mode() {
-                // sslmode=require：加密，按公共 CA 验证书
-                postgres::config::SslMode::Require => self.config.connect(tls()).map_err(pe)?,
-                _ => self.config.connect(NoTls).map_err(pe)?,
-            },
+            client: connect(&self.config)?,
             stmts: HashMap::new(),
         })
+    }
+
+    /// 单进程锁丢了时的报错（没丢、没拿锁时是 None）。
+    fn lock_lost(&self) -> Option<Error> {
+        let g = self.lock.lock().unwrap();
+        let l = g.as_ref()?;
+        l.lost
+            .load(Ordering::Relaxed)
+            .then(|| instance::lost(&l.db, &l.schema))
     }
 
     fn put(&self, c: PgConn) {
@@ -200,15 +377,26 @@ fn check_schema(s: &str) -> Result<()> {
 
 impl Postgres {
     /// 连上库并升级表结构。url 如 `postgres://user:pass@host:5432/db`。
+    /// 先拿这个库（+ schema）的单进程锁，被占着时最多等 30 秒（[`InstanceLock::default`]），见 [`super::instance`]。
     pub async fn connect(url: &str) -> Result<Postgres> {
         Self::connect_with(url, None, MAX_CONNS).await
     }
 
-    /// 同上，表都放在 schema 里（没有就建）；最多 max_conns 条连接。
+    /// 同上，表都放在 schema 里（没有就建）；最多 max_conns 条连接（另有一条拿着单进程锁）。
     pub async fn connect_with(
         url: &str,
         schema: Option<&str>,
         max_conns: usize,
+    ) -> Result<Postgres> {
+        Self::connect_full(url, schema, max_conns, InstanceLock::default()).await
+    }
+
+    /// 同上，指定怎么拿单进程锁（见 [`InstanceLock`]）。
+    pub async fn connect_full(
+        url: &str,
+        schema: Option<&str>,
+        max_conns: usize,
+        lock: InstanceLock,
     ) -> Result<Postgres> {
         let mut config: Config = url
             .parse()
@@ -225,7 +413,9 @@ impl Postgres {
             config,
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max_conns.max(1))),
+            lock: Mutex::new(None),
         });
+        // 先建 schema：单进程锁的键用 current_schema()，schema 不在时它是空的
         let p = pool.clone();
         let schema = schema.map(str::to_string);
         tokio::task::spawn_blocking(move || {
@@ -240,7 +430,31 @@ impl Postgres {
                     Err(e) => return Err(Error::Storage(format!("建 schema {s} 失败：{e}"))),
                 }
             }
-            migrate(&mut c.client)?;
+            p.put(c);
+            Ok(())
+        })
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))??;
+        // 拿到单进程锁以后才升级表结构：不在别的进程底下改表
+        let held = PgLock::take(&pool.config, lock).await?;
+        let migrating = held.is_some();
+        *pool.lock.lock().unwrap() = held;
+        let p = pool.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut c = p.take()?;
+            if migrating {
+                migrate(&mut c.client)?;
+            } else {
+                // 一次性命令、服务器在跑：不在服务器底下升级表结构，版本对不上就不做
+                let v: i64 = c
+                    .client
+                    .query_one("SELECT coalesce(max(version), 0) FROM oad_migrations", &[])
+                    .map(|r| r.get(0))
+                    .unwrap_or(0);
+                if v != MIGRATIONS.len() as i64 {
+                    return Err(instance::version_mismatch(v, MIGRATIONS.len()));
+                }
+            }
             p.put(c);
             Ok(())
         })
@@ -260,6 +474,10 @@ impl Engine for PgEngine {
     {
         let pool = self.pool.clone();
         async move {
+            // 单进程锁丢了就不再写（见 PgLock）
+            if write && let Some(e) = pool.lock_lost() {
+                return Err(e);
+            }
             let permit = pool
                 .permits
                 .clone()
@@ -276,5 +494,9 @@ impl Engine for PgEngine {
             .await
             .map_err(|e| Error::Internal(e.to_string()))?
         }
+    }
+
+    fn instance_lock_lost(&self) -> bool {
+        self.pool.lock_lost().is_some()
     }
 }

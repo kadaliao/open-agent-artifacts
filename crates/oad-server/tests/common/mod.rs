@@ -28,7 +28,14 @@ pub async fn open_storage(dir: &Path) -> Arc<dyn Storage> {
         .ok()
         .filter(|v| !v.is_empty())
     else {
-        return Arc::new(Sqlite::open(dir.join("oad.db")).unwrap());
+        // 单进程锁：同一个 dir 刚停掉的服务器可能还要靠运行时收尾才放锁，等锁别占着运行时的线程
+        let db = dir.join("oad.db");
+        return Arc::new(
+            tokio::task::spawn_blocking(move || Sqlite::open(db))
+                .await
+                .unwrap()
+                .unwrap(),
+        );
     };
     let file = dir.join("pg_schema");
     let name = match std::fs::read_to_string(&file) {

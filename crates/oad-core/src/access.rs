@@ -1481,29 +1481,7 @@ impl Core {
     /// 只有上传者和管理员能读，管理员确认它该属于哪一页以后用这个。节点要在、不在回收站里、和文件在同一个工作区；
     /// 已经有归属的也改。不查调用者的权限：只给服务器的运维用（能打开数据目录或数据库的人）。
     pub async fn set_file_home(&self, file_id: &str, node_id: &str) -> Result<FileRow> {
-        let f = self
-            .storage
-            .file(file_id)
-            .await?
-            .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))?;
-        match self.storage.page(node_id).await? {
-            Some(p) if p.workspace_id != f.workspace_id => {
-                return Err(Error::BadRequest(format!(
-                    "节点 {node_id} 和文件不在同一个工作区"
-                )));
-            }
-            Some(p) if p.deleted_at.is_none() => {}
-            _ => {
-                return Err(Error::NotFound(format!(
-                    "节点 {node_id} 不存在（或者在回收站里）"
-                )));
-            }
-        }
-        self.storage.set_file_home(file_id, Some(node_id)).await?;
-        self.storage
-            .file(file_id)
-            .await?
-            .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))
+        set_file_home(self.storage.as_ref(), file_id, node_id).await
     }
 
     /// 写内容时认领文件（M5 安全修复）：HTTP 或 MCP 往 node 里写了引用这些文件的内容，写的人是上传者（或者管理员）时，
@@ -1524,7 +1502,7 @@ impl Core {
     }
 
     /// 从 M5 之前的版本升级时的一次性步骤（Core 打开时做完再接请求，M5 安全修复第二轮）：
-    /// 1. 补记库里“文件”格子的引用（[`Core::backfill_row_file_refs`]）；
+    /// 1. 补记库里“文件”格子的引用（`backfill_row_file_refs`）；
     /// 2. 回填已有文件的归属（`Storage::backfill_file_homes`）。要用到第 1 步记下的引用，所以排在它后面；
     ///    以前在迁移 013 里做，比第 1 步早，库格子里的附件回填不到归属。
     ///
@@ -1536,35 +1514,70 @@ impl Core {
     /// 别人往自己的页面里写进来的引用不算：升级前人人能读文件，谁都可能把别人的文件地址写进自己更早的页面。
     /// 两步各用一个设置键记着做过没有（`access:row_file_refs`、`access:file_home`），做完才记，中途停了下次重做（都能重跑）。
     pub(crate) async fn upgrade_file_access(&self) -> Result<()> {
-        self.backfill_row_file_refs().await?;
-        if let Some(n) = self.storage.backfill_file_homes(FILE_HOME_KEY).await?
-            && n > 0
-        {
-            tracing::info!("升级：按上传者建过、编辑过的节点回填了 {n} 个文件的归属");
-        }
-        Ok(())
+        upgrade_file_access(self.storage.as_ref()).await
     }
+}
 
-    /// 以前库里“文件”格子用的上传文件没记 file_refs（只记了正文里的）：补记一次（行 → 文件），之后由搜索索引跟着记。
-    pub(crate) async fn backfill_row_file_refs(&self) -> Result<()> {
-        const KEY: &str = "access:row_file_refs";
-        if self.storage.setting(KEY).await?.is_some() {
-            return Ok(());
+/// 见 [`Core::set_file_home`]。只用存储：命令行不开 `Core` 也能用（服务器在跑时也行，见 [`crate::storage::InstanceLock::Shared`]）。
+pub async fn set_file_home(
+    storage: &dyn crate::Storage,
+    file_id: &str,
+    node_id: &str,
+) -> Result<FileRow> {
+    let f = storage
+        .file(file_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))?;
+    match storage.page(node_id).await? {
+        Some(p) if p.workspace_id != f.workspace_id => {
+            return Err(Error::BadRequest(format!(
+                "节点 {node_id} 和文件不在同一个工作区"
+            )));
         }
-        for (db, _) in self.storage.db_seqs().await? {
-            let (_, rows, _) = self.storage.db_rows(&db, None).await?;
-            for r in rows {
-                let files = row_files(&r);
-                if !files.is_empty() {
-                    self.storage.add_file_refs(&r.id, files).await?;
-                }
+        Some(p) if p.deleted_at.is_none() => {}
+        _ => {
+            return Err(Error::NotFound(format!(
+                "节点 {node_id} 不存在（或者在回收站里）"
+            )));
+        }
+    }
+    storage.set_file_home(file_id, Some(node_id)).await?;
+    storage
+        .file(file_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))
+}
+
+/// 见 [`Core::upgrade_file_access`]。只用存储：命令行列没有归属的文件之前也做一遍（做过了什么也不做）。
+pub async fn upgrade_file_access(storage: &dyn crate::Storage) -> Result<()> {
+    backfill_row_file_refs(storage).await?;
+    if let Some(n) = storage.backfill_file_homes(FILE_HOME_KEY).await?
+        && n > 0
+    {
+        tracing::info!("升级：按上传者建过、编辑过的节点回填了 {n} 个文件的归属");
+    }
+    Ok(())
+}
+
+/// 以前库里“文件”格子用的上传文件没记 file_refs（只记了正文里的）：补记一次（行 → 文件），之后由搜索索引跟着记。
+async fn backfill_row_file_refs(storage: &dyn crate::Storage) -> Result<()> {
+    const KEY: &str = "access:row_file_refs";
+    if storage.setting(KEY).await?.is_some() {
+        return Ok(());
+    }
+    for (db, _) in storage.db_seqs().await? {
+        let (_, rows, _) = storage.db_rows(&db, None).await?;
+        for r in rows {
+            let files = row_files(&r);
+            if !files.is_empty() {
+                storage.add_file_refs(&r.id, files).await?;
             }
         }
-        // 做完才记（中途停了下次重做；补记是 INSERT OR IGNORE，能重跑）
-        self.storage
-            .put_setting(KEY, Some(crate::ids::now_ms().to_string()))
-            .await
     }
+    // 做完才记（中途停了下次重做；补记是 INSERT OR IGNORE，能重跑）
+    storage
+        .put_setting(KEY, Some(crate::ids::now_ms().to_string()))
+        .await
 }
 
 impl Core {
