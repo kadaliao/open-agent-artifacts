@@ -1,15 +1,15 @@
-//! 时区：服务器默认用系统的（`OAD_TZ` 写 IANA 名字可以改，如 `Asia/Shanghai`），按时刻算偏移（有夏令时的地方对）。
+//! 时区：服务器默认用系统的（`OAA_TZ` 写 IANA 名字可以改，如 `Asia/Shanghai`），按时刻算偏移（有夏令时的地方对）。
 //! 以后每个人 / Agent 可以有自己的时区（users.timezone），见 [`crate::Core::timezone_for`]。
 use jiff::tz::TimeZone;
 
-/// 服务器的时区：`OAD_TZ`（IANA 名字）> 系统的 > UTC。
+/// 服务器的时区：`OAA_TZ`（IANA 名字）> 系统的 > UTC。
 pub fn server_tz() -> TimeZone {
-    if let Ok(name) = std::env::var("OAD_TZ") {
+    if let Some(name) = crate::env::var("TZ") {
         let name = name.trim();
         if !name.is_empty() {
             match TimeZone::get(name) {
                 Ok(tz) => return tz,
-                Err(e) => tracing::warn!("OAD_TZ={name} 不认识（{e}），用系统时区"),
+                Err(e) => tracing::warn!("OAA_TZ={name} 不认识（{e}），用系统时区"),
             }
         }
     }

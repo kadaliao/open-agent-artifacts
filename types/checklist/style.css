@@ -1,4 +1,4 @@
-/* 清单类型的样式：颜色、字体和网页（Open Agent Docs）一致；明暗跟着运行时设在 <html data-theme> 上的主题。 */
+/* 清单类型的样式：颜色、字体和网页（Open Agent Artifacts）一致；明暗跟着运行时设在 <html data-theme> 上的主题。 */
 :root {
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
     'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', system-ui, sans-serif;

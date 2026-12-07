@@ -1,5 +1,5 @@
 //! GitHub 仓库 / issue / PR：不带 token 的 REST API（每个 IP 每小时 60 次），超了就退到网页 meta。
-//! 设了 `OAD_GITHUB_TOKEN` 就带上（5000 次 / 小时）。
+//! 设了 `OAA_GITHUB_TOKEN` 就带上（5000 次 / 小时）。
 
 use serde_json::Value;
 use url::Url;
@@ -111,9 +111,7 @@ fn api_opts() -> RequestOpts {
         "2022-11-28",
     );
     o.accept = Some("application/vnd.github+json");
-    if let Ok(t) = std::env::var("OAD_GITHUB_TOKEN")
-        && !t.trim().is_empty()
-    {
+    if let Some(t) = crate::config_var("GITHUB_TOKEN") {
         o = o.header(
             reqwest::header::AUTHORIZATION,
             format!("Bearer {}", t.trim()),

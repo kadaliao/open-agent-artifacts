@@ -882,7 +882,7 @@ fn prompt_for(
     };
     let mut s = match (&t.block_id, is_reply) {
         (Some(b), false) => tr(
-            "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上写了评论：",
+            "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上写了评论：",
             &[
                 ("who", &who.name),
                 ("title", &title),
@@ -891,7 +891,7 @@ fn prompt_for(
             ],
         ),
         (Some(b), true) => tr(
-            "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上回复了评论：",
+            "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上回复了评论：",
             &[
                 ("who", &who.name),
                 ("title", &title),
@@ -900,11 +900,11 @@ fn prompt_for(
             ],
         ),
         (None, false) => tr(
-            "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里写了评论：",
+            "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里写了评论：",
             &[("who", &who.name), ("title", &title), ("page", &page.id)],
         ),
         (None, true) => tr(
-            "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里回复了评论：",
+            "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里回复了评论：",
             &[("who", &who.name), ("title", &title), ("page", &page.id)],
         ),
     };
@@ -954,7 +954,7 @@ fn request_prompt(
     };
     let v = live.to_string();
     let mut s = tr(
-        "你在 Open Agent Docs 里收到一个页面请求：{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）的页面里发来了请求。",
+        "你在 Open Agent Artifacts 里收到一个页面请求：{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）的页面里发来了请求。",
         &[
             ("who", who.name.as_str()),
             ("title", title.as_str()),
@@ -1014,12 +1014,12 @@ fn artifact_prompt(
     ];
     let mut s = if is_reply {
         tr(
-            "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上回复了评论：",
+            "你在 Open Agent Artifacts 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上回复了评论：",
             &args,
         )
     } else {
         tr(
-            "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上写了评论：",
+            "你在 Open Agent Artifacts 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上写了评论：",
             &args,
         )
     };

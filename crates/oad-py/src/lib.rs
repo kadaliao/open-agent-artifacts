@@ -1,9 +1,9 @@
-//! Python 绑定（PyPI 上的 open-agent-docs-server，模块 open_agent_docs_server）：在 Python 进程里起
-//! Open Agent Docs 服务器（自己的线程和 tokio 运行时），配置项和命令行程序一样（`OAD_*`，也可以写成
-//! `data_dir=` 这样的关键字参数）。一般不直接用：装 `open-agent-docs[server]`，SDK 的 `oad.start()` 会用它。
+//! Python 绑定（PyPI 上的 open-agent-artifacts-server，模块 open_agent_artifacts_server）：在 Python 进程里起
+//! Open Agent Artifacts 服务器（自己的线程和 tokio 运行时），配置项和命令行程序一样（`OAA_*`，也可以写成
+//! `data_dir=` 这样的关键字参数）。一般不直接用：装 `open-agent-artifacts[server]`，SDK 的 `oad.start()` 会用它。
 //!
 //! ```python
-//! import open_agent_docs as oad          # SDK
+//! import open_agent_artifacts as oad          # SDK
 //! with oad.start(data_dir="./data", auth="none") as server:
 //!     print(server.url)
 //! ```
@@ -13,7 +13,7 @@ use pyo3::types::PyDict;
 use std::sync::Mutex;
 
 /// 跑着的服务器。可以当上下文管理器用（退出时关掉）。
-#[pyclass(module = "open_agent_docs_server")]
+#[pyclass(module = "open_agent_artifacts_server")]
 struct Server {
     #[pyo3(get)]
     url: String,
@@ -50,16 +50,16 @@ impl Server {
     }
 
     fn __repr__(&self) -> String {
-        format!("<open_agent_docs_server.Server {}>", self.url)
+        format!("<open_agent_artifacts_server.Server {}>", self.url)
     }
 }
 
-/// 起服务器，监听好了返回。关键字参数是配置项（`OAD_*` 或 `data_dir`、`auth`、`port`……），
+/// 起服务器，监听好了返回。关键字参数是配置项（`OAA_*` 或 `data_dir`、`auth`、`port`……），
 /// 值转成字符串（列表用逗号连起来，True / False 是 1 / 0）；不给 port 时随便挑一个空端口。
 #[pyfunction]
 #[pyo3(signature = (**options))]
 fn start(py: Python<'_>, options: Option<&Bound<'_, PyDict>>) -> PyResult<Server> {
-    let mut vars: Vec<(String, String)> = vec![("OAD_PORT".into(), "0".into())];
+    let mut vars: Vec<(String, String)> = Vec::new();
     if let Some(d) = options {
         for (k, v) in d.iter() {
             if v.is_none() {
@@ -76,6 +76,10 @@ fn start(py: Python<'_>, options: Option<&Bound<'_, PyDict>>) -> PyResult<Server
             vars.push((k, v));
         }
     }
+    // 不给端口（port、OAA_PORT、OAD_PORT 都没有）时随便挑一个空端口
+    if !vars.iter().any(|(k, _)| oad_bin::key_name(k) == "OAA_PORT") {
+        vars.insert(0, ("OAA_PORT".into(), "0".into()));
+    }
     oad_bin::init_logging();
     let env = oad_bin::Env::with(vars);
     let b = py
@@ -89,7 +93,7 @@ fn start(py: Python<'_>, options: Option<&Bound<'_, PyDict>>) -> PyResult<Server
 }
 
 #[pymodule]
-fn open_agent_docs_server(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn open_agent_artifacts_server(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Server>()?;
     m.add_function(wrap_pyfunction!(start, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

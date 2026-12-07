@@ -1,4 +1,4 @@
-//! 嵌入：`?format=html` 出只读 HTML（白名单、占位、文件地址按 OAD_PUBLIC_URL 拼完整）、`/embed/content.css`（不登录、ETag、缓存）、
+//! 嵌入：`?format=html` 出只读 HTML（白名单、占位、文件地址按 OAA_PUBLIC_URL 拼完整）、`/embed/content.css`（不登录、ETag、缓存）、
 //! `/auth/config` 里给网页的 `allowed_origins`。
 mod common;
 use common::*;
@@ -29,7 +29,7 @@ async fn content_html() {
         html.contains("<div class=\"oad-math-block\" data-latex=\"E = mc^2\">E = mc^2</div>"),
         "{html}"
     );
-    // 没设 OAD_PUBLIC_URL：文件是相对地址
+    // 没设 OAA_PUBLIC_URL：文件是相对地址
     assert!(
         html.contains("<img src=\"/api/v1/files/abc123/a.png\""),
         "{html}"

@@ -1,4 +1,4 @@
-//! S3 兼容的文件存储（AWS S3、MinIO、R2、OSS 的 S3 接口……）：`OAD_BLOB_URL=s3://<bucket>/<前缀>?region=..&endpoint=..`，
+//! S3 兼容的文件存储（AWS S3、MinIO、R2、OSS 的 S3 接口……）：`OAA_BLOB_URL=s3://<bucket>/<前缀>?region=..&endpoint=..`，
 //! 密钥从 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`（可选 `AWS_SESSION_TOKEN`）读。给了 endpoint 用路径式地址
 //! （`<endpoint>/<bucket>/<key>`，MinIO 这样），没给用 AWS 的虚拟主机式（`https://<bucket>.s3.<region>.amazonaws.com/<key>`）。
 //! 签名是 SigV4。
@@ -27,15 +27,15 @@ impl S3Config {
     /// 从 `s3://bucket/prefix?region=..&endpoint=..` 和环境变量读。
     pub fn from_url(u: &str) -> Result<S3Config> {
         let url =
-            url::Url::parse(u).map_err(|e| Error::BadRequest(format!("OAD_BLOB_URL 不对：{e}")))?;
+            url::Url::parse(u).map_err(|e| Error::BadRequest(format!("OAA_BLOB_URL 不对：{e}")))?;
         if url.scheme() != "s3" {
             return Err(Error::BadRequest(
-                "OAD_BLOB_URL 要是 s3://bucket/前缀".into(),
+                "OAA_BLOB_URL 要是 s3://bucket/前缀".into(),
             ));
         }
         let bucket = url.host_str().unwrap_or("").to_string();
         if bucket.is_empty() {
-            return Err(Error::BadRequest("OAD_BLOB_URL 里没有 bucket".into()));
+            return Err(Error::BadRequest("OAA_BLOB_URL 里没有 bucket".into()));
         }
         let q = |k: &str| {
             url.query_pairs()

@@ -1413,7 +1413,7 @@ async fn public_share() {
         "readonly:true",
         "noindex",
         "公开&lt;投票&gt;",
-        "Open Agent Docs",
+        "Open Agent Artifacts",
     ] {
         assert!(page.contains(want), "{want}：{page}");
     }

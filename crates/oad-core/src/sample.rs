@@ -1,7 +1,7 @@
 //! `sample` 能力（docs/m2-contract.md §5）：页面让模型写一段。服务器转给配置好的 OpenAI 兼容接口（`{base}/chat/completions`），
 //! 可以一次给全文，也可以流式逐段给。
 //!
-//! key（`OAD_LLM_API_KEY`）只放在请求头里：不进日志、不进错误信息、不进响应；上游的原始响应也不往外传。
+//! key（`OAA_LLM_API_KEY`）只放在请求头里：不进日志、不进错误信息、不进响应；上游的原始响应也不往外传。
 use crate::model::Principal;
 use crate::{Core, Error, Result};
 use serde::Deserialize;
@@ -17,7 +17,7 @@ const MAX_TEXT: usize = 256 << 10;
 /// messages 最多几条。
 const MAX_MESSAGES: usize = 100;
 
-/// 模型的配置（`OAD_LLM_*`）。故意不实现 Debug：免得 key 被打进日志。
+/// 模型的配置（`OAA_LLM_*`）。故意不实现 Debug：免得 key 被打进日志。
 #[derive(Clone)]
 pub struct SampleConfig {
     /// 如 `https://api.openai.com/v1`（后面拼 `/chat/completions`）
@@ -53,7 +53,7 @@ pub(crate) struct Inner {
     hits: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
-/// 模型（没配置时什么都不做）。服务器的配置（`OAD_LLM_*`）在这里；工作区覆盖的见 [`crate::wsettings`]。
+/// 模型（没配置时什么都不做）。服务器的配置（`OAA_LLM_*`）在这里；工作区覆盖的见 [`crate::wsettings`]。
 #[derive(Default)]
 pub struct Sampler {
     inner: RwLock<Option<Arc<Inner>>>,
@@ -68,7 +68,7 @@ impl Inner {
         let mut b = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(cfg.timeout)
-            .user_agent("open-agent-docs");
+            .user_agent("open-agent-artifacts");
         if guarded {
             b = b
                 .no_proxy()
@@ -164,7 +164,7 @@ pub(crate) fn not_configured() -> Error {
     Error::coded(
         503,
         "not_configured",
-        "服务器没有配置模型（OAD_LLM_BASE_URL、OAD_LLM_MODEL）",
+        "服务器没有配置模型（OAA_LLM_BASE_URL、OAA_LLM_MODEL）",
         Value::Null,
     )
 }

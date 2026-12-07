@@ -3,23 +3,23 @@ requires = ["maturin>=1.9,<2"]
 build-backend = "maturin"
 
 [project]
-name = "open-agent-docs-server"
+name = "open-agent-artifacts-server"
 version = "0.4.0"
-description = "Open Agent Docs server (Rust, PyO3) that runs inside a Python process. Normally installed via pip install \"open-agent-docs[server]\" and used through open_agent_docs.start()"
+description = "Open Agent Artifacts server (Rust, PyO3) that runs inside a Python process. Normally installed via pip install \"open-agent-artifacts[server]\" and used through open_agent_artifacts.start()"
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
 requires-python = ">=3.9"
 classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]
 
 [project.urls]
-Homepage = "https://github.com/kadaliao/open-agent-docs"
-Source = "https://github.com/kadaliao/open-agent-docs/tree/main/crates/oad-py"
-"简体中文 (Chinese)" = "https://github.com/kadaliao/open-agent-docs/blob/main/crates/oad-py/README.zh-CN.md"
+Homepage = "https://github.com/kadaliao/open-agent-artifacts"
+Source = "https://github.com/kadaliao/open-agent-artifacts/tree/main/crates/oad-py"
+"简体中文 (Chinese)" = "https://github.com/kadaliao/open-agent-artifacts/blob/main/crates/oad-py/README.zh-CN.md"
 
 [project.optional-dependencies]
 test = ["pytest>=8", "httpx>=0.27"]
 
 [tool.maturin]
-module-name = "open_agent_docs_server"
+module-name = "open_agent_artifacts_server"
 features = []
 python-source = "python"

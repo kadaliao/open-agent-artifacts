@@ -104,7 +104,7 @@ async fn auth(State(core): State<Arc<Core>>, mut req: Request, next: Next) -> Re
                 .into_response();
             res.headers_mut().insert(
                 header::WWW_AUTHENTICATE,
-                HeaderValue::from_static("Bearer realm=\"open-agent-docs\""),
+                HeaderValue::from_static("Bearer realm=\"open-agent-artifacts\""),
             );
             res
         }
@@ -1906,7 +1906,7 @@ impl ServerHandler for OadMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
-                "open-agent-docs",
+                "open-agent-artifacts",
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(INSTRUCTIONS)

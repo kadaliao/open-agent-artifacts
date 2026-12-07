@@ -1,4 +1,4 @@
-//! `open-agent-docs channel`：给 Claude Code 用的 channel（stdio MCP 服务）。
+//! `open-agent-artifacts channel`：给 Claude Code 用的 channel（stdio MCP 服务）。
 //!
 //! Claude Code 只认它自己拉起的 stdio 进程当 channel，远程的 `/mcp` 当不了，所以单独一个小进程：
 //! 订阅服务器的 `/api/v1/agent/notifications/stream`，每来一条通知就发一个
@@ -19,11 +19,11 @@ use std::time::Duration;
 use tracing::{info, warn};
 
 const INSTRUCTIONS: &str = "\
-Open Agent Docs 的通知（有人在评论里叫你）会以 <channel source=\"…\" notification_id=\"…\" page_id=\"…\" thread_id=\"…\"> 的形式送进来，\
-正文写了是谁、在哪一页哪一段、说了什么、该怎么回。用 Open Agent Docs 的 MCP 工具（read_page、comment、edit_page）处理，\
+Open Agent Artifacts 的通知（有人在评论里叫你）会以 <channel source=\"…\" notification_id=\"…\" page_id=\"…\" thread_id=\"…\"> 的形式送进来，\
+正文写了是谁、在哪一页哪一段、说了什么、该怎么回。用 Open Agent Artifacts 的 MCP 工具（read_page、comment、edit_page）处理，\
 处理完调用 my_notifications(after: <notification_id>) 把它标成已处理；不确认的话下次连上会再送一遍。这个 channel 只送不收，不用回复它。\n\
-Open Agent Docs notifications (someone mentioned you in a comment) arrive as <channel source=\"…\" notification_id=\"…\" page_id=\"…\" thread_id=\"…\">; \
-the body says who, on which page and passage, what they said and how to reply. Handle them with the Open Agent Docs MCP tools (read_page, comment, edit_page), \
+Open Agent Artifacts notifications (someone mentioned you in a comment) arrive as <channel source=\"…\" notification_id=\"…\" page_id=\"…\" thread_id=\"…\">; \
+the body says who, on which page and passage, what they said and how to reply. Handle them with the Open Agent Artifacts MCP tools (read_page, comment, edit_page), \
 then call my_notifications(after: <notification_id>) to mark it handled; unconfirmed ones are delivered again next time. This channel is one-way: don't reply to it.";
 
 #[derive(Clone)]
@@ -54,7 +54,7 @@ impl ServerHandler for Channel {
         caps.experimental = Some(exp);
         ServerConfig::new(caps)
             .with_server_info(Implementation::new(
-                "open-agent-docs-channel",
+                "open-agent-artifacts-channel",
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(INSTRUCTIONS)
@@ -248,7 +248,7 @@ pub async fn run(opts: Opts) -> Result<(), String> {
     oad_core::notify::install_tls();
     let http = reqwest::Client::builder()
         .user_agent(concat!(
-            "open-agent-docs-channel/",
+            "open-agent-artifacts-channel/",
             env!("CARGO_PKG_VERSION")
         ))
         .connect_timeout(Duration::from_secs(15))

@@ -1378,7 +1378,7 @@ impl Core {
         Ok(false)
     }
 
-    /// 管理员把文件归到一个节点（M5 安全修复第二轮；命令行 `open-agent-docs file claim`）：升级以后回填不到归属的文件
+    /// 管理员把文件归到一个节点（M5 安全修复第二轮；命令行 `open-agent-artifacts file claim`）：升级以后回填不到归属的文件
     /// 只有上传者和管理员能读，管理员确认它该属于哪一页以后用这个。节点要在、不在回收站里、和文件在同一个工作区；
     /// 已经有归属的也改。不查调用者的权限：只给服务器的运维用（能打开数据目录或数据库的人）。
     pub async fn set_file_home(&self, file_id: &str, node_id: &str) -> Result<FileRow> {

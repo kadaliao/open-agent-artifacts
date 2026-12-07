@@ -39,7 +39,7 @@ pub fn normalize_origin(o: &str) -> String {
     }
 }
 
-/// 允许跨源的 Origin：`OAD_ALLOWED_ORIGINS` 加上 `OAD_PUBLIC_URL` 的 origin（规范化、去重）。
+/// 允许跨源的 Origin：`OAA_ALLOWED_ORIGINS` 加上 `OAA_PUBLIC_URL` 的 origin（规范化、去重）。
 /// 写请求和 WebSocket 的 Origin 检查、CORS、`/auth/config` 的 `allowed_origins`（iframe 认不认 `oad:token`）都用它。
 pub fn allowed_origins(cfg: &ServerConfig) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -174,7 +174,7 @@ pub async fn check(State(s): State<AppState>, req: Request, next: Next) -> Respo
                 .is_some_and(|p| self::host_name(authority_of(p)) == host_name)
             || content_host.as_deref() == Some(host_name.as_str());
         if !ok {
-            return forbidden("Host 不在允许列表里（设 OAD_ALLOWED_HOSTS 或 OAD_PUBLIC_URL）");
+            return forbidden("Host 不在允许列表里（设 OAA_ALLOWED_HOSTS 或 OAA_PUBLIC_URL）");
         }
     }
 
@@ -208,7 +208,7 @@ pub async fn check(State(s): State<AppState>, req: Request, next: Next) -> Respo
             && LOOPBACK.contains(&self::host_name(auth).as_str());
         let listed = allowed_origins(cfg).contains(&o);
         if o == "null" || !(same || local_dev || listed) {
-            return forbidden("Origin 不在允许列表里（嵌入时设 OAD_ALLOWED_ORIGINS）");
+            return forbidden("Origin 不在允许列表里（嵌入时设 OAA_ALLOWED_ORIGINS）");
         }
     }
     next.run(req).await

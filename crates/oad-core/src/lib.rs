@@ -15,6 +15,7 @@ pub mod dbdoc;
 pub mod dbengine;
 pub mod dbschema;
 pub mod docx;
+pub mod env;
 mod error;
 pub mod events;
 pub mod filehome;
@@ -92,13 +93,13 @@ const LOCAL_USER_EMAIL: &str = "local@localhost";
 #[derive(Clone)]
 pub struct MediaConfig {
     pub blobs: Arc<dyn BlobStore>,
-    /// 抓外部网页、图片：超时、代理（`OAD_FETCH_PROXY`）、允许的内网网段（测试、本机开发）。
+    /// 抓外部网页、图片：超时、代理（`OAA_FETCH_PROXY`）、允许的内网网段（测试、本机开发）。
     pub fetch: oad_unfurl::FetchConfig,
     /// 上传上限（字节）。
     pub max_upload: usize,
     /// 开不开链接解析（默认开）。
     pub unfurl: bool,
-    /// 搜索索引的目录（`OAD_DATA_DIR/search`）；不给放内存里，每次启动重建。
+    /// 搜索索引的目录（`OAA_DATA_DIR/search`）；不给放内存里，每次启动重建。
     pub search_dir: Option<std::path::PathBuf>,
 }
 
@@ -187,9 +188,9 @@ pub struct Core {
     touched: Mutex<HashMap<String, i64>>,
     /// 数据库的计算引擎（缓存）。
     pub dbcache: dbengine::DbCache,
-    /// 服务器的时区（数据库算“今天”、相对日期、创建时间的显示）：`OAD_TZ`（IANA 名字）> 系统的。
+    /// 服务器的时区（数据库算“今天”、相对日期、创建时间的显示）：`OAA_TZ`（IANA 名字）> 系统的。
     pub timezone: jiff::tz::TimeZone,
-    /// 本地登录模式下怎么注册（`OAD_SIGNUP`），见 [`Core::signup_mode`]。
+    /// 本地登录模式下怎么注册（`OAA_SIGNUP`），见 [`Core::signup_mode`]。
     signup: std::sync::atomic::AtomicU8,
     /// 签文件地址（`?exp=&sig=`）的密钥，见 [`signed`]。
     pub signer: signed::UrlSigner,

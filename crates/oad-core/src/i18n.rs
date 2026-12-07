@@ -250,19 +250,19 @@ impl crate::Core {
 pub static CORE: Table = &[
     // 第 6 阶段：JWT、S3、翻页
     (
-        "OAD_AUTH=jwt 要给 OAD_JWT_SECRET 或 OAD_JWT_JWKS_URL",
-        "OAD_AUTH=jwt needs OAD_JWT_SECRET or OAD_JWT_JWKS_URL",
+        "OAA_AUTH=jwt 要给 OAA_JWT_SECRET 或 OAA_JWT_JWKS_URL",
+        "OAA_AUTH=jwt needs OAA_JWT_SECRET or OAA_JWT_JWKS_URL",
     ),
     (
         "cursor 不对：用上一页给的 next_cursor",
         "Invalid cursor: use the next_cursor from the previous page",
     ),
-    ("OAD_BLOB_URL 不对：{e}", "Invalid OAD_BLOB_URL: {e}"),
+    ("OAA_BLOB_URL 不对：{e}", "Invalid OAA_BLOB_URL: {e}"),
     (
-        "OAD_BLOB_URL 要是 s3://bucket/前缀",
-        "OAD_BLOB_URL must be s3://bucket/prefix",
+        "OAA_BLOB_URL 要是 s3://bucket/前缀",
+        "OAA_BLOB_URL must be s3://bucket/prefix",
     ),
-    ("OAD_BLOB_URL 里没有 bucket", "OAD_BLOB_URL has no bucket"),
+    ("OAA_BLOB_URL 里没有 bucket", "OAA_BLOB_URL has no bucket"),
     ("S3 要设 AWS_ACCESS_KEY_ID", "S3 needs AWS_ACCESS_KEY_ID"),
     (
         "S3 要设 AWS_SECRET_ACCESS_KEY",
@@ -443,20 +443,20 @@ pub static CORE: Table = &[
     // 写给 Agent 的通知（prompt_for）
     ("（无标题）", "(Untitled)"),
     (
-        "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上写了评论：",
-        "You were mentioned in Open Agent Docs. {who} commented on block ⟦{block}⟧ of page \"{title}\" (page_id: {page}):",
+        "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上写了评论：",
+        "You were mentioned in Open Agent Artifacts. {who} commented on block ⟦{block}⟧ of page \"{title}\" (page_id: {page}):",
     ),
     (
-        "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上回复了评论：",
-        "You were mentioned in Open Agent Docs. {who} replied to a comment on block ⟦{block}⟧ of page \"{title}\" (page_id: {page}):",
+        "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）的块 ⟦{block}⟧ 上回复了评论：",
+        "You were mentioned in Open Agent Artifacts. {who} replied to a comment on block ⟦{block}⟧ of page \"{title}\" (page_id: {page}):",
     ),
     (
-        "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里写了评论：",
-        "You were mentioned in Open Agent Docs. {who} commented on page \"{title}\" (page_id: {page}):",
+        "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里写了评论：",
+        "You were mentioned in Open Agent Artifacts. {who} commented on page \"{title}\" (page_id: {page}):",
     ),
     (
-        "你在 Open Agent Docs 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里回复了评论：",
-        "You were mentioned in Open Agent Docs. {who} replied to a comment on page \"{title}\" (page_id: {page}):",
+        "你在 Open Agent Artifacts 里被叫到了。{who} 在页面《{title}》（page_id: {page}）里回复了评论：",
+        "You were mentioned in Open Agent Artifacts. {who} replied to a comment on page \"{title}\" (page_id: {page}):",
     ),
     ("选中的原文：「{quote}」", "Selected text: \"{quote}\""),
     ("评论：{body}", "Comment: {body}"),
@@ -806,12 +806,12 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
         "anchor.data is too large (at most 4 KB)",
     ),
     (
-        "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上写了评论：",
-        "You were mentioned in Open Agent Docs. {who} commented on the artifact \"{title}\" (artifact_id: {id}, latest version v{v}):",
+        "你在 Open Agent Artifacts 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上写了评论：",
+        "You were mentioned in Open Agent Artifacts. {who} commented on the artifact \"{title}\" (artifact_id: {id}, latest version v{v}):",
     ),
     (
-        "你在 Open Agent Docs 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上回复了评论：",
-        "You were mentioned in Open Agent Docs. {who} replied to a comment on the artifact \"{title}\" (artifact_id: {id}, latest version v{v}):",
+        "你在 Open Agent Artifacts 里被叫到了。{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）上回复了评论：",
+        "You were mentioned in Open Agent Artifacts. {who} replied to a comment on the artifact \"{title}\" (artifact_id: {id}, latest version v{v}):",
     ),
     (
         "锚点（页面给的数据）：{anchor}",
@@ -1175,8 +1175,8 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
         "This artifact has no agent to take requests (the declared name wasn't found, and neither the author nor the creator is an agent)",
     ),
     (
-        "你在 Open Agent Docs 里收到一个页面请求：{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）的页面里发来了请求。",
-        "You received a page request in Open Agent Docs: {who} sent a request from the page of the artifact \"{title}\" (artifact_id: {id}, latest version v{v}).",
+        "你在 Open Agent Artifacts 里收到一个页面请求：{who} 在作品《{title}》（artifact_id: {id}，最新版 v{v}）的页面里发来了请求。",
+        "You received a page request in Open Agent Artifacts: {who} sent a request from the page of the artifact \"{title}\" (artifact_id: {id}, latest version v{v}).",
     ),
     ("请求：{body}", "Request: {body}"),
     ("页面附带的数据：{data}", "Data from the page: {data}"),
@@ -1193,8 +1193,8 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "Too many model requests (at most {n} per person per minute)",
     ),
     (
-        "服务器没有配置模型（OAD_LLM_BASE_URL、OAD_LLM_MODEL）",
-        "The server has no model configured (OAD_LLM_BASE_URL, OAD_LLM_MODEL)",
+        "服务器没有配置模型（OAA_LLM_BASE_URL、OAA_LLM_MODEL）",
+        "The server has no model configured (OAA_LLM_BASE_URL, OAA_LLM_MODEL)",
     ),
     (
         "模型服务出错了（HTTP {status}）",
@@ -1335,16 +1335,16 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "Only admins can read the audit log",
     ),
     (
-        "OIDC 要配 OAD_OIDC_ISSUER 和 OAD_OIDC_CLIENT_ID",
-        "OIDC needs OAD_OIDC_ISSUER and OAD_OIDC_CLIENT_ID",
+        "OIDC 要配 OAA_OIDC_ISSUER 和 OAA_OIDC_CLIENT_ID",
+        "OIDC needs OAA_OIDC_ISSUER and OAA_OIDC_CLIENT_ID",
     ),
     (
-        "OAD_OIDC_ISSUER 要是 http(s):// 开头的地址",
-        "OAD_OIDC_ISSUER must start with http(s)://",
+        "OAA_OIDC_ISSUER 要是 http(s):// 开头的地址",
+        "OAA_OIDC_ISSUER must start with http(s)://",
     ),
     (
-        "OIDC 登录只能和本地登录（OAD_AUTH=local）一起用",
-        "OIDC login only works with local login (OAD_AUTH=local)",
+        "OIDC 登录只能和本地登录（OAA_AUTH=local）一起用",
+        "OIDC login only works with local login (OAA_AUTH=local)",
     ),
     (
         "content_csp_sources 里的 {v} 不行：只能是 https://主机[:端口]、https://*.主机，或者 http://localhost[:端口]、http://127.0.0.1[:端口]",
@@ -1379,8 +1379,8 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "sample.api_key can't contain spaces",
     ),
     (
-        "要用 sample 得有 base_url 和 model（这个工作区填，或者服务器配 OAD_LLM_*）",
-        "sample needs a base_url and a model (set them here, or OAD_LLM_* on the server)",
+        "要用 sample 得有 base_url 和 model（这个工作区填，或者服务器配 OAA_LLM_*）",
+        "sample needs a base_url and a model (set them here, or OAA_LLM_* on the server)",
     ),
     (
         "Agent 不能看、改工作区设置",

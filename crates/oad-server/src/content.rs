@@ -20,7 +20,7 @@ use bytes::Bytes;
 use oad_core::artifacts::{INDEX, RESERVED, TicketError};
 use oad_core::types::Content;
 
-/// 默认允许页面加载的 CDN（`OAD_CONTENT_CSP_SOURCES` 追加，`none` 清空）。
+/// 默认允许页面加载的 CDN（`OAA_CONTENT_CSP_SOURCES` 追加，`none` 清空）。
 pub const DEFAULT_CDN: &[&str] = &[
     "https://cdnjs.cloudflare.com",
     "https://cdn.jsdelivr.net",
@@ -73,7 +73,7 @@ impl tower_http::compression::Predicate for Compressible {
     }
 }
 
-/// frame-ancestors：同域名模式 `'self'`（加上 `OAD_ALLOWED_ORIGINS`）；配了内容域名时是应用的源和 `OAD_ALLOWED_ORIGINS`。
+/// frame-ancestors：同域名模式 `'self'`（加上 `OAA_ALLOWED_ORIGINS`）；配了内容域名时是应用的源和 `OAA_ALLOWED_ORIGINS`。
 fn frame_ancestors(s: &AppState) -> String {
     let list = crate::guard::allowed_origins(&s.config);
     if s.config.content_url.is_none() {
@@ -88,7 +88,7 @@ fn frame_ancestors(s: &AppState) -> String {
 }
 
 /// 内容的 CSP（每个响应都带）。`sources` 是能加载脚本、样式、字体的来源：作品所在工作区设了白名单就用它（M5），
-/// 否则是服务器的 `OAD_CONTENT_CSP_SOURCES`。
+/// 否则是服务器的 `OAA_CONTENT_CSP_SOURCES`。
 pub(crate) fn csp(s: &AppState, sources: &[String]) -> String {
     let cdn = sources.join(" ");
     let sp = |x: &str| {

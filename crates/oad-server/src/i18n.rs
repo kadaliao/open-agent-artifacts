@@ -58,12 +58,12 @@ pub static SERVER: Table = &[
         "role must be viewer, editor, admin or owner",
     ),
     (
-        "Host 不在允许列表里（设 OAD_ALLOWED_HOSTS 或 OAD_PUBLIC_URL）",
-        "Host is not allowed (set OAD_ALLOWED_HOSTS or OAD_PUBLIC_URL)",
+        "Host 不在允许列表里（设 OAA_ALLOWED_HOSTS 或 OAA_PUBLIC_URL）",
+        "Host is not allowed (set OAA_ALLOWED_HOSTS or OAA_PUBLIC_URL)",
     ),
     (
-        "Origin 不在允许列表里（嵌入时设 OAD_ALLOWED_ORIGINS）",
-        "Origin is not allowed (set OAD_ALLOWED_ORIGINS when embedding)",
+        "Origin 不在允许列表里（嵌入时设 OAA_ALLOWED_ORIGINS）",
+        "Origin is not allowed (set OAA_ALLOWED_ORIGINS when embedding)",
     ),
     // 作品
     ("请求太大（最多 {n} MB）", "Request too large (max {n} MB)"),
@@ -73,7 +73,10 @@ pub static SERVER: Table = &[
         "沙箱里的页面（Origin: null）不能访问接口",
         "Sandboxed pages (Origin: null) can't call the API",
     ),
-    ("由 Open Agent Docs 托管", "Hosted on Open Agent Docs"),
+    (
+        "由 Open Agent Artifacts 托管",
+        "Hosted on Open Agent Artifacts",
+    ),
     ("访客", "Visitor"),
     // 分享页面
     ("服务器出错了", "Something went wrong on the server"),

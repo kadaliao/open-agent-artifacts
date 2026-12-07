@@ -18,6 +18,16 @@ pub mod ssrf;
 
 use std::time::Duration;
 
+/// 读用户配置：先 `OAA_<名字>`，再旧名字 `OAD_<名字>`，空的算没设（和 `oad_core::env::var` 一样；
+/// 这个 crate 在 oad-core 下面，用不了它）。
+pub(crate) fn config_var(name: &str) -> Option<String> {
+    ["OAA_", "OAD_"].iter().find_map(|p| {
+        std::env::var(format!("{p}{name}"))
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+    })
+}
+
 pub use error::{Error, Result};
 pub use fetch::{FetchConfig, Fetcher, RequestOpts};
 pub use key::{cache_key, failure_backoff, ttl};

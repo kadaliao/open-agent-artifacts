@@ -45,7 +45,7 @@ pub const CAPABILITIES: &[&str] = &[
     "content",
 ];
 
-/// 限制（见约定 §1；`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_DB_MAX_MB`、`OAD_CONTENT_TICKET_TTL` 能改）。单个文件的上限用上传的（`OAD_MAX_UPLOAD_MB`）。
+/// 限制（见约定 §1；`OAA_ARTIFACT_MAX_MB`、`OAA_STATE_MAX_MB`、`OAA_DB_MAX_MB`、`OAA_CONTENT_TICKET_TTL` 能改）。单个文件的上限用上传的（`OAA_MAX_UPLOAD_MB`）。
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// 一个版本所有文件合计（字节）
@@ -262,7 +262,7 @@ pub struct ArtifactList {
 /// 服务器这边配没配的功能。
 #[derive(Serialize, Clone, Copy, Debug, utoipa::ToSchema)]
 pub struct Features {
-    /// 配了模型（`OAD_LLM_*`），`sample` 能用
+    /// 配了模型（`OAA_LLM_*`），`sample` 能用
     pub sample: bool,
 }
 

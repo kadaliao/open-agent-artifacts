@@ -1,6 +1,6 @@
 //! 作品类型（M3，docs/m3-contract.md §1、§2、§4、§5、§6）：第三方投票类型（content + state，votes/ 是 own）从安装到卸载；
 //! 坏的类型包；HTTP 和 MCP 的列表、详情、建作品；内容服务（作品的文件从作品取、页面从类型取、注入运行时）；
-//! 路径越界、schema、能力越权；大版本；卸载（在用 409、没用的回收文件）；类型不可用的提示页；OAD_TYPES_DIR 的内置类型；原生类型。
+//! 路径越界、schema、能力越权；大版本；卸载（在用 409、没用的回收文件）；类型不可用的提示页；OAA_TYPES_DIR 的内置类型；原生类型。
 //! 设了 OAD_TEST_POSTGRES_URL 时跑在 Postgres 上。
 mod common;
 use common::*;
@@ -920,7 +920,7 @@ fn write_dir(root: &std::path::Path, name: &str, files: &Files) {
     }
 }
 
-/// 2. OAD_TYPES_DIR 的内置类型：坏的跳过；列表里是 builtin；从它建（模板、自定义 entry 和 content.root）；
+/// 2. OAA_TYPES_DIR 的内置类型：坏的跳过；列表里是 builtin；从它建（模板、自定义 entry 和 content.root）；
 /// 页面和样式从内存出（ETag、Range）；导入成类型作品；不能装同名的、不能卸。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn builtin_types_dir() {

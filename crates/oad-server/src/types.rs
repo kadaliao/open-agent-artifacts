@@ -1,7 +1,7 @@
 //! 作品类型的接口（docs/m3-contract.md §5）：列表、详情、类型的文件、安装（zip 或网址）、卸载。
 //!
 //! 内置类型：仓库的 `types/<id>/` 由 build.rs 打进二进制（能压缩的只放 brotli），进程里第一次用到时解开、校验一次；
-//! `OAD_TYPES_DIR`（[`crate::ServerConfig::types_dir`]）下的类型在后面，同一个 id 盖掉打包的。坏的记警告、跳过。
+//! `OAA_TYPES_DIR`（[`crate::ServerConfig::types_dir`]）下的类型在后面，同一个 id 盖掉打包的。坏的记警告、跳过。
 //! 那个目录里的文件变了会自动重新读（[`watch_types_dir`]），不用重启。
 use crate::api::{ApiResult, Auth};
 use crate::openapi::ErrorBody;
@@ -75,7 +75,7 @@ pub(crate) fn load_builtin(s: &AppState) {
     if let Some(d) = &s.config.types_dir {
         let lim = s.core.artifacts.limits();
         let disk = oad_core::types::load_types_dir(d, &lim);
-        tracing::info!(dir = %d.display(), count = disk.len(), "从 OAD_TYPES_DIR 读了类型");
+        tracing::info!(dir = %d.display(), count = disk.len(), "从 OAA_TYPES_DIR 读了类型");
         list.extend(disk.into_iter().map(Arc::new));
     }
     s.core.types.set_builtin(list);

@@ -55,19 +55,19 @@ pub struct ServerConfig {
     /// 同一个 IP（不管邮箱）在 `login_window` 里最多失败几次：防止从一个 IP 换着邮箱试密码。
     pub login_ip_max_failures: u32,
     pub login_window: Duration,
-    /// 每个调用者每分钟最多多少次接口请求，0 不限（默认；命令行程序按 `OAD_RATE_LIMIT`，默认 1200）。
+    /// 每个调用者每分钟最多多少次接口请求，0 不限（默认；命令行程序按 `OAA_RATE_LIMIT`，默认 1200）。
     pub rate_limit: u32,
-    /// 文件签名地址（`?exp=&sig=`）的有效期，秒（`OAD_SIGNED_URL_TTL`，默认 86400）。
+    /// 文件签名地址（`?exp=&sig=`）的有效期，秒（`OAA_SIGNED_URL_TTL`，默认 86400）。
     pub signed_url_ttl: u64,
-    /// 作品内容的单独域名（`OAD_CONTENT_URL`，如 `https://usercontent.example.com`）。配了以后这个域名只出 `/c/…` 和
+    /// 作品内容的单独域名（`OAA_CONTENT_URL`，如 `https://usercontent.example.com`）。配了以后这个域名只出 `/c/…` 和
     /// `/healthz`，应用域名上的 `/c/…` 404；不配就和应用同一个域名（内容响应照样带 CSP sandbox）。
     pub content_url: Option<String>,
     /// 作品页面能加载脚本、样式、字体的 CDN（CSP 里的 {CDN}）。默认 [`content::DEFAULT_CDN`]，
-    /// `OAD_CONTENT_CSP_SOURCES` 追加（`none` 清空）。
+    /// `OAA_CONTENT_CSP_SOURCES` 追加（`none` 清空）。
     pub content_csp_sources: Vec<String>,
-    /// 内置作品类型的目录（`OAD_TYPES_DIR`）：下面每个子目录是一个类型，和打进二进制的 `types/` 一起用，同一个 id 用这里的。
+    /// 内置作品类型的目录（`OAA_TYPES_DIR`）：下面每个子目录是一个类型，和打进二进制的 `types/` 一起用，同一个 id 用这里的。
     pub types_dir: Option<PathBuf>,
-    /// 信得过的反向代理（`OAD_TRUSTED_PROXIES`）：对端是它们时才看 `X-Forwarded-For`（审计、登录限流、请求限流的 IP）。
+    /// 信得过的反向代理（`OAA_TRUSTED_PROXIES`）：对端是它们时才看 `X-Forwarded-For`（审计、登录限流、请求限流的 IP）。
     /// 默认空：谁都不信，只用 TCP 对端地址。
     pub trusted_proxies: client_ip::TrustedProxies,
 }

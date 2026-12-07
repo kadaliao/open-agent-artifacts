@@ -4,7 +4,7 @@
 //! - `GET /auth/oidc/callback`：成功就设会话 cookie、跳到 next；失败跳到 `/login?error=<错误码>`（带上 next）。
 //!   错误码见 [`oad_core::oidc::Failure`]，不带提供方的原始报错。
 //!
-//! 回调地址是 `{OAD_PUBLIC_URL}/api/v1/auth/oidc/callback`（没配就用请求的源），要在提供方那边登记。
+//! 回调地址是 `{OAA_PUBLIC_URL}/api/v1/auth/oidc/callback`（没配就用请求的源），要在提供方那边登记。
 use crate::AppState;
 use axum::Router;
 use axum::extract::{Query, State};
@@ -23,7 +23,7 @@ pub fn routes() -> Router<AppState> {
 
 const COOKIE_PATH: &str = "/api/v1/auth/oidc";
 
-/// 流程 cookie：HttpOnly、SameSite=Lax（提供方跳回来是顶层的 GET，带得上），Secure 跟着 `OAD_COOKIE_SECURE`。
+/// 流程 cookie：HttpOnly、SameSite=Lax（提供方跳回来是顶层的 GET，带得上），Secure 跟着 `OAA_COOKIE_SECURE`。
 /// Max-Age 比流程长：过了 10 分钟回来时还认得出是“过期了”而不是“没有”。
 fn flow_cookie(s: &AppState, value: &str, max_age: i64) -> HeaderValue {
     let secure = if s.config.cookie_secure {

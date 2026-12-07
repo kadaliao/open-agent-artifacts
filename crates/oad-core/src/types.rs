@@ -3,7 +3,7 @@
 //!
 //! - 一个类型是一个目录（安装时是 zip）：`type.json`、`SKILL.md`、页面文件，可选的 `template/`、`schema.json`。
 //!   [`parse_package`] 校验并补全 `type.json`（[`TypeMeta`]），不合规 400 `invalid_type`，运行时版本不认识 400 `unsupported_runtime`。
-//! - 内置类型：服务器启动时从打进二进制的 `types/` 和 `OAD_TYPES_DIR` 读进内存（[`Types`]），不进库。
+//! - 内置类型：服务器启动时从打进二进制的 `types/` 和 `OAA_TYPES_DIR` 读进内存（[`Types`]），不进库。
 //! - 工作区安装的：`artifact_types` 一个版本一行，文件进 blob 存储，`type_blobs` 记引用，卸载时据此回收。
 //! - 作品记类型的 id 和建它时的大版本号；用的时候取这个大版本里装着的最新版（[`Core::find_type`]）：
 //!   先找工作区装的，再找内置的。找不到就是“类型不可用”。
@@ -649,7 +649,7 @@ impl boon::UrlLoader for NoLoader {
     }
 }
 
-const SCHEMA_URL: &str = "https://types.open-agent-docs.invalid/schema.json";
+const SCHEMA_URL: &str = "https://types.open-agent-artifacts.invalid/schema.json";
 
 fn compile_schema(
     schema: &Value,
@@ -716,7 +716,7 @@ pub struct TypePackage {
 
 /// 类型从哪来。
 pub enum TypeSource {
-    /// 内置（打进二进制的 types/、OAD_TYPES_DIR）：文件在内存里
+    /// 内置（打进二进制的 types/、OAA_TYPES_DIR）：文件在内存里
     Builtin { data: HashMap<String, Bytes> },
     /// 工作区装的：文件在 blob 存储里
     Installed {
@@ -824,7 +824,7 @@ pub fn read_dir_files(dir: &Path) -> std::io::Result<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-/// `OAD_TYPES_DIR`：下面每个子目录是一个类型。坏的记警告、跳过。
+/// `OAA_TYPES_DIR`：下面每个子目录是一个类型。坏的记警告、跳过。
 pub fn load_types_dir(root: &Path, lim: &Limits) -> Vec<TypePackage> {
     let mut out = Vec::new();
     let mut dirs: Vec<_> = match std::fs::read_dir(root) {
@@ -835,7 +835,7 @@ pub fn load_types_dir(root: &Path, lim: &Limits) -> Vec<TypePackage> {
             .map(|e| e.path())
             .collect(),
         Err(e) => {
-            tracing::warn!(dir = %root.display(), "读不了 OAD_TYPES_DIR：{e}");
+            tracing::warn!(dir = %root.display(), "读不了 OAA_TYPES_DIR：{e}");
             return out;
         }
     };
@@ -859,7 +859,7 @@ pub struct Types {
 }
 
 impl Types {
-    /// 换掉内置类型；同一个 id 后面的覆盖前面的（`OAD_TYPES_DIR` 放在打包的后面）。
+    /// 换掉内置类型；同一个 id 后面的覆盖前面的（`OAA_TYPES_DIR` 放在打包的后面）。
     pub fn set_builtin(&self, list: Vec<Arc<TypePackage>>) {
         let mut m = BTreeMap::new();
         for p in list {
@@ -1309,7 +1309,7 @@ impl Core {
         Ok(self.summary_of(&pkg, versions).await)
     }
 
-    /// 从网址装：复用出站请求的安全检查（不连内网地址，除非 `OAD_WEBHOOK_ALLOW_PRIVATE`），大小上限同作品。
+    /// 从网址装：复用出站请求的安全检查（不连内网地址，除非 `OAA_WEBHOOK_ALLOW_PRIVATE`），大小上限同作品。
     pub async fn install_type_url(
         &self,
         workspace_id: &str,

@@ -569,7 +569,7 @@ pub(crate) async fn put_capabilities(
     ))
 }
 
-/// 内容地址的前缀：`OAD_CONTENT_URL` > `OAD_PUBLIC_URL` > 请求的源。
+/// 内容地址的前缀：`OAA_CONTENT_URL` > `OAA_PUBLIC_URL` > 请求的源。
 pub(crate) fn content_base(s: &AppState, headers: &HeaderMap) -> String {
     if let Some(u) = s.config.content_url.as_deref() {
         return crate::guard::normalize_origin(u);

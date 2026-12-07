@@ -438,7 +438,7 @@ pub trait Storage: Send + Sync + 'static {
     /// 从 M5 之前的版本升级时回填文件的归属（M5 安全修复第二轮，取代迁移 013 原来的回填）。只做一次：设置键 `key`
     /// 和回填在同一个事务里写，做过了返回 None；否则返回这次回填了几个。规则见 [`crate::access`] 的 `upgrade_file_access`。
     async fn backfill_file_homes(&self, key: &str) -> Result<Option<u64>>;
-    /// 管理员把文件的归属设成某个节点（`None` = 清掉），命令行 `open-agent-docs file claim` 用。
+    /// 管理员把文件的归属设成某个节点（`None` = 清掉），命令行 `open-agent-artifacts file claim` 用。
     async fn set_file_home(&self, file_id: &str, home: Option<&str>) -> Result<()>;
     /// 没有归属的文件（升级后只有上传者和管理员能读的），连同引用它的节点（`file_refs`），按上传时间排。
     async fn unowned_files(&self) -> Result<Vec<(FileRow, Vec<String>)>>;

@@ -4,7 +4,7 @@
 //! - 直连时用自定义 DNS 解析器：解析出的地址先过 `ssrf::classify_ip`，内网地址直接丢掉，
 //!   reqwest 只会连我们放行的地址，所以 DNS rebinding（检查时是公网、连接时变内网）绕不过去。
 //!   网址里直接写 IP 时 reqwest 不走解析器，由 `ssrf::check_url` 拦。
-//! - 不读系统代理环境变量（否则 HTTPS_PROXY 会让上面的检查失效）；只认 `OAD_FETCH_PROXY`。
+//! - 不读系统代理环境变量（否则 HTTPS_PROXY 会让上面的检查失效）；只认 `OAA_FETCH_PROXY`。
 //!   走代理时 DNS 由代理做，我们只能先自己解析一遍、有内网地址就拒绝——代理那边解析结果不同的话拦不住，见 README。
 //! - 整个抓取（含重定向）8 秒超时；正文边读边数，超过上限就停。
 
@@ -24,7 +24,7 @@ use crate::error::{Error, Result};
 use crate::ssrf;
 
 pub const DEFAULT_USER_AGENT: &str =
-    "Mozilla/5.0 (compatible; OpenAgentDocs-Unfurl/0.1; link preview bot)";
+    "Mozilla/5.0 (compatible; OpenAgentArtifacts-Unfurl/0.1; link preview bot)";
 
 /// 允许的网段（例外）。例如开发机上 Clash 的 fake-ip 段 `198.18.0.0/15`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,9 +73,9 @@ pub struct FetchConfig {
     pub max_redirects: usize,
     pub user_agent: String,
     pub accept_language: String,
-    /// `OAD_FETCH_PROXY`，例如 `http://127.0.0.1:7890` 或 `socks5h://…`（reqwest 需开 socks 特性，本实验没开）。
+    /// `OAA_FETCH_PROXY`，例如 `http://127.0.0.1:7890` 或 `socks5h://…`（reqwest 需开 socks 特性，本实验没开）。
     pub proxy: Option<String>,
-    /// `OAD_FETCH_ALLOW_CIDRS`，逗号分隔。默认空。
+    /// `OAA_FETCH_ALLOW_CIDRS`，逗号分隔。默认空。
     pub allow_cidrs: Vec<Cidr>,
     /// 每个域名同时最多几个请求、每秒最多几个。
     pub host_concurrency: usize,
@@ -101,12 +101,10 @@ impl Default for FetchConfig {
 impl FetchConfig {
     pub fn from_env() -> Self {
         let mut cfg = Self {
-            proxy: std::env::var("OAD_FETCH_PROXY")
-                .ok()
-                .filter(|s| !s.trim().is_empty()),
+            proxy: crate::config_var("FETCH_PROXY"),
             ..Self::default()
         };
-        if let Ok(s) = std::env::var("OAD_FETCH_ALLOW_CIDRS") {
+        if let Some(s) = crate::config_var("FETCH_ALLOW_CIDRS") {
             cfg.allow_cidrs = s.split(',').filter_map(Cidr::parse).collect();
         }
         cfg
@@ -356,7 +354,7 @@ impl Fetcher {
             Some(p) => {
                 // 代理地址是管理员配的，可以是 127.0.0.1；它自己不过 SSRF 检查。
                 let proxy = reqwest::Proxy::all(p)
-                    .map_err(|e| Error::InvalidUrl(format!("OAD_FETCH_PROXY: {e}")))?;
+                    .map_err(|e| Error::InvalidUrl(format!("OAA_FETCH_PROXY: {e}")))?;
                 b = b.proxy(proxy);
             }
             None => {

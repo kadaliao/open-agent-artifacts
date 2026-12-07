@@ -1,7 +1,7 @@
 //! 请求方的 IP（审计、登录限流、请求限流用）。
 //!
 //! - 默认就是 TCP 对端的地址（`ConnectInfo`）。`X-Forwarded-For` 谁都能伪造，默认一律不看。
-//! - 配了 `OAD_TRUSTED_PROXIES`（逗号分隔的 IP 或 CIDR，如 `127.0.0.1,10.0.0.0/8,::1`）时：对端在里面，才看
+//! - 配了 `OAA_TRUSTED_PROXIES`（逗号分隔的 IP 或 CIDR，如 `127.0.0.1,10.0.0.0/8,::1`）时：对端在里面，才看
 //!   `X-Forwarded-For`，从右往左跳过信得过的代理，取第一个不在里面的地址。整串都是信得过的代理时取最左边的。
 //!   右边那几项是信得过的代理自己加的，可靠；再往左是客户端自己带来的，可能是假的，用不到。
 //! - 信得过的代理加的那一项读不出 IP（格式坏了）：停在当前这一跳（代理的地址），不往左猜。
@@ -10,12 +10,12 @@ use axum::http::HeaderMap;
 use ipnet::IpNet;
 use std::net::{IpAddr, SocketAddr};
 
-/// 信得过的反向代理（`OAD_TRUSTED_PROXIES`）。空 = 谁都不信，只用对端地址。
+/// 信得过的反向代理（`OAA_TRUSTED_PROXIES`）。空 = 谁都不信，只用对端地址。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrustedProxies(Vec<IpNet>);
 
 impl TrustedProxies {
-    /// 解析 `OAD_TRUSTED_PROXIES`：逗号分隔，每项是 IP 或 CIDR。空串 = 谁都不信。
+    /// 解析 `OAA_TRUSTED_PROXIES`：逗号分隔，每项是 IP 或 CIDR。空串 = 谁都不信。
     pub fn parse(s: &str) -> Result<TrustedProxies, String> {
         let mut nets = Vec::new();
         for part in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
@@ -39,7 +39,7 @@ impl TrustedProxies {
                 Some(n) => nets.push(n.trunc()),
                 None => {
                     return Err(format!(
-                        "OAD_TRUSTED_PROXIES 里的 “{part}” 不是 IP 地址或 CIDR（如 10.0.0.0/8）"
+                        "OAA_TRUSTED_PROXIES 里的 “{part}” 不是 IP 地址或 CIDR（如 10.0.0.0/8）"
                     ));
                 }
             }
@@ -93,7 +93,7 @@ pub struct ClientIp(pub IpAddr);
 #[derive(Clone, Debug)]
 pub(crate) struct UntrustedForwardedHost(pub axum::http::HeaderValue);
 
-/// 最外层的中间件：按 `OAD_TRUSTED_PROXIES` 算出请求方的地址，放进 extensions（没有对端地址时不放）。
+/// 最外层的中间件：按 `OAA_TRUSTED_PROXIES` 算出请求方的地址，放进 extensions（没有对端地址时不放）。
 /// 对端不是信得过的代理（或者不知道对端）时拿掉 `X-Forwarded-Host`、`X-Forwarded-Proto`（M5 安全修复）：谁都能伪造，
 /// 拼对外地址（导出的绝对链接、OIDC 回调、作品内容地址）时不能信。Origin 检查照旧比 `X-Forwarded-Host`
 /// （浏览器加不了这个头，只会多放行同源的请求，不会让别的网站多拿到什么），放进 extensions 给它用。

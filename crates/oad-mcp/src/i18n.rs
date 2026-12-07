@@ -20,7 +20,7 @@ pub fn tr_msg(lang: Lang, msg: &str) -> String {
 }
 
 /// 给模型的服务说明（initialize 的 instructions）。
-pub const INSTRUCTIONS: &str = "这是 Open Agent Docs：人和 Agent 一起写的文档。\n\
+pub const INSTRUCTIONS: &str = "这是 Open Agent Artifacts：团队和 AI agent 共用的作品库，里面有作品（网页）、文档和数据库。\n\
 - 页面正文按“块”组织（段落、标题、列表、表格……）。read_page 返回的正文里，每个顶层块前面有一行 ⟦块编号⟧，改的时候用这个编号指定块。\n\
 - 改页面前先 read_page，拿到 base；edit_page / rewrite_page 时把 base 带回来。服务器在那个版本上改再合并，你读完之后别人新打的字不会被你覆盖。\n\
 - 小改用 edit_page（按块替换、插入、删除，几步一起执行）；大改才用 rewrite_page（整页换，没变的块沿用编号，评论还挂着）。\n\
@@ -34,7 +34,7 @@ pub const INSTRUCTIONS: &str = "这是 Open Agent Docs：人和 Agent 一起写�
 - 页面可以各自设访问权限：看不到的页面工具会报“不存在”。别把私密页面里的内容写到别人能看到的地方，详见 artifact_guide(topic: \"docs\")。\n\
 - 写给人看的内容用页面原来的语言。";
 
-const INSTRUCTIONS_EN: &str = "This is Open Agent Docs: documents written together by people and agents.\n\
+const INSTRUCTIONS_EN: &str = "This is Open Agent Artifacts: a library shared by a team and its AI agents, holding artifacts (web pages), documents and databases.\n\
 - Page bodies are made of blocks (paragraphs, headings, lists, tables...). In the body returned by read_page, every top-level block is preceded by a line ⟦block_id⟧; use that id to target the block when editing.\n\
 - Before editing a page, call read_page to get base, and pass base back to edit_page / rewrite_page. The server applies your change on that version and merges, so text others typed after your read is not overwritten.\n\
 - Use edit_page for small changes (replace, insert or delete blocks, several steps at once); use rewrite_page only for big rewrites (replaces the whole page; unchanged blocks keep their ids and comments stay attached).\n\

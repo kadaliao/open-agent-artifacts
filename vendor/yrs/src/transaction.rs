@@ -534,14 +534,14 @@ impl<'doc> Drop for TransactionMut<'doc> {
 }
 
 impl<'doc> TransactionMut<'doc> {
-    /// [open-agent-docs 补丁] 之后在这个事务里新写的内容用 `client_id` 当作者（和 Yjs 里改 `doc.clientID` 一样）。
+    /// [open-agent-artifacts 补丁] 之后在这个事务里新写的内容用 `client_id` 当作者（和 Yjs 里改 `doc.clientID` 一样）。
     /// 服务器替不同的人 / Agent 写同一个文档时用；调用方负责在事务结束前改回来（见 oad-doc 的 `PageDoc::as_client`）。
     /// 同一个 client id 不能同时被另一个文档副本用来写，否则时钟会撞。
     pub fn set_client_id(&mut self, client_id: crate::block::ClientID) {
         self.store.client_id = client_id;
     }
 
-    /// [open-agent-docs 补丁] 现在用哪个 client id 写。
+    /// [open-agent-artifacts 补丁] 现在用哪个 client id 写。
     pub fn current_client_id(&self) -> crate::block::ClientID {
         self.store.client_id
     }

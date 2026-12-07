@@ -22,9 +22,9 @@ pub fn routes() -> Router<AppState> {
 pub(crate) struct WsSettingsBody {
     /// 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`）
     content_csp_sources: Option<Vec<String>>,
-    /// 服务器的默认（`OAD_CONTENT_CSP_SOURCES`）
+    /// 服务器的默认（`OAA_CONTENT_CSP_SOURCES`）
     content_csp_default: Vec<String>,
-    /// `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set`
+    /// `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAA_LLM_*`）；key 读不出来，只给 `api_key_set`
     sample: SampleView,
     /// 谁能装、卸类型
     types_install: TypesInstall,

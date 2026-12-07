@@ -972,7 +972,7 @@ async fn secure_cookie_and_only() {
     assert!(raw.contains("; Secure"), "{raw}");
     m.set_claims(json!({ "sub": "x" }));
     let (url, flow, _) = begin(&s, "/").await;
-    // OAD_COOKIE_SECURE 时回调地址是 https（站点在 TLS 后面）；测试服务器是明文的，换回 http 去访问
+    // OAA_COOKIE_SECURE 时回调地址是 https（站点在 TLS 后面）；测试服务器是明文的，换回 http 去访问
     let cb = provider(&url).await;
     assert!(cb.starts_with("https://"), "{cb}");
     let cb = cb.replacen("https://", "http://", 1);

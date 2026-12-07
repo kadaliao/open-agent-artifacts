@@ -104,7 +104,7 @@ pub(crate) struct InsertRowBody {
 /// 新建一行。
 #[utoipa::path(post, operation_id = "insert_artifact_row", path = "/artifacts/{id}/db/{collection}", tag = "artifacts",
     description = "新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。\
-一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。",
+一行超过 64 KB、作品合计超过 `OAA_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。",
     params(("id" = String, Path, description = "作品"), ("collection" = String, Path, description = "集合")),
     request_body = InsertRowBody,
     responses((status = 201, body = RowView), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody),

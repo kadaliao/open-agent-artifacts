@@ -4,7 +4,7 @@
 //! - 请求的 IP、User-Agent：服务器在每个请求外面用 [`with_request`] 放进任务局部变量，`audit` 时取出来。
 //!   不是请求里做的（后台清理、命令行）就是空的。
 //! - 读：工作区的所有者、管理员（人，不含 agent），按编号倒序翻页，能按动作、操作人、对象筛选，能导出 CSV。
-//! - 保留 `OAD_AUDIT_DAYS` 天（默认 365，0 = 一直留着），每天清一次。
+//! - 保留 `OAA_AUDIT_DAYS` 天（默认 365，0 = 一直留着），每天清一次。
 //!
 //! 其他模块怎么记一条：
 //! ```ignore
@@ -258,10 +258,9 @@ impl AuditLog {
     }
 }
 
-/// `OAD_AUDIT_DAYS`：没设、不是数时默认 365。
+/// `OAA_AUDIT_DAYS`：没设、不是数时默认 365。
 fn days_from_env() -> u32 {
-    std::env::var("OAD_AUDIT_DAYS")
-        .ok()
+    crate::env::var("AUDIT_DAYS")
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(DEFAULT_DAYS)
 }
@@ -421,7 +420,7 @@ impl Core {
         self.audit_log.days.load(Ordering::Relaxed)
     }
 
-    /// 改保留天数（0 = 一直留着）。启动时按 `OAD_AUDIT_DAYS`。
+    /// 改保留天数（0 = 一直留着）。启动时按 `OAA_AUDIT_DAYS`。
     pub fn set_audit_days(&self, days: u32) {
         self.audit_log.days.store(days, Ordering::Relaxed);
     }

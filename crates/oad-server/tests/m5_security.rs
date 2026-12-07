@@ -2,7 +2,7 @@
 //! 1. 关联到看不到的库的列：筛选、排序、分组、汇总不能拿来试探那个库里的东西；按名字写关联、改表结构也不能；
 //! 2. 公开分享页里的库表格、行属性：关联到分享范围外的库写“无权查看”；
 //! 3. 搜索：看不到的命中再多（超过 2000 条），看得到的也照样搜得到；
-//! 4. `OAD_TRUSTED_PROXIES`：默认不信 `X-Forwarded-For`；配了以后审计和登录限流用代理转来的客户端 IP。
+//! 4. `OAA_TRUSTED_PROXIES`：默认不信 `X-Forwarded-For`；配了以后审计和登录限流用代理转来的客户端 IP。
 mod common;
 use common::*;
 use oad_core::{AuthConfig, Principal, PrincipalKind};

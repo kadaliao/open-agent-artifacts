@@ -280,12 +280,12 @@ pub(crate) struct SignupBody {
     /// 显示的名字；不给就用邮箱 @ 前面那段
     #[serde(default)]
     name: String,
-    /// 邀请的 token（OAD_SIGNUP=invite 时必须有），注册完直接加入那个工作区
+    /// 邀请的 token（OAA_SIGNUP=invite 时必须有），注册完直接加入那个工作区
     invite: Option<String>,
 }
 
 #[utoipa::path(post, path = "/auth/signup", tag = "auth", security(()), request_body = SignupBody,
-    description = "注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。",
+    description = "注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。",
     responses((status = 201, body = Me, description = "注册了，Set-Cookie 带会话"), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody),
         (status = 404, body = ErrorBody), (status = 409, body = ErrorBody, description = "邮箱注册过了"), (status = 410, body = ErrorBody, description = "邀请过期了"),
         (status = 429, body = ErrorBody)))]

@@ -412,7 +412,7 @@ async fn cors() {
         .map(|v| v.to_str().unwrap().to_lowercase())
         .collect();
     assert!(vary.iter().any(|v| v.contains("origin")), "{vary:?}");
-    // OAD_PUBLIC_URL 的 origin 也算；大小写、末尾的 / 不计较
+    // OAA_PUBLIC_URL 的 origin 也算；大小写、末尾的 / 不计较
     let r = c
         .get(s.api("/me"))
         .header("origin", "https://Docs.example.com")

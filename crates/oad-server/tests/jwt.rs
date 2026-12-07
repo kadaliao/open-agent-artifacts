@@ -1,4 +1,4 @@
-//! OAD_AUTH=jwt：HS256 共享密钥、JWKS（本机起一个 JWKS 服务，EdDSA，按 kid 缓存、换钥匙后再取）、时钟误差、
+//! OAA_AUTH=jwt：HS256 共享密钥、JWKS（本机起一个 JWKS 服务，EdDSA，按 kid 缓存、换钥匙后再取）、时钟误差、
 //! iss / aud、claims 里的工作区和角色、token 放在 Bearer / ?token= / cookie。
 mod common;
 use axum::Router;
@@ -178,13 +178,13 @@ async fn jwks() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = JwtConfig {
         jwks_url: Some(format!("http://{addr}/.well-known/jwks.json")),
-        audience: Some("open-agent-docs".into()),
+        audience: Some("open-agent-artifacts".into()),
         leeway: 5,
         ..Default::default()
     };
     let s = Server::start(dir.path(), AuthConfig::Jwt(cfg), fast_hub()).await;
     let c = http();
-    let claims = json!({ "sub": "jwks-user", "aud": "open-agent-docs", "exp": now() + 300 });
+    let claims = json!({ "sub": "jwks-user", "aud": "open-agent-artifacts", "exp": now() + 300 });
     let t = ed_token([1; 32], "k1", claims.clone());
     for _ in 0..3 {
         let (st, me) = json(c.get(s.api("/me")).bearer_auth(&t)).await;

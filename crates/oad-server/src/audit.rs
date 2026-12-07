@@ -21,7 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/workspaces/{ws}/audit.csv", get(audit_csv))
 }
 
-/// 记下请求的来源：IP 是请求方的地址（[`crate::client_ip`]：默认是连接的对端；配了 `OAD_TRUSTED_PROXIES`、
+/// 记下请求的来源：IP 是请求方的地址（[`crate::client_ip`]：默认是连接的对端；配了 `OAA_TRUSTED_PROXIES`、
 /// 对端是信得过的代理时按 `X-Forwarded-For`），User-Agent 原样（最多 300 字）。
 pub(crate) async fn request_meta(req: Request, next: Next) -> Response {
     let ip = req

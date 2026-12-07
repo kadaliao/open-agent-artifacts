@@ -124,7 +124,7 @@ impl Modify for Security {
                 HttpBuilder::new()
                     .scheme(HttpAuthScheme::Bearer)
                     .description(Some(
-                        "会话令牌（登录后的 cookie 值）、Agent 的 token（oad_…），或者 OAD_AUTH=jwt 时宿主签的 JWT",
+                        "会话令牌（登录后的 cookie 值）、Agent 的 token（oad_…），或者 OAA_AUTH=jwt 时宿主签的 JWT",
                     ))
                     .build(),
             ),
@@ -139,7 +139,7 @@ impl Modify for Security {
             "header",
             SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
                 "X-OAD-Secret",
-                "OAD_AUTH=header：宿主反代带 X-OAD-Secret 和 X-OAD-User-Id / -Name / -Email",
+                "OAA_AUTH=header：宿主反代带 X-OAD-Secret 和 X-OAD-User-Id / -Name / -Email",
             ))),
         );
         api.security = Some(vec![
@@ -163,7 +163,7 @@ impl Modify for RateHeaders {
                     json!({
                         "headers": ["RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"],
                         "exceeded": { "status": 429, "code": "too_many_requests", "header": "Retry-After" },
-                        "config": "OAD_RATE_LIMIT（每个调用者每分钟多少次，0 不限）",
+                        "config": "OAA_RATE_LIMIT（每个调用者每分钟多少次，0 不限）",
                     }),
                 )
                 .add(
@@ -373,8 +373,8 @@ pub struct NoteComment {
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Open Agent Docs",
-        description = "人和 Agent 一起写的文档。接口都在 /api/v1 下；Agent 也可以用 MCP（/mcp）。",
+        title = "Open Agent Artifacts",
+        description = "团队和 AI agent 共用的作品库。接口都在 /api/v1 下；Agent 也可以用 MCP（/mcp）。",
         license(name = "MIT OR Apache-2.0")
     ),
     servers((url = "/api/v1")),

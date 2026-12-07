@@ -191,16 +191,16 @@ pub(crate) struct AuthConfigBody {
     /// 服务器的时区（IANA 名字）
     timezone: String,
     signup: oad_core::members::SignupMode,
-    /// 允许跨源嵌入的宿主（`OAD_ALLOWED_ORIGINS`，加上 `OAD_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
+    /// 允许跨源嵌入的宿主（`OAA_ALLOWED_ORIGINS`，加上 `OAA_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
     /// iframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段
     #[schema(required = false)]
     allowed_origins: Vec<String>,
     /// 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-    /// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+    /// （`open-agent-artifacts user add`，或设 `OAA_ADMIN_EMAIL` / `OAA_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
     /// 是所有者）。旧版服务器没有这个字段
     #[schema(required = false)]
     needs_admin: bool,
-    /// OIDC 登录（`OAD_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段
+    /// OIDC 登录（`OAA_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段
     #[schema(required = false)]
     oidc: Option<OidcInfo>,
 }
@@ -208,9 +208,9 @@ pub(crate) struct AuthConfigBody {
 /// 登录页的 SSO 按钮。
 #[derive(Serialize, ToSchema)]
 pub(crate) struct OidcInfo {
-    /// 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）
+    /// 按钮上的字（`OAA_OIDC_LABEL`，默认 `SSO`）
     label: String,
-    /// 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
+    /// 登录页只显示 SSO（`OAA_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
     only: bool,
 }
 
@@ -500,7 +500,7 @@ pub(crate) struct Content {
     #[schema(value_type = Option<DocNode>)]
     doc: Option<Node>,
     /// 只读 HTML（`?format=html`）：外面包 `<div class="oad-content">`，配 `/embed/content.css` 显示。
-    /// 只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAD_PUBLIC_URL` 时文件、页面链接是完整地址。
+    /// 只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAA_PUBLIC_URL` 时文件、页面链接是完整地址。
     /// 调用者看得到的图片、文件地址带签名（`?exp=&sig=`），不登录也打得开，过期时间见 `assets_expire_at`
     #[serde(skip_serializing_if = "Option::is_none")]
     html: Option<String>,

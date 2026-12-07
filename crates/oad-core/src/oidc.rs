@@ -1,12 +1,12 @@
-//! OIDC 登录（docs/m5-contract.md §3）：授权码流程 + PKCE（S256），和本地密码登录并存（只能配在 `OAD_AUTH=local` 上）。
+//! OIDC 登录（docs/m5-contract.md §3）：授权码流程 + PKCE（S256），和本地密码登录并存（只能配在 `OAA_AUTH=local` 上）。
 //!
 //! - 开始：随机的 state、nonce、PKCE verifier 连同 `next`、回调地址、过期时间写进一个签名的 cookie（HMAC，用签文件地址的那把密钥，
 //!   见 [`crate::signed`]），浏览器跳到提供方。
 //! - 回来：cookie 验签、没过期、state 对上，再拿 code 换 token，验 `id_token`：签名（JWKS，和 JWT 登录共用取钥和缓存）、
 //!   `iss`、`aud`、`exp`、`nonce`。只认非对称算法（RS / ES / EdDSA）。
 //! - 对应账号：先按 `external_id = "oidc:" + iss + "#" + sub`；再按已验证的邮箱对上已有用户（写上 external_id）；
-//!   都没有就新建（`OAD_SIGNUP=off` 时不建）。新建的人按 `OAD_OIDC_DEFAULT_ROLE` 加进默认工作区。
-//! - 配了 `OAD_OIDC_GROUPS_CLAIM`：每次登录按 claim 里的组名同步 `groups.external` 非空的组。
+//!   都没有就新建（`OAA_SIGNUP=off` 时不建）。新建的人按 `OAA_OIDC_DEFAULT_ROLE` 加进默认工作区。
+//! - 配了 `OAA_OIDC_GROUPS_CLAIM`：每次登录按 claim 里的组名同步 `groups.external` 非空的组。
 //! - 发现文档缓存一小时（取不到时用旧的），JWKS 缓存同 [`crate::jwt`]；请求提供方 10 秒超时。
 //!
 //! 失败时给一个错误码（[`Failure`]），网页按它显示对应的话；提供方的原始报错不往外传。
@@ -35,10 +35,10 @@ const DISCOVERY_TTL: Duration = Duration::from_secs(3600);
 /// 允许的时钟误差（秒）。
 const LEEWAY: u64 = 60;
 
-/// OIDC 的配置（`OAD_OIDC_*`）。故意不实现 Debug：免得 client secret 被打进日志。
+/// OIDC 的配置（`OAA_OIDC_*`）。故意不实现 Debug：免得 client secret 被打进日志。
 #[derive(Clone)]
 pub struct OidcConfig {
-    /// 发行方地址（`OAD_OIDC_ISSUER`），发现端点是 `{issuer}/.well-known/openid-configuration`
+    /// 发行方地址（`OAA_OIDC_ISSUER`），发现端点是 `{issuer}/.well-known/openid-configuration`
     pub issuer: String,
     pub client_id: String,
     /// 不配就是公开客户端（只靠 PKCE）
@@ -49,7 +49,7 @@ pub struct OidcConfig {
     pub label: String,
     /// 邮箱域名要在里面（小写）；空 = 不限
     pub allowed_domains: Vec<String>,
-    /// 提供方验证过的邮箱和已有账号一样时，直接当作这个账号（`OAD_OIDC_TRUST_EMAIL`）。不开时只在配了
+    /// 提供方验证过的邮箱和已有账号一样时，直接当作这个账号（`OAA_OIDC_TRUST_EMAIL`）。不开时只在配了
     /// `allowed_domains`（邮箱在里面才登得进来）时这样做，别的情况回 account_conflict（M5 安全修复）
     pub trust_email: bool,
     /// 第一次登录时加进默认工作区的角色；None = 不自动加入，等邀请
@@ -100,7 +100,7 @@ pub enum Failure {
     EmailUnverified,
     /// 服务器没配 OIDC
     NotConfigured,
-    /// 站点不开放注册（`OAD_SIGNUP=off`），这个人又还没有账号
+    /// 站点不开放注册（`OAA_SIGNUP=off`），这个人又还没有账号
     SignupClosed,
     /// 邮箱对上的账号已经连着别的外部身份
     AccountConflict,
@@ -303,19 +303,19 @@ impl Oidc {
     pub fn new(cfg: OidcConfig) -> Result<Oidc> {
         if cfg.issuer.is_empty() || cfg.client_id.is_empty() {
             return Err(Error::BadRequest(
-                "OIDC 要配 OAD_OIDC_ISSUER 和 OAD_OIDC_CLIENT_ID".into(),
+                "OIDC 要配 OAA_OIDC_ISSUER 和 OAA_OIDC_CLIENT_ID".into(),
             ));
         }
         if !(cfg.issuer.starts_with("https://") || cfg.issuer.starts_with("http://")) {
             return Err(Error::BadRequest(
-                "OAD_OIDC_ISSUER 要是 http(s):// 开头的地址".into(),
+                "OAA_OIDC_ISSUER 要是 http(s):// 开头的地址".into(),
             ));
         }
         crate::notify::install_tls();
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
-            .user_agent("open-agent-docs")
+            .user_agent("open-agent-artifacts")
             .build()
             .map_err(|e| Error::Internal(e.to_string()))?;
         Ok(Oidc {
@@ -354,7 +354,7 @@ impl Oidc {
             let d: Discovery =
                 serde_json::from_slice(&body).map_err(|e| format!("格式不对：{e}"))?;
             if d.issuer.trim_end_matches('/') != self.cfg.issuer {
-                return Err("里面的 issuer 和 OAD_OIDC_ISSUER 不一样".to_string());
+                return Err("里面的 issuer 和 OAA_OIDC_ISSUER 不一样".to_string());
             }
             Ok(d)
         }
@@ -548,13 +548,13 @@ pub struct OidcSlot {
 }
 
 impl Core {
-    /// 配置 OIDC 登录（None = 关掉）。只能和本地密码登录（`OAD_AUTH=local`）一起用。
+    /// 配置 OIDC 登录（None = 关掉）。只能和本地密码登录（`OAA_AUTH=local`）一起用。
     pub fn set_oidc(&self, cfg: Option<OidcConfig>) -> Result<()> {
         let o = match cfg {
             Some(c) => {
                 if self.auth.mode() != crate::AuthMode::Local {
                     return Err(Error::BadRequest(
-                        "OIDC 登录只能和本地登录（OAD_AUTH=local）一起用".into(),
+                        "OIDC 登录只能和本地登录（OAA_AUTH=local）一起用".into(),
                     ));
                 }
                 Some(Arc::new(Oidc::new(c)?))

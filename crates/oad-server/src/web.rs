@@ -48,8 +48,8 @@ fn gzip(i: usize) -> std::io::Result<Bytes> {
     Ok(GZ[i].get_or_init(|| g).clone())
 }
 
-const PLACEHOLDER: &str = "<!doctype html><meta charset=utf-8><title>Open Agent Docs</title>\
-<p>Open Agent Docs 服务器在运行，网页还没构建（apps/web/dist）。接口在 <code>/api/v1</code>。</p>";
+const PLACEHOLDER: &str = "<!doctype html><meta charset=utf-8><title>Open Agent Artifacts</title>\
+<p>Open Agent Artifacts 服务器在运行，网页还没构建（apps/web/dist）。接口在 <code>/api/v1</code>。</p>";
 
 fn cache_control(path: &str) -> &'static str {
     if path.starts_with("assets/") {

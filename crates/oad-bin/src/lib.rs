@@ -1,5 +1,5 @@
-//! 启动 Open Agent Docs 服务器：命令行程序、Node 绑定（oad-node）、Python 绑定（oad-py）都用这里，配置项一样
-//! （`OAD_*`，见 docs/zh/configuration.md）：先看调用方给的，再看进程的环境变量。
+//! 启动 Open Agent Artifacts 服务器：命令行程序、Node 绑定（oad-node）、Python 绑定（oad-py）都用这里，配置项一样
+//! （`OAA_*`，见 docs/zh/configuration.md）：先看调用方给的，再看进程的环境变量。
 pub mod channel;
 
 use oad_core::s3::{S3Blobs, S3Config};
@@ -17,7 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-/// 配置：`OAD_*` 名字 → 值。调用方给的优先，没有再看进程的环境变量（`process_env` 为 false 时不看）。
+/// 配置：`OAA_*` 名字 → 值。调用方给的优先，没有再看进程的环境变量（`process_env` 为 false 时不看）。
+/// 进程的环境变量先找新名字 `OAA_X`，再找旧名字 `OAD_X`（[`oad_core::env::var`]）。
 #[derive(Clone, Debug, Default)]
 pub struct Env {
     pub vars: HashMap<String, String>,
@@ -33,24 +34,54 @@ impl Env {
         }
     }
 
-    /// 给的这些，再加进程的环境变量。名字可以写 `OAD_DATA_DIR`、`data_dir` 或 `dataDir`。
+    /// 给的这些，再加进程的环境变量。名字写 `OAA_DATA_DIR`、`OAD_DATA_DIR`、`DATA_DIR`、`data_dir`、`dataDir`
+    /// 都算同一项（[`key_name`]）。同一项给了几次：旧名字 `OAD_X` 让着别的写法，别的写法之间后给的算；
+    /// 旧名字和别的写法值不一样时打一行警告（只写名字，不写值）。
     pub fn with(vars: impl IntoIterator<Item = (String, String)>) -> Env {
+        let mut out: HashMap<String, String> = HashMap::new();
+        let mut from_old: std::collections::HashSet<String> = Default::default();
+        for (k, v) in vars {
+            let name = key_name(&k);
+            let old = k.starts_with(oad_core::env::OLD_PREFIX);
+            if let Some(prev) = out.get(&name) {
+                let prev_old = from_old.contains(&name);
+                if prev_old != old && *prev != v {
+                    let old_name = format!(
+                        "{}{}",
+                        oad_core::env::OLD_PREFIX,
+                        oad_core::env::suffix(&name)
+                    );
+                    warn!("{name} 和 {old_name} 都给了，用 {name}");
+                }
+                if old && !prev_old {
+                    continue;
+                }
+            }
+            if old {
+                from_old.insert(name.clone());
+            } else {
+                from_old.remove(&name);
+            }
+            out.insert(name, v);
+        }
         Env {
-            vars: vars.into_iter().map(|(k, v)| (key_name(&k), v)).collect(),
+            vars: out,
             process_env: true,
         }
     }
 
+    /// 名字怎么写都行（见 [`key_name`]）。调用方没给的，看进程的环境变量：先 `OAA_X`，再 `OAD_X`。空值算没设。
     pub fn get(&self, k: &str) -> Option<String> {
+        let k = key_name(k);
         self.vars
-            .get(k)
+            .get(&k)
             .cloned()
-            .or_else(|| self.process_env.then(|| std::env::var(k).ok()).flatten())
+            .or_else(|| self.process_env.then(|| oad_core::env::var(&k)).flatten())
             .filter(|v| !v.is_empty())
     }
 
     pub fn set(&mut self, k: &str, v: impl Into<String>) {
-        self.vars.insert(k.to_string(), v.into());
+        self.vars.insert(key_name(k), v.into());
     }
 
     fn flag(&self, k: &str) -> bool {
@@ -77,12 +108,17 @@ impl Env {
     }
 }
 
-/// `dataDir` / `data_dir` / `OAD_DATA_DIR` → `OAD_DATA_DIR`。
+/// 配置项的名字 → `OAA_` 开头的大写名字：`dataDir`、`data_dir`、`DATA_DIR`、`OAD_DATA_DIR`、`OAA_DATA_DIR`
+/// 都是 `OAA_DATA_DIR`。
 pub fn key_name(k: &str) -> String {
-    if k.starts_with("OAD_") {
-        return k.to_string();
+    let k = oad_core::env::suffix(k);
+    let mut out = String::from(oad_core::env::PREFIX);
+    if k.chars()
+        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    {
+        out.push_str(k);
+        return out;
     }
-    let mut out = String::from("OAD_");
     for (i, c) in k.chars().enumerate() {
         if c.is_ascii_uppercase() && i > 0 && !out.ends_with('_') {
             out.push('_');
@@ -96,7 +132,7 @@ pub fn key_name(k: &str) -> String {
     out
 }
 
-/// 存储：`OAD_DATABASE_URL` 是 postgres:// 就用 Postgres，否则用数据目录里的 oad.db（SQLite）。
+/// 存储：`OAA_DATABASE_URL` 是 postgres:// 就用 Postgres，否则用数据目录里的 oad.db（SQLite）。
 /// 数据目录照样放上传的文件和搜索索引。
 /// 多租户时每个租户一个 schema（`t_<租户>`）。
 pub async fn open_storage(
@@ -106,7 +142,7 @@ pub async fn open_storage(
 ) -> Result<Arc<dyn Storage>, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("建数据目录失败：{e}"))?;
     if uses_postgres(env)
-        && let Some(url) = env.get("OAD_DATABASE_URL")
+        && let Some(url) = env.get("OAA_DATABASE_URL")
     {
         let schema = tenant.map(|t| format!("t_{}", t.replace('-', "_")));
         let s = Postgres::connect_with(&url, schema.as_deref(), 16)
@@ -141,24 +177,24 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-/// `OAD_DATABASE_URL` 是 postgres:// 的：数据库用 Postgres，不在数据目录里。
+/// `OAA_DATABASE_URL` 是 postgres:// 的：数据库用 Postgres，不在数据目录里。
 pub fn uses_postgres(env: &Env) -> bool {
-    env.get("OAD_DATABASE_URL")
+    env.get("OAA_DATABASE_URL")
         .is_some_and(|u| u.starts_with("postgres://") || u.starts_with("postgresql://"))
 }
 
-/// 抓外部网页的配置：`OAD_FETCH_PROXY`、`OAD_FETCH_ALLOW_CIDRS`。
+/// 抓外部网页的配置：`OAA_FETCH_PROXY`、`OAA_FETCH_ALLOW_CIDRS`。
 fn oad_unfurl_config() -> oad_unfurl::FetchConfig {
     oad_unfurl::FetchConfig::from_env()
 }
 
-/// 文件存储：`OAD_BLOB_URL=s3://…` 用 S3（多租户时前缀后面加租户名），否则数据目录里的 blobs/。
+/// 文件存储：`OAA_BLOB_URL=s3://…` 用 S3（多租户时前缀后面加租户名），否则数据目录里的 blobs/。
 fn open_blobs(
     env: &Env,
     data_dir: &Path,
     tenant: Option<&str>,
 ) -> Result<Arc<dyn BlobStore>, String> {
-    if let Some(u) = env.get("OAD_BLOB_URL") {
+    if let Some(u) = env.get("OAA_BLOB_URL") {
         let mut cfg = S3Config::from_url(&u).map_err(|e| e.to_string())?;
         if let Some(t) = tenant {
             cfg.prefix = if cfg.prefix.is_empty() {
@@ -184,15 +220,15 @@ struct Setup {
     max_upload: usize,
     server: ServerConfig,
     artifacts: oad_core::artifacts::Limits,
-    /// 作品 `sample` 能力用的模型（`OAD_LLM_*`，没配是 None）
+    /// 作品 `sample` 能力用的模型（`OAA_LLM_*`，没配是 None）
     sample: Option<oad_core::sample::SampleConfig>,
-    /// OIDC 登录（`OAD_OIDC_*`，没配是 None）
+    /// OIDC 登录（`OAA_OIDC_*`，没配是 None）
     oidc: Option<oad_core::oidc::OidcConfig>,
-    /// 审计日志留几天（`OAD_AUDIT_DAYS`，0 = 一直留着）
+    /// 审计日志留几天（`OAA_AUDIT_DAYS`，0 = 一直留着）
     audit_days: u32,
 }
 
-/// 建一套服务：存储、文件、Core；本地登录时按 OAD_ADMIN_* 建管理员。
+/// 建一套服务：存储、文件、Core；本地登录时按 OAA_ADMIN_* 建管理员。
 async fn build_core(
     setup: &Setup,
     data_dir: &Path,
@@ -224,7 +260,7 @@ async fn build_core(
             .map_err(|e| e.to_string())?;
     }
     if matches!(setup.auth, AuthConfig::Local) {
-        match (env.get("OAD_ADMIN_EMAIL"), env.get("OAD_ADMIN_PASSWORD")) {
+        match (env.get("OAA_ADMIN_EMAIL"), env.get("OAA_ADMIN_PASSWORD")) {
             (Some(email), Some(pw)) => {
                 if core
                     .ensure_admin(&email, &pw)
@@ -245,12 +281,12 @@ async fn build_core(
                     // 最常见的坑：user add 建在了另一个数据目录里。把这次用的目录写全，命令照抄就能用
                     if uses_postgres(env) {
                         warn!(
-                            "数据库里还没有账号，谁都登录不了。设 OAD_ADMIN_EMAIL / OAD_ADMIN_PASSWORD 后重启，或者带着同样的 OAD_DATABASE_URL 建管理员：open-agent-docs user add --email 你的邮箱 --role owner"
+                            "数据库里还没有账号，谁都登录不了。设 OAA_ADMIN_EMAIL / OAA_ADMIN_PASSWORD 后重启，或者带着同样的 OAA_DATABASE_URL 建管理员：open-agent-artifacts user add --email 你的邮箱 --role owner"
                         );
                     } else {
                         let dir = shown_dir(data_dir);
                         warn!(
-                            "数据目录 {dir} 里还没有账号，谁都登录不了。设 OAD_ADMIN_EMAIL / OAD_ADMIN_PASSWORD 后重启，或者建管理员：open-agent-docs user add --email 你的邮箱 --role owner --data-dir {}",
+                            "数据目录 {dir} 里还没有账号，谁都登录不了。设 OAA_ADMIN_EMAIL / OAA_ADMIN_PASSWORD 后重启，或者建管理员：open-agent-artifacts user add --email 你的邮箱 --role owner --data-dir {}",
                             shell_quote(&dir)
                         );
                     }
@@ -261,21 +297,21 @@ async fn build_core(
     Ok(core)
 }
 
-/// 作品的内容域名 `OAD_CONTENT_URL`：只要协议和主机（可以带端口），去掉末尾的 `/`。
+/// 作品的内容域名 `OAA_CONTENT_URL`：只要协议和主机（可以带端口），去掉末尾的 `/`。
 fn content_url(env: &Env, public_url: Option<&str>) -> Result<Option<String>, String> {
-    let Some(u) = env.get("OAD_CONTENT_URL").filter(|u| !u.trim().is_empty()) else {
+    let Some(u) = env.get("OAA_CONTENT_URL").filter(|u| !u.trim().is_empty()) else {
         return Ok(None);
     };
     let u = u.trim().trim_end_matches('/').to_string();
     let rest = u
         .strip_prefix("https://")
         .or_else(|| u.strip_prefix("http://"))
-        .ok_or("OAD_CONTENT_URL 要是 http(s)://主机名，比如 https://usercontent.example.com")?;
+        .ok_or("OAA_CONTENT_URL 要是 http(s)://主机名，比如 https://usercontent.example.com")?;
     if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
-        return Err("OAD_CONTENT_URL 只写协议和主机名（可以带端口），不要带路径".into());
+        return Err("OAA_CONTENT_URL 只写协议和主机名（可以带端口），不要带路径".into());
     }
     let Some(app) = public_url else {
-        return Err("设了 OAD_CONTENT_URL 时也要设 OAD_PUBLIC_URL（应用自己的地址）".into());
+        return Err("设了 OAA_CONTENT_URL 时也要设 OAA_PUBLIC_URL（应用自己的地址）".into());
     };
     let host = |x: &str| {
         x.split_once("://")
@@ -283,19 +319,19 @@ fn content_url(env: &Env, public_url: Option<&str>) -> Result<Option<String>, St
             .unwrap_or_default()
     };
     if host(app) == host(&u) {
-        return Err("OAD_CONTENT_URL 要用和 OAD_PUBLIC_URL 不同的域名".into());
+        return Err("OAA_CONTENT_URL 要用和 OAA_PUBLIC_URL 不同的域名".into());
     }
-    if env.get("OAD_TENANTS").is_some() {
-        return Err("多租户模式（OAD_TENANTS）暂不支持 OAD_CONTENT_URL".into());
+    if env.get("OAA_TENANTS").is_some() {
+        return Err("多租户模式（OAA_TENANTS）暂不支持 OAA_CONTENT_URL".into());
     }
     Ok(Some(u))
 }
 
-/// 作品页面能从哪些地方加载脚本、样式、字体：默认几个常用 CDN，`OAD_CONTENT_CSP_SOURCES`（逗号分隔）追加，
+/// 作品页面能从哪些地方加载脚本、样式、字体：默认几个常用 CDN，`OAA_CONTENT_CSP_SOURCES`（逗号分隔）追加，
 /// `none` 清空默认的。只认 CSP 的来源写法（`https://主机`、`*.主机` 之类），防止注入别的指令。
 fn csp_sources(env: &Env, defaults: Vec<String>) -> Result<Vec<String>, String> {
     let mut out = defaults;
-    for s in env.list("OAD_CONTENT_CSP_SOURCES") {
+    for s in env.list("OAA_CONTENT_CSP_SOURCES") {
         if s.eq_ignore_ascii_case("none") {
             out.clear();
             continue;
@@ -306,7 +342,7 @@ fn csp_sources(env: &Env, defaults: Vec<String>) -> Result<Vec<String>, String> 
             && s.chars().any(|c| c.is_ascii_alphanumeric());
         if !ok {
             return Err(format!(
-                "OAD_CONTENT_CSP_SOURCES 里的 {s:?} 不是合法的来源（比如 https://cdn.example.com）"
+                "OAA_CONTENT_CSP_SOURCES 里的 {s:?} 不是合法的来源（比如 https://cdn.example.com）"
             ));
         }
         if !out.contains(&s) {
@@ -316,13 +352,13 @@ fn csp_sources(env: &Env, defaults: Vec<String>) -> Result<Vec<String>, String> 
     Ok(out)
 }
 
-/// 作品的限制：`OAD_ARTIFACT_MAX_MB`、`OAD_STATE_MAX_MB`、`OAD_DB_MAX_MB`、`OAD_CONTENT_TICKET_TTL`。
+/// 作品的限制：`OAA_ARTIFACT_MAX_MB`、`OAA_STATE_MAX_MB`、`OAA_DB_MAX_MB`、`OAA_CONTENT_TICKET_TTL`。
 fn artifact_limits(env: &Env) -> Result<oad_core::artifacts::Limits, String> {
     let d = oad_core::artifacts::Limits::default();
-    let max_mb: u64 = env.num("OAD_ARTIFACT_MAX_MB", d.max_total >> 20, "正整数（MB）")?;
-    let state_mb: i64 = env.num("OAD_STATE_MAX_MB", d.state_max_bytes >> 20, "正整数（MB）")?;
-    let db_mb: i64 = env.num("OAD_DB_MAX_MB", d.db_max_bytes >> 20, "正整数（MB）")?;
-    let ttl: u64 = env.num("OAD_CONTENT_TICKET_TTL", d.ticket_ttl, "正整数（秒）")?;
+    let max_mb: u64 = env.num("OAA_ARTIFACT_MAX_MB", d.max_total >> 20, "正整数（MB）")?;
+    let state_mb: i64 = env.num("OAA_STATE_MAX_MB", d.state_max_bytes >> 20, "正整数（MB）")?;
+    let db_mb: i64 = env.num("OAA_DB_MAX_MB", d.db_max_bytes >> 20, "正整数（MB）")?;
+    let ttl: u64 = env.num("OAA_CONTENT_TICKET_TTL", d.ticket_ttl, "正整数（秒）")?;
     Ok(oad_core::artifacts::Limits {
         max_total: max_mb.max(1) << 20,
         state_max_bytes: state_mb.max(1) << 20,
@@ -332,68 +368,68 @@ fn artifact_limits(env: &Env) -> Result<oad_core::artifacts::Limits, String> {
     })
 }
 
-/// 作品 `sample` 能力用的模型：`OAD_LLM_BASE_URL`（OpenAI 兼容，如 `https://api.openai.com/v1`）和 `OAD_LLM_MODEL`
-/// 一起设才开；`OAD_LLM_API_KEY` 可选（本地模型不用）；`OAD_LLM_MAX_TOKENS`（默认 1024）、`OAD_LLM_RATE`（每人每分钟，默认 20）。
+/// 作品 `sample` 能力用的模型：`OAA_LLM_BASE_URL`（OpenAI 兼容，如 `https://api.openai.com/v1`）和 `OAA_LLM_MODEL`
+/// 一起设才开；`OAA_LLM_API_KEY` 可选（本地模型不用）；`OAA_LLM_MAX_TOKENS`（默认 1024）、`OAA_LLM_RATE`（每人每分钟，默认 20）。
 /// 报错信息里不带 key。
 fn llm_config(env: &Env) -> Result<Option<oad_core::sample::SampleConfig>, String> {
-    let (base, model) = match (env.get("OAD_LLM_BASE_URL"), env.get("OAD_LLM_MODEL")) {
+    let (base, model) = match (env.get("OAA_LLM_BASE_URL"), env.get("OAA_LLM_MODEL")) {
         (None, None) => return Ok(None),
         (Some(b), Some(m)) => (b, m),
-        _ => return Err("OAD_LLM_BASE_URL 和 OAD_LLM_MODEL 要一起设".into()),
+        _ => return Err("OAA_LLM_BASE_URL 和 OAA_LLM_MODEL 要一起设".into()),
     };
     if !(base.starts_with("http://") || base.starts_with("https://")) {
-        return Err("OAD_LLM_BASE_URL 要是 http:// 或 https:// 开头的地址".into());
+        return Err("OAA_LLM_BASE_URL 要是 http:// 或 https:// 开头的地址".into());
     }
-    let mut cfg = oad_core::sample::SampleConfig::new(&base, env.get("OAD_LLM_API_KEY"), &model);
-    cfg.max_tokens = env.num::<u32>("OAD_LLM_MAX_TOKENS", 1024, "正整数")?.max(1);
+    let mut cfg = oad_core::sample::SampleConfig::new(&base, env.get("OAA_LLM_API_KEY"), &model);
+    cfg.max_tokens = env.num::<u32>("OAA_LLM_MAX_TOKENS", 1024, "正整数")?.max(1);
     cfg.rate = env
-        .num::<u32>("OAD_LLM_RATE", 20, "正整数（每人每分钟多少次）")?
+        .num::<u32>("OAA_LLM_RATE", 20, "正整数（每人每分钟多少次）")?
         .max(1);
     Ok(Some(cfg))
 }
 
-/// OIDC 登录：`OAD_OIDC_ISSUER` 和 `OAD_OIDC_CLIENT_ID` 一起设才开（docs/m5-contract.md §3）。报错信息里不带密钥。
+/// OIDC 登录：`OAA_OIDC_ISSUER` 和 `OAA_OIDC_CLIENT_ID` 一起设才开（docs/m5-contract.md §3）。报错信息里不带密钥。
 fn oidc_config(env: &Env) -> Result<Option<oad_core::oidc::OidcConfig>, String> {
-    let (issuer, client_id) = match (env.get("OAD_OIDC_ISSUER"), env.get("OAD_OIDC_CLIENT_ID")) {
+    let (issuer, client_id) = match (env.get("OAA_OIDC_ISSUER"), env.get("OAA_OIDC_CLIENT_ID")) {
         (None, None) => return Ok(None),
         (Some(i), Some(c)) => (i, c),
-        _ => return Err("OAD_OIDC_ISSUER 和 OAD_OIDC_CLIENT_ID 要一起设".into()),
+        _ => return Err("OAA_OIDC_ISSUER 和 OAA_OIDC_CLIENT_ID 要一起设".into()),
     };
     let mut cfg = oad_core::oidc::OidcConfig::new(&issuer, &client_id);
-    cfg.client_secret = env.get("OAD_OIDC_CLIENT_SECRET");
-    if let Some(s) = env.get("OAD_OIDC_SCOPES") {
+    cfg.client_secret = env.get("OAA_OIDC_CLIENT_SECRET");
+    if let Some(s) = env.get("OAA_OIDC_SCOPES") {
         cfg.scopes = s;
     }
-    if let Some(l) = env.get("OAD_OIDC_LABEL") {
+    if let Some(l) = env.get("OAA_OIDC_LABEL") {
         cfg.label = l.trim().to_string();
     }
     cfg.allowed_domains = env
-        .list("OAD_OIDC_ALLOWED_DOMAINS")
+        .list("OAA_OIDC_ALLOWED_DOMAINS")
         .into_iter()
         .map(|d| d.trim_start_matches('@').to_ascii_lowercase())
         .collect();
-    cfg.default_role = match env.get("OAD_OIDC_DEFAULT_ROLE").as_deref().map(str::trim) {
+    cfg.default_role = match env.get("OAA_OIDC_DEFAULT_ROLE").as_deref().map(str::trim) {
         None => Some(oad_core::Role::Editor),
         Some("none") => None,
         Some(r) => match oad_core::Role::parse(r) {
             Some(oad_core::Role::Owner) | None => {
-                return Err("OAD_OIDC_DEFAULT_ROLE 要是 admin、editor、viewer 或 none".into());
+                return Err("OAA_OIDC_DEFAULT_ROLE 要是 admin、editor、viewer 或 none".into());
             }
             some => some,
         },
     };
     cfg.groups_claim = env
-        .get("OAD_OIDC_GROUPS_CLAIM")
+        .get("OAA_OIDC_GROUPS_CLAIM")
         .map(|c| c.trim().to_string());
-    cfg.only = env.flag("OAD_OIDC_ONLY");
-    cfg.trust_email = env.flag("OAD_OIDC_TRUST_EMAIL");
+    cfg.only = env.flag("OAA_OIDC_ONLY");
+    cfg.trust_email = env.flag("OAA_OIDC_TRUST_EMAIL");
     Ok(Some(cfg))
 }
 
-/// `OAD_TENANTS`：`host:<base 域名>`（`<租户>.<base>`，base 本身是 `main` 租户）或 `header:<请求头名>`
-/// （配 `OAD_TENANT_SECRET` 时还要 `X-OAD-Tenant-Secret`）。不设就是单租户。
+/// `OAA_TENANTS`：`host:<base 域名>`（`<租户>.<base>`，base 本身是 `main` 租户）或 `header:<请求头名>`
+/// （配 `OAA_TENANT_SECRET` 时还要 `X-OAD-Tenant-Secret`）。不设就是单租户。
 fn tenant_resolver(env: &Env) -> Result<Option<Box<dyn TenantResolver>>, String> {
-    let Some(v) = env.get("OAD_TENANTS") else {
+    let Some(v) = env.get("OAA_TENANTS") else {
         return Ok(None);
     };
     match v.split_once(':') {
@@ -403,10 +439,10 @@ fn tenant_resolver(env: &Env) -> Result<Option<Box<dyn TenantResolver>>, String>
         }))),
         Some(("header", h)) if !h.is_empty() => Ok(Some(Box::new(ByHeader {
             header: h.to_ascii_lowercase(),
-            secret: env.get("OAD_TENANT_SECRET"),
+            secret: env.get("OAA_TENANT_SECRET"),
             default: None,
         }))),
-        _ => Err("OAD_TENANTS 要是 host:<域名> 或 header:<请求头名>".into()),
+        _ => Err("OAA_TENANTS 要是 host:<域名> 或 header:<请求头名>".into()),
     }
 }
 
@@ -457,46 +493,51 @@ impl Running {
     }
 }
 
-/// 按配置建好、监听（`OAD_PORT=0` 时随便挑一个空端口），返回跑起来的服务器。
+/// 按配置建好、监听（`OAA_PORT=0` 时随便挑一个空端口），返回跑起来的服务器。
 pub async fn start(env: &Env) -> Result<Running, String> {
-    let auth = match env.get("OAD_AUTH").as_deref().unwrap_or("local") {
+    if env.process_env {
+        for (new, old) in oad_core::env::conflicts() {
+            warn!("{new} 和 {old} 都设了，用 {new}");
+        }
+    }
+    let auth = match env.get("OAA_AUTH").as_deref().unwrap_or("local") {
         "local" => AuthConfig::Local,
         "header" => AuthConfig::Header {
             secret: env
-                .get("OAD_HEADER_SECRET")
-                .ok_or("header 模式要设 OAD_HEADER_SECRET")?,
+                .get("OAA_HEADER_SECRET")
+                .ok_or("header 模式要设 OAA_HEADER_SECRET")?,
         },
         "none" => AuthConfig::None,
         "jwt" => AuthConfig::Jwt(oad_core::jwt::JwtConfig {
-            secret: env.get("OAD_JWT_SECRET"),
-            jwks_url: env.get("OAD_JWT_JWKS_URL"),
-            issuer: env.get("OAD_JWT_ISSUER"),
-            audience: env.get("OAD_JWT_AUDIENCE"),
-            leeway: env.num("OAD_JWT_LEEWAY", 60, "秒数")?,
+            secret: env.get("OAA_JWT_SECRET"),
+            jwks_url: env.get("OAA_JWT_JWKS_URL"),
+            issuer: env.get("OAA_JWT_ISSUER"),
+            audience: env.get("OAA_JWT_AUDIENCE"),
+            leeway: env.num("OAA_JWT_LEEWAY", 60, "秒数")?,
         }),
         other => {
             return Err(format!(
-                "OAD_AUTH 只能是 local、header、jwt、none，不是 {other}"
+                "OAA_AUTH 只能是 local、header、jwt、none，不是 {other}"
             ));
         }
     };
-    let host = env.get("OAD_HOST").unwrap_or_else(|| "127.0.0.1".into());
-    let port: u16 = env.num("OAD_PORT", 8848, "端口号")?;
-    let data_dir = PathBuf::from(env.get("OAD_DATA_DIR").unwrap_or_else(|| "./data".into()));
-    let public_url = env.get("OAD_PUBLIC_URL");
+    let host = env.get("OAA_HOST").unwrap_or_else(|| "127.0.0.1".into());
+    let port: u16 = env.num("OAA_PORT", 8848, "端口号")?;
+    let data_dir = PathBuf::from(env.get("OAA_DATA_DIR").unwrap_or_else(|| "./data".into()));
+    let public_url = env.get("OAA_PUBLIC_URL");
     let notify = NotifyConfig {
         public_url: public_url.clone(),
-        allow_private: env.flag("OAD_WEBHOOK_ALLOW_PRIVATE"),
+        allow_private: env.flag("OAA_WEBHOOK_ALLOW_PRIVATE"),
         ..NotifyConfig::default()
     };
     if notify.allow_private {
-        warn!("OAD_WEBHOOK_ALLOW_PRIVATE：webhook 可以投到内网地址（只在本机开发时用）");
+        warn!("OAA_WEBHOOK_ALLOW_PRIVATE：webhook 可以投到内网地址（只在本机开发时用）");
     }
-    let max_upload_mb: usize = env.num("OAD_MAX_UPLOAD_MB", 100, "整数")?;
+    let max_upload_mb: usize = env.num("OAA_MAX_UPLOAD_MB", 100, "整数")?;
     if matches!(auth, AuthConfig::None) && host != "127.0.0.1" && host != "localhost" {
         warn!(host = %host, "不登录模式监听在非本机地址上，任何能连上的人都能读写");
     }
-    let mode = env.get("OAD_AUTH").unwrap_or_else(|| "local".into());
+    let mode = env.get("OAA_AUTH").unwrap_or_else(|| "local".into());
     let content_url = content_url(env, public_url.as_deref())?;
     let content_csp_sources = csp_sources(env, ServerConfig::default().content_csp_sources)?;
     let mut setup = Setup {
@@ -505,37 +546,37 @@ pub async fn start(env: &Env) -> Result<Running, String> {
         notify,
         max_upload: max_upload_mb << 20,
         server: ServerConfig {
-            web_dir: env.get("OAD_WEB_DIR").map(PathBuf::from),
-            cookie_secure: env.flag("OAD_COOKIE_SECURE"),
+            web_dir: env.get("OAA_WEB_DIR").map(PathBuf::from),
+            cookie_secure: env.flag("OAA_COOKIE_SECURE"),
             public_url,
-            allowed_hosts: env.list("OAD_ALLOWED_HOSTS"),
-            allowed_origins: env.list("OAD_ALLOWED_ORIGINS"),
-            rate_limit: env.num("OAD_RATE_LIMIT", 1200, "整数（每分钟多少次，0 不限）")?,
+            allowed_hosts: env.list("OAA_ALLOWED_HOSTS"),
+            allowed_origins: env.list("OAA_ALLOWED_ORIGINS"),
+            rate_limit: env.num("OAA_RATE_LIMIT", 1200, "整数（每分钟多少次，0 不限）")?,
             signed_url_ttl: env
-                .num::<u64>("OAD_SIGNED_URL_TTL", 86400, "正整数（秒）")?
+                .num::<u64>("OAA_SIGNED_URL_TTL", 86400, "正整数（秒）")?
                 .max(1),
             content_url,
             content_csp_sources,
-            types_dir: env.get("OAD_TYPES_DIR").map(PathBuf::from),
+            types_dir: env.get("OAA_TYPES_DIR").map(PathBuf::from),
             trusted_proxies: oad_server::client_ip::TrustedProxies::parse(
-                &env.get("OAD_TRUSTED_PROXIES").unwrap_or_default(),
+                &env.get("OAA_TRUSTED_PROXIES").unwrap_or_default(),
             )?,
             ..ServerConfig::default()
         },
         artifacts: artifact_limits(env)?,
         sample: llm_config(env)?,
         oidc: oidc_config(env)?,
-        audit_days: env.num::<u32>("OAD_AUDIT_DAYS", 365, "整数（天，0 = 一直留着）")?,
+        audit_days: env.num::<u32>("OAA_AUDIT_DAYS", 365, "整数（天，0 = 一直留着）")?,
     };
     // 单租户：一套；多租户：用到哪个租户建哪个，数据在 <数据目录>/tenants/<租户>/
     let cores: Arc<std::sync::Mutex<Vec<Arc<Core>>>> = Arc::default();
-    let signup = env.get("OAD_SIGNUP");
+    let signup = env.get("OAA_SIGNUP");
     if let Some(o) = &setup.oidc
         && o.allowed_domains.is_empty()
         && signup.as_deref().map(str::trim) != Some("off")
     {
         warn!(
-            "配了 OIDC 登录，没配 OAD_OIDC_ALLOWED_DOMAINS，注册也没关（OAD_SIGNUP 不是 off）：任何能在提供方登录的人第一次登录都会建一个新账号。公共的提供方（如 Google）一定要配允许的域名"
+            "配了 OIDC 登录，没配 OAA_OIDC_ALLOWED_DOMAINS，注册也没关（OAA_SIGNUP 不是 off）：任何能在提供方登录的人第一次登录都会建一个新账号。公共的提供方（如 Google）一定要配允许的域名"
         );
     }
     let app = match tenant_resolver(env)? {
@@ -601,7 +642,7 @@ pub async fn start(env: &Env) -> Result<Running, String> {
     })
 }
 
-/// `OAD_SIGNUP` 也可以是调用方给的（core 自己只看进程的环境变量）。
+/// `OAA_SIGNUP` 也可以是调用方给的（core 自己只看进程的环境变量）。
 fn apply_signup(core: &Core, v: Option<&str>) {
     use oad_core::members::SignupMode;
     match v {
@@ -626,11 +667,11 @@ impl Background {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(String, u16), String>>();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
-            .name("open-agent-docs".into())
+            .name("open-agent-artifacts".into())
             .spawn(move || -> Result<(), String> {
                 let rt = tokio::runtime::Builder::new_multi_thread()
                     .enable_all()
-                    .thread_name("open-agent-docs-worker")
+                    .thread_name("open-agent-artifacts-worker")
                     .build()
                     .map_err(|e| e.to_string())?;
                 rt.block_on(async move {
@@ -711,18 +752,22 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(key_name("dataDir"), "OAD_DATA_DIR");
-        assert_eq!(key_name("data_dir"), "OAD_DATA_DIR");
-        assert_eq!(key_name("OAD_PORT"), "OAD_PORT");
-        assert_eq!(key_name("jwtJwksUrl"), "OAD_JWT_JWKS_URL");
-        assert_eq!(key_name("auth"), "OAD_AUTH");
+        assert_eq!(key_name("dataDir"), "OAA_DATA_DIR");
+        assert_eq!(key_name("data_dir"), "OAA_DATA_DIR");
+        assert_eq!(key_name("OAA_PORT"), "OAA_PORT");
+        assert_eq!(key_name("jwtJwksUrl"), "OAA_JWT_JWKS_URL");
+        assert_eq!(key_name("auth"), "OAA_AUTH");
+        // 旧名字、不带前缀的大写名字也是同一项
+        assert_eq!(key_name("OAD_DATA_DIR"), "OAA_DATA_DIR");
+        assert_eq!(key_name("DATA_DIR"), "OAA_DATA_DIR");
+        assert_eq!(key_name("PORT"), "OAA_PORT");
     }
 
     #[test]
     fn quoted_dir() {
         assert_eq!(
-            shell_quote("/opt/homebrew/var/open-agent-docs"),
-            "/opt/homebrew/var/open-agent-docs"
+            shell_quote("/opt/homebrew/var/open-agent-artifacts"),
+            "/opt/homebrew/var/open-agent-artifacts"
         );
         assert_eq!(shell_quote("/Users/me/My Docs"), "'/Users/me/My Docs'");
         assert_eq!(shell_quote("/tmp/it's"), r"'/tmp/it'\''s'");
@@ -759,18 +804,18 @@ mod tests {
             process_env: false,
         };
         assert!(llm_config(&env(&[])).unwrap().is_none());
-        assert!(llm_config(&env(&[("OAD_LLM_MODEL", "m")])).is_err());
+        assert!(llm_config(&env(&[("OAA_LLM_MODEL", "m")])).is_err());
         assert!(
             llm_config(&env(&[
-                ("OAD_LLM_BASE_URL", "ftp://x"),
-                ("OAD_LLM_MODEL", "m")
+                ("OAA_LLM_BASE_URL", "ftp://x"),
+                ("OAA_LLM_MODEL", "m")
             ]))
             .is_err()
         );
         let c = llm_config(&env(&[
-            ("OAD_LLM_BASE_URL", "http://127.0.0.1:9/v1/"),
-            ("OAD_LLM_MODEL", "m"),
-            ("OAD_LLM_RATE", "5"),
+            ("OAA_LLM_BASE_URL", "http://127.0.0.1:9/v1/"),
+            ("OAA_LLM_MODEL", "m"),
+            ("OAA_LLM_RATE", "5"),
         ]))
         .unwrap()
         .unwrap();
@@ -783,7 +828,7 @@ mod tests {
             ),
             ("http://127.0.0.1:9/v1", 1024, 5, true)
         );
-        let l = artifact_limits(&env(&[("OAD_DB_MAX_MB", "2")])).unwrap();
+        let l = artifact_limits(&env(&[("OAA_DB_MAX_MB", "2")])).unwrap();
         assert_eq!(l.db_max_bytes, 2 << 20);
     }
 }

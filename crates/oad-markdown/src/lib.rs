@@ -16,7 +16,7 @@ pub use node::{Mark, Node};
 pub use parse::parse;
 pub use serialize::{serialize, serialize_block};
 
-/// 只读 HTML 的样式表（`.oad-content` 里生效）。服务器 `GET /embed/content.css` 和 `@open-agent-docs/markdown/content.css` 都是这一份。
+/// 只读 HTML 的样式表（`.oad-content` 里生效）。服务器 `GET /embed/content.css` 和 `@open-agent-artifacts/markdown/content.css` 都是这一份。
 pub const CONTENT_CSS: &str = include_str!("../content.css");
 
 /// 能当链接卡片的网址：http(s) 开头、没有空白。

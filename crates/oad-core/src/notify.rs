@@ -114,7 +114,7 @@ impl Notifier {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(cfg.timeout)
-            .user_agent("open-agent-docs-webhook");
+            .user_agent("open-agent-artifacts-webhook");
         if !cfg.allow_private {
             b = b.dns_resolver(Arc::new(ssrf::GuardedResolver));
         }

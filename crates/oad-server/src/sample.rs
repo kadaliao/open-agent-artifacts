@@ -34,9 +34,9 @@ pub(crate) struct Sampled {
 }
 
 #[utoipa::path(post, operation_id = "sample_artifact", path = "/artifacts/{id}/sample", tag = "artifacts",
-    description = "让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：\
+    description = "让服务器配置的模型（OpenAI 兼容，`OAA_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：\
 `event: delta` / `data: {\"text\":\"…\"}`，结束 `event: done` / `data: {\"text\":\"全文\"}`，出错 `event: error` / `data: {\"code\",\"message\"}`。\
-网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；\
+网页会话要求作品声明了 sample。每人每分钟最多 `OAA_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；\
 没配置 503 `not_configured`；上游出错 502 `upstream_error`。",
     params(("id" = String, Path, description = "作品")),
     request_body = SampleRequest,

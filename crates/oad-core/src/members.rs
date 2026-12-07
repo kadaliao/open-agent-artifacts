@@ -1,5 +1,5 @@
 //! 成员和邀请：邀请链接（角色、过期）、改角色、移出、工作区改名；个人资料（名字、头像、语言）、改密码；
-//! 本地登录模式下的注册（`OAD_SIGNUP`：invite 默认，只能凭邀请；open 谁都能注册；off 不能注册）。
+//! 本地登录模式下的注册（`OAA_SIGNUP`：invite 默认，只能凭邀请；open 谁都能注册；off 不能注册）。
 use crate::audit::{Entry, token_ref};
 use crate::auth::{AuthMode, SESSION_DAYS, hash_password, verify_password};
 use crate::model::*;
@@ -18,9 +18,9 @@ pub enum SignupMode {
 }
 
 impl SignupMode {
-    /// `OAD_SIGNUP`，默认 invite。
+    /// `OAA_SIGNUP`，默认 invite。
     pub fn from_env() -> SignupMode {
-        match std::env::var("OAD_SIGNUP").unwrap_or_default().trim() {
+        match crate::env::var("SIGNUP").unwrap_or_default().trim() {
             "open" => SignupMode::Open,
             "off" => SignupMode::Off,
             _ => SignupMode::Invite,
@@ -76,7 +76,7 @@ impl Core {
         }
     }
 
-    /// 改注册方式（启动时按 `OAD_SIGNUP`；测试、宿主程序可以改）。
+    /// 改注册方式（启动时按 `OAA_SIGNUP`；测试、宿主程序可以改）。
     pub fn set_signup_mode(&self, m: SignupMode) {
         self.signup
             .store(m as u8, std::sync::atomic::Ordering::Relaxed);

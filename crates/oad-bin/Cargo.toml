@@ -9,7 +9,7 @@ name = "oad_bin"
 path = "src/lib.rs"
 
 [[bin]]
-name = "open-agent-docs"
+name = "open-agent-artifacts"
 path = "src/main.rs"
 
 [dependencies]

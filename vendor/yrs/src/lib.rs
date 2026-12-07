@@ -1,4 +1,4 @@
-// [open-agent-docs 补丁] 第三方代码，不报它自己的警告（从 crates.io 拉的依赖本来也不报）。
+// [open-agent-artifacts 补丁] 第三方代码，不报它自己的警告（从 crates.io 拉的依赖本来也不报）。
 #![allow(warnings, clippy::all)]
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/y-crdt/y-crdt/main/logo-yrs.svg",

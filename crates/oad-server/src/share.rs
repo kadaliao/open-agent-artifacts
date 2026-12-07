@@ -450,7 +450,7 @@ async fn build(
          <title>{t}</title><meta name=\"description\" content=\"{d}\">\
          <meta property=\"og:title\" content=\"{t}\"><meta property=\"og:description\" content=\"{d}\">\
          <style>{CSS}</style></head><body><main class=\"page\">{body}</main>\
-         <footer class=\"foot\">Open Agent Docs</footer>{script}</body></html>",
+         <footer class=\"foot\">Open Agent Artifacts</footer>{script}</body></html>",
         t = esc(&title_of(&target, lang)),
         d = esc(&desc),
         l = lang.as_str(),
@@ -517,7 +517,7 @@ async fn artifact_page(
          <script nonce=\"{nonce}\">window.OAA_SHARE={cfg};{ARTIFACT_SCRIPT}</script></body></html>",
         l = lang.as_str(),
         t = esc(&title),
-        by = esc(&t(lang, "由 Open Agent Docs 托管", &[])),
+        by = esc(&t(lang, "由 Open Agent Artifacts 托管", &[])),
     );
     let mut r = html.into_response();
     set_headers(r.headers_mut(), share.indexable, Some(&nonce));

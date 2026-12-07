@@ -1,4 +1,4 @@
-//! `OAD_AUTH=jwt`：宿主签 JWT，浏览器 / 程序直接带着来（`Authorization: Bearer`、`?token=`、或 cookie `oad_token`）。
+//! `OAA_AUTH=jwt`：宿主签 JWT，浏览器 / 程序直接带着来（`Authorization: Bearer`、`?token=`、或 cookie `oad_token`）。
 //! 验签用共享密钥（HS256）或 JWKS 地址（RS256 / ES256 / EdDSA，按 kid 缓存 10 分钟，遇到不认识的 kid 再取，最多 30 秒一次）。
 //! claims：`sub`（必须）、`name`、`email`、`workspaces`（工作区 id 的数组，或 `[{ id, role }]`；不给就进默认工作区）。
 //! 允许的时钟误差 `leeway` 秒（默认 60）；可选核对 `iss`、`aud`。
@@ -173,7 +173,7 @@ impl JwtAuth {
             && cfg.jwks_url.as_deref().is_none_or(str::is_empty)
         {
             return Err(Error::BadRequest(
-                "OAD_AUTH=jwt 要给 OAD_JWT_SECRET 或 OAD_JWT_JWKS_URL".into(),
+                "OAA_AUTH=jwt 要给 OAA_JWT_SECRET 或 OAA_JWT_JWKS_URL".into(),
             ));
         }
         crate::notify::install_tls();

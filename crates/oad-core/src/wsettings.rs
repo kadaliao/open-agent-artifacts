@@ -3,8 +3,8 @@
 //! - 存在 settings 表里，键是 `ws:{工作区}:{名字}`，值是 JSON。没设的项用服务器的配置。
 //! - 读的时候有缓存（每个工作区一份，15 秒；本进程里改了马上失效。几个进程连同一个库时，别的进程最多晚 15 秒看到）。
 //! - `sample` 的 key 只能写不能读：读的时候只给 `api_key_set`。key 明文存在库里，数据库的备份里也有它。
-//! - 工作区换了模型地址（`base_url` 和服务器的不一样）时，不会把服务器的 `OAD_LLM_API_KEY` 发过去，只用工作区自己填的 key；
-//!   工作区填的地址只连公网（`OAD_WEBHOOK_ALLOW_PRIVATE` 时也能连内网），和 webhook 一样。
+//! - 工作区换了模型地址（`base_url` 和服务器的不一样）时，不会把服务器的 `OAA_LLM_API_KEY` 发过去，只用工作区自己填的 key；
+//!   工作区填的地址只连公网（`OAA_WEBHOOK_ALLOW_PRIVATE` 时也能连内网），和 webhook 一样。
 use crate::audit::Entry;
 use crate::model::*;
 use crate::sample::{Inner, SampleConfig};
@@ -63,7 +63,7 @@ impl SampleOverride {
 /// 一个工作区的设置（缓存里放的）。
 #[derive(Clone, Debug, Default)]
 pub struct WsConfig {
-    /// None = 用服务器的（`OAD_CONTENT_CSP_SOURCES`）
+    /// None = 用服务器的（`OAA_CONTENT_CSP_SOURCES`）
     pub csp_sources: Option<Vec<String>>,
     pub sample: SampleOverride,
     pub types_install: TypesInstall,
@@ -643,7 +643,7 @@ impl Core {
         // 打开了就要配齐：地址和模型（自己的或者服务器的）
         if n.enabled == Some(true) && self.effective_sample(&n).is_none() {
             return Err(Error::BadRequest(
-                "要用 sample 得有 base_url 和 model（这个工作区填，或者服务器配 OAD_LLM_*）".into(),
+                "要用 sample 得有 base_url 和 model（这个工作区填，或者服务器配 OAA_LLM_*）".into(),
             ));
         }
         Ok(n)

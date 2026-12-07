@@ -54,7 +54,7 @@ pub(crate) struct UploadForm {
 /// 上传：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头。边读边数，超过上限就停。
 #[utoipa::path(post, path = "/workspaces/{ws}/files", tag = "files",
     description = "上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。\
-大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。",
+大小上限见 OAA_MAX_UPLOAD_MB。图片会算宽高和 blurhash，音视频算时长。",
     params(("ws" = String, Path, description = "工作区"), ("X-Filename" = Option<String>, Header, description = "原始正文上传时的文件名（百分号编码），默认 file"),
         ("page_id" = Option<String>, Query, description = "归属节点（页面、库、行、作品），要能编辑它（只能看 403，看不到 404）：\
 能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里")),
@@ -354,7 +354,7 @@ pub(crate) struct SignedFileUrls {
     /// 和请求的 `urls` 一一对应：原来的地址加上 `exp`、`sig`（只给 id 的是 `/api/v1/files/<id>?exp=…&sig=…`）；
     /// 不是本站的文件、不存在、调用者看不到的是 null
     urls: Vec<Option<String>>,
-    /// 签名什么时候过期（毫秒时间戳）。有效期是 `OAD_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）
+    /// 签名什么时候过期（毫秒时间戳）。有效期是 `OAA_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）
     expires_at: i64,
 }
 
