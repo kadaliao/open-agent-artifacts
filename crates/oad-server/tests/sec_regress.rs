@@ -2531,6 +2531,66 @@ async fn file_home_backfill_on_upgrade() {
     s.stop().await;
 }
 
+// ---- 第二轮 4. 顺手查出来的：报错里带出看不到的编号 ----
+
+/// 评论串、评论所在的页面看不到时，报“评论串 / 评论不存在”，不带出页面、评论串的编号（以前报“页面 X 不存在”）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn comment_errors_hide_page_and_thread_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob"]).await;
+    let p = new_page(&s, &c, "alice", None, "以后要收回的").await;
+    put_md(&s, &c, "alice", &p, "正文\n").await;
+    let (st, t) = json(
+        as_user(c.post(s.api(&format!("/pages/{p}/comments"))), "bob")
+            .json(&json!({ "body": "bob 的评论" })),
+    )
+    .await;
+    assert_eq!(st, 201, "{t}");
+    let thread = t["id"].as_str().unwrap().to_string();
+    let comment = t["comments"][0]["id"].as_str().unwrap().to_string();
+    let (st, _) = put_access(
+        &s,
+        &c,
+        "alice",
+        &p,
+        json!({ "inherit": false, "general": "none" }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    for (what, req) in [
+        (
+            "回复",
+            as_user(c.post(s.api(&format!("/threads/{thread}/comments"))), "bob")
+                .json(&json!({ "body": "还在吗" })),
+        ),
+        (
+            "解决",
+            as_user(c.patch(s.api(&format!("/threads/{thread}"))), "bob")
+                .json(&json!({ "resolved": true })),
+        ),
+        (
+            "改评论",
+            as_user(c.patch(s.api(&format!("/comments/{comment}"))), "bob")
+                .json(&json!({ "body": "改一下" })),
+        ),
+        (
+            "删评论",
+            as_user(c.delete(s.api(&format!("/comments/{comment}"))), "bob"),
+        ),
+    ] {
+        let (st, v) = json(req).await;
+        assert_eq!(st, 404, "{what}：{v}");
+        let text = v.to_string();
+        assert!(!text.contains(&p), "{what} 带出了页面编号：{text}");
+        if what.contains("评论") && !what.contains("回复") {
+            assert!(!text.contains(&thread), "{what} 带出了评论串编号：{text}");
+        }
+    }
+    s.stop().await;
+}
+
 // ---- 第二轮：复查里没查出问题、留作回归的 ----
 
 /// 复查的 N7：跨工作区。把 ws1 的文件复制到 ws2 不行；往 ws2 的页面写 ws1 的文件地址不复制、不改写；
