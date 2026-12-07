@@ -187,3 +187,72 @@
 ## 9. 实现时的调整
 
 （开发中填）
+
+### R
+
+**环境变量（§2）**
+- `oad_core::env`：`var("DATABASE_URL")` 先读 `OAA_`、再读 `OAD_`，空值算没设；`conflicts()` 列出新旧都设了的（只有名字）；
+  `copy_old_names()` 给 clap 用。core 里直接读进程环境变量的 `OAA_TZ`、`OAA_SIGNUP`、`OAA_AUDIT_DAYS` 都换成它。
+  `oad-unfurl` 在 `oad-core` 下面用不了它，自己有一个同样规则的 `config_var`（`OAA_FETCH_PROXY`、`OAA_FETCH_ALLOW_CIDRS`、`OAA_GITHUB_TOKEN`）。
+- **clap 的方向和约定相反**：clap 的 `env = "OAA_…"` 认新名字，`main` 一开头把“只设了旧名字”的抄一份到新名字（新名字有值的不动）。
+  这样 `--help` 里显示的是新名字。
+- **警告只在新旧都设了、而且值不一样时打**（`OAA_X 和 OAD_X 都设了，用 OAA_X`，不带值）。值一样时用哪个都一样，不打；
+  抄名字那一步也不会造出假警告。嵌入入口（Node、Python）同一项给了新旧两种写法、值不一样时，打 `… 都给了，用 …`。
+- 嵌入入口的名字一律规范成 `OAA_X`：`OAA_X`、`OAD_X`、`X`、`x`、`dataDir` 都算同一项；旧名字让着别的写法，别的写法之间后给的算。
+  Node 的 `start()`、Python 的 `open_agent_artifacts_server.start()` 只在没给 `port` / `OAA_PORT` / `OAD_PORT` 时才补 `port=0`。
+- 除了 configuration.md 里的，这些也有了 `OAA_` 名字：`OAA_AUDIT_DAYS`（服务器一直读，文档里没写）；SDK 的 `OAA_BASE_URL`、`OAA_TOKEN`、
+  `OAA_BINARY`；channel 和 `scripts/migrate-legacy` 的 `OAA_URL`、`OAA_TOKEN`；示例自己的 `OAA_WEBHOOK_SECRET`、`OAA_PAGE_ID`、
+  `OAA_URL`（示例只认新名字）。接口说明里的 `OAD_MAX_UPLOAD`（笔误）改成 `OAA_MAX_UPLOAD_MB`。
+- 照旧不改的测试变量，除了 §1 列的，还有 `OAD_UNFURL_SKIP`、`OAD_DB_MOCK`、`OAD_SHOTS_DIR`、`OAD_PERF_ROUNDS`、`OAD_CONTRACT_REPORT`、
+  `OAD_MOCK_PORT`、`OAD_SERVER`（vite 开发代理）、e2e 的 `OAD_URL`；`bench/bench.py` 测的是 Python 旧版，里面的旧名字是旧版的。
+- 数据库迁移 010 的注释里有 `OAD_TYPES_DIR`，没改：迁移文件带校验和。
+- 兼容测试：`crates/oad-bin/tests/env_compat.rs` 起真的二进制，只设旧名字、只设新名字、新旧都设且值不同（登录用新密码、数据目录用新的、
+  警告里没有值）三种；`oad_core::env` 的单元测试；Node、Python 进程内服务器和四种 SDK 各有认旧名字的测试。
+
+**打包（§3）**
+- 镜像里的默认值 **故意写旧名字** `OAD_HOST`、`OAD_PORT`、`OAD_DATA_DIR`（两个 Dockerfile）：旧名字优先级最低，`-e OAA_*`、`-e OAD_*` 都盖得过它。
+  写成新名字的话，老用户 `-e OAD_DATA_DIR=…` 会被镜像默认值盖掉，打开的是空数据目录。代价：新用户 `-e OAA_PORT=…` 这三个时，日志里有一行
+  “都设了”的警告。
+- 镜像里的 `open-agent-docs` 软链接：二进制和软链接放在一个目录里整体 `COPY`（单个文件的软链接 `COPY` 时会被解开）。
+  release.yml 的 `images` 写死两个名字（`ghcr.io/<owner>/open-agent-artifacts` 和 `…/open-agent-docs`）。
+- npm 的 deprecate 不写死包名：从这次打出来的 tgz 里的包名推出旧名字，整步 `continue-on-error`。
+- `docker-compose.yml`：镜像和变量换成新名字；服务名 `oad`、卷 `oad-data` 不变。
+- Homebrew：这里不能 `git clone`，tap 是从 GitHub 下载的压缩包，原样在 `/Volumes/Data-External/MacCache/tap-m6/orig/`，改好的在 `tap/`，
+  差异在 `tap.patch`。sha256 要等 v0.5.0 的压缩包上了发布页才有：先填的是 0，推之前跑 `tap-m6/fill-sha256.sh`（用 tap 自己 `bump.py` 的
+  `refresh_sha256` 下载重算）。`bump.py` 没写死名字，不用改；tap 的 README 跟着改（`bump.py --check-readme` 查它）。
+  `post_install`：旧数据目录在、新的不在时建软链接，都不在时建空目录（`brew services` 要它做工作目录）；原来用 `brew services` 跑的要 `stop open-agent-docs` 再 `start open-agent-artifacts`
+  （caveats 里写了，升级说明也要写）。
+
+**名字检查（§5）**
+- `node scripts/check-names.mjs [pathspec…]`：`git grep --untracked`，白名单每条带原因，可以只放过某些行（正则）、只放过某一类（产品名或环境变量）。
+  另外一条通用规则：同一行里同时有 `OAA_X` 和 `OAD_X` 的（`OAA_X ?? OAD_X`、“旧名字 OAD_X 也认”），算兼容写法，放过。
+- 白名单照协调人的要求加了 `docs/*/upgrading-0.5.md`、`docs/releases/`、`docs/*/migration.md`、`docs/baseline.md`、`docs/phase*-contract.md`、
+  `docs/rewrite-plan.md`。
+
+**别的**
+- 产品介绍跟着新定位改：MCP instructions 第一句、登录页副标题、`manifest.webmanifest`、openapi 的 `info.description`、Rust SDK 的描述。
+- Rust SDK 的 launcher 起子进程时去掉外面环境里的 `OAD_PORT`、`OAD_HOST`（不然服务器会因为和显式给的端口不一样打警告）。
+- `content.css` 的注释改了，WASM 里带着一份：`packages/markdown-wasm` 重新编了一次（`oad-markdown` 的 wasm 测试比对两份）。
+- `npm.yml` 里“先发平台包”的排序原来用 `ls | grep`，actionlint 报 SC2010，改成 `case`。
+- 留给 W 的：`packages/editor/THIRD_PARTY_LICENSES.md` 第一行（随 npm 包发出去）、`types/README.md` 的 `OAD_TYPES_DIR`，
+  名字检查会报。
+
+**验收（R 分支上）**
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| 名字检查 | `node scripts/check-names.mjs ':!*.md'` | 过；不带参数时只剩 50 个 md 文件（W 的） |
+| Rust 全量（SQLite） | `cargo test --workspace --no-fail-fast -- --test-threads=4` | 412 过 |
+| Rust 全量（Postgres） | 同上，加 `OAD_TEST_POSTGRES_URL` | 412 过 |
+| clippy、格式 | `cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --all` | 没有警告 |
+| JS 单元测试 | `pnpm -r test` | 运行时 148、类型工具包 887、client 77（另 17 个要服务器的跳过）、编辑器 68、网页 92、元素 29、db-wasm 5、迁移脚本 4、markdown-wasm 2，全过 |
+| JS 类型检查 | `pnpm -r typecheck` | 全过 |
+| 网页 mock e2e | `playwright test -c playwright.mock.config.ts`（3 个 worker） | 41 个里 40 过；`artifacts.spec.ts:303`（全屏打开）超时，单独再跑过 |
+| 真服务器 e2e（e2e/） | `playwright test`（`OAD_PORT=20101`、`OAD_BIN`） | 51 个里 43 过、2 个没过、6 个没跑（同一个串行文件里排在没过的后面）。没过的两个用 M5 的二进制跑也一样没过，和改名无关：`phase3.spec.ts:59` 要联网解析 X 的帖子，本机走 syndication 失败、退到 oEmbed，没有卡片；`phase5.spec.ts:257` 在前面的测试建了很多页以后，侧栏菜单的“删除”在视口外面点不到。`phase5.spec.ts` 单独跑 13 个全过 |
+| 真服务器 e2e（M1–M5） | `playwright test -c playwright.artifacts.config.ts`（`OAD_PORT=20111`、`OAD_BIN` 用正式版二进制） | 53 个全过（跑了一遍） |
+| SDK | `sdks/regen.sh --check`；`OAD_BINARY=… sdks/conformance/run.sh`（用旧名字） | 最新；Python 29、Go、Rust 18、JS 19 个场景全过 |
+| SDK 单元测试 | Python `pytest`、pyright；Go `gofmt`、`go vet`、`go test`；Rust SDK fmt、clippy、test | Python 72 过、pyright 0 错；Go 过；Rust 过 |
+| 进程内服务器 | `crates/oad-py` 的 pytest；`packages/server-node` 的 `node --test` | Python 4 过、Node 3 过（都有认旧名字的） |
+| 环境变量兼容 | `cargo test -p oad-bin --test env_compat`；另外手动用 Postgres（`OAD_DATABASE_URL` / `OAA_DATABASE_URL` 指两个 schema） | 只设旧名字、只设新名字：能登录，表建在指定的 schema 里，数据目录里没有 oad.db；新旧都设、值不同：用的是新名字的库和密码，日志里四行“都设了”，没有值 |
+| 打包空跑 | 7 个 npm 包 `npm pack --dry-run`；`uv build sdks/python`、`maturin sdist` + `twine check`；`cargo publish --dry-run -p open-agent-artifacts`；actionlint 三个 workflow | 都过（crates.io 空跑有一条 `pin-project-lite` 被撤回的警告，原来就有） |
+| 体积 | `cargo build --release -p oad-bin` | 36,542,352 字节，M5 参考 36,442,944，多 99,408 字节（0.095 MiB）。参考是 11:02 编的，那时 M5 安全修复第二轮还没合进来，这个差值里也有它 |
