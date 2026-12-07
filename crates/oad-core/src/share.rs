@@ -142,10 +142,7 @@ impl Core {
             }
         }
         let ix = self.access_index(&root.workspace_id).await?;
-        if ix.has_own(page_id) || anc[..i].iter().any(|a| ix.has_own(a)) {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(!(ix.has_own(page_id) || anc[..i].iter().any(|a| ix.has_own(a))))
     }
 
     /// 上传文件在不在这个分享里（M5 安全修复）：它的归属节点在分享范围里（行看所在的库，分享的就是这个库也算）。
