@@ -1265,14 +1265,16 @@ impl Core {
         Ok(())
     }
 
-    /// 节点子树里调用者看不到的、最上面的那些（不含节点自己，不含行）：删除、彻底删除不碰它们（M5 安全修复）。
-    pub(crate) async fn hidden_tops(&self, page: &Page, who: &Principal) -> Result<Vec<Page>> {
+    /// 节点子树里调用者不能编辑的、最上面的那些（不含节点自己，不含行）：删除、彻底删除不碰它们。
+    /// M5 安全修复保护的是“看不到的”，第二轮改成“不能编辑的”：只能看的子页、只读的库（连同它的行）也不能被上级的编辑者删掉。
+    /// 这样的节点一定有自己的设置（上级能编辑、它不能，访问根就不是同一个），挪到别处谁能看到、谁能改都不变。
+    pub(crate) async fn protected_tops(&self, page: &Page, who: &Principal) -> Result<Vec<Page>> {
         let ix = self.access_index(&page.workspace_id).await?;
         if !ix.has_settings() {
             return Ok(Vec::new());
         }
         let filter = self.node_filter(&page.workspace_id, who).await?;
-        let mut hidden: HashSet<String> = HashSet::new();
+        let mut spared: HashSet<String> = HashSet::new();
         let mut tops = Vec::new();
         // 从浅到深：上级先算
         for n in self.storage.subtree(&page.id).await? {
@@ -1280,12 +1282,13 @@ impl Core {
                 continue;
             }
             ix.note(&n.id, n.parent_id.as_deref());
-            if n.parent_id.as_ref().is_some_and(|p| hidden.contains(p)) {
-                hidden.insert(n.id.clone());
+            if n.parent_id.as_ref().is_some_and(|p| spared.contains(p)) {
+                spared.insert(n.id.clone());
                 continue;
             }
-            if !filter.can_see(self, &n.id).await? {
-                hidden.insert(n.id.clone());
+            // 行没有自己的设置，跟着库：库能编辑，行就能编辑
+            if n.kind != "row" && !filter.role(self, &n.id).await?.can_edit() {
+                spared.insert(n.id.clone());
                 tops.push(n);
             }
         }

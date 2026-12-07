@@ -153,12 +153,13 @@ impl Core {
         Ok(out)
     }
 
-    /// 彻底删。看不到的子树不删（M5 安全修复）：拆出来，在回收站里单独成一项（还在回收站里的），或者挪到最外层（没删的）。
+    /// 彻底删。不能编辑的子树不删（M5 安全修复；第二轮从“看不到”改成“不能编辑”）：拆出来，在回收站里单独成一项
+    /// （还在回收站里的），或者挪到最外层（没删的）。
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
         let _tree = self.tree_lock_for(id).await?;
         let p = self.trashed(id, who).await?;
         if p.kind != "row" {
-            let tops = self.hidden_tops(&p, who).await?;
+            let tops = self.protected_tops(&p, who).await?;
             if !tops.is_empty() {
                 let ix = self.access_index(&p.workspace_id).await?;
                 for h in tops {

@@ -607,9 +607,10 @@ impl Core {
         // 检查和写入在树锁里（M5 安全修复第二轮）
         let _tree = self.tree_lock_for(id).await?;
         let (page, _) = self.page_for(id, who, true).await?;
-        // 看不到的子树不删（M5 安全修复）：挪到被删节点原来的上级下面。它们自己有访问设置（看不到才会这样），挪了谁能看到也不变
+        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪到被删节点原来的上级下面。
+        // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变
         if page.kind != "row" {
-            let tops = self.hidden_tops(&page, who).await?;
+            let tops = self.protected_tops(&page, who).await?;
             if !tops.is_empty() {
                 let ix = self.access_index(&page.workspace_id).await?;
                 for h in tops {
