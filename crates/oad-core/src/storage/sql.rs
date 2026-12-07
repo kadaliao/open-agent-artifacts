@@ -3479,6 +3479,97 @@ impl<E: Engine> Storage for SqlStore<E> {
         .await
     }
 
+    async fn backfill_file_homes(&self, key: &str) -> Result<Option<u64>> {
+        let key = key.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let done: Option<String> = tx
+                .query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    params![&key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if done.is_some() {
+                return Ok(None);
+            }
+            // 引用它的节点里，取同时满足这几条的、创建最早的那个；都不满足就留空（只有上传者和管理员能读）：
+            // 1. 不在回收站里；
+            // 2. 上传者建的（行的 created_by 是 user:<id> / agent:<id>），或者在它的编辑记录里出现过
+            //    （正文的作者 doc_clients，含行详情里的正文；正文的版本历史 doc_versions；作品的版本 artifact_versions）；
+            // 3. 是库的行时，也认上传者写过的格子（db_ops 里他写的、新值里有这个文件）。
+            // 别人往自己的页面里写的引用（索引器从任何人写的内容里记的）不算。
+            let n = tx.execute(
+                "UPDATE files SET home_id = (
+                    SELECT p.id FROM file_refs r JOIN pages p ON p.id = r.page_id
+                    WHERE r.file_id = files.id
+                      AND p.workspace_id = files.workspace_id
+                      AND p.deleted_at IS NULL
+                      AND (
+                        p.created_by = files.created_by
+                        OR p.created_by = ('user:' || files.created_by)
+                        OR p.created_by = ('agent:' || files.created_by)
+                        OR EXISTS (SELECT 1 FROM doc_clients d
+                                   WHERE d.page_id = p.id AND d.principal_id = files.created_by)
+                        OR EXISTS (SELECT 1 FROM doc_versions dv
+                                   WHERE dv.page_id = p.id AND dv.created_by = files.created_by)
+                        OR EXISTS (SELECT 1 FROM artifact_versions v
+                                   WHERE v.page_id = p.id AND v.created_by = files.created_by)
+                        OR (p.kind = 'row' AND EXISTS (
+                              SELECT 1 FROM db_ops o
+                              WHERE o.row_id = p.id
+                                AND (o.by = ('user:' || files.created_by) OR o.by = ('agent:' || files.created_by))
+                                AND o.new LIKE ('%' || files.id || '%')))
+                      )
+                    ORDER BY p.created_at, p.id LIMIT 1
+                 ) WHERE home_id IS NULL AND created_by IS NOT NULL",
+                params![],
+            )?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![&key, ids::now_ms().to_string()],
+            )?;
+            tx.commit()?;
+            Ok(Some(n as u64))
+        })
+        .await
+    }
+
+    async fn set_file_home(&self, file_id: &str, home: Option<&str>) -> Result<()> {
+        let (f, h) = (file_id.to_string(), home.map(str::to_string));
+        self.write(move |c| {
+            let n = c.execute("UPDATE files SET home_id = ?2 WHERE id = ?1", params![f, h])?;
+            if n == 0 {
+                return Err(Error::NotFound(format!("文件 {f} 不存在")));
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn unowned_files(&self) -> Result<Vec<(FileRow, Vec<String>)>> {
+        self.read(move |c| {
+            let files: Vec<FileRow> = c
+                .prepare_cached(&format!(
+                    "{} WHERE f.home_id IS NULL ORDER BY f.created_at, f.id",
+                    file_select()
+                ))?
+                .query_map(params![], file_row)?;
+            let mut out = Vec::with_capacity(files.len());
+            for f in files {
+                let refs: Vec<String> = c
+                    .prepare_cached(
+                        "SELECT page_id FROM file_refs WHERE file_id = ?1 ORDER BY page_id",
+                    )?
+                    .query_map(params![&f.id], |r| r.get(0))?;
+                out.push((f, refs));
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     async fn subtree(&self, id: &str) -> Result<Vec<Page>> {
         let id = id.to_string();
         self.read(move |c| {

@@ -2480,6 +2480,54 @@ async fn file_home_backfill_on_upgrade() {
         s.core.storage.file(&f1).await.unwrap().unwrap().home_id,
         None
     );
+    // 回填不到的，管理员确认以后手动归到节点（命令行 file unowned / file claim 用的就是这两个）
+    let unowned: Vec<String> = s
+        .core
+        .storage
+        .unowned_files()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(f, _)| f.id)
+        .collect();
+    for f in [&f1, &f5, &f7, &f8] {
+        assert!(unowned.contains(f), "{f} 没有归属：{unowned:?}");
+    }
+    assert!(!unowned.contains(&f2));
+    let sign = async |who: &str, u: &str| {
+        let (st, v) =
+            json(as_user(c.post(s.api("/files/sign")), who).json(&json!({ "urls": [u] }))).await;
+        assert_eq!(st, 200, "{v}");
+        v["urls"][0].is_string()
+    };
+    assert!(
+        !sign("carol", &u5).await,
+        "没有归属：只有上传者和管理员能读"
+    );
+    let f = s.core.set_file_home(&f5, &crow).await.unwrap();
+    assert_eq!(f.home_id.as_deref(), Some(crow.as_str()));
+    assert!(sign("carol", &u5).await, "归到 carol 的行以后 carol 能读");
+    // 不能归到回收站里的、别的工作区的、不存在的节点
+    assert!(s.core.set_file_home(&f8, &t2).await.is_err());
+    let w2 = s.core.storage.create_workspace("第二个").await.unwrap();
+    let o = s
+        .core
+        .storage
+        .create_page(oad_core::model::NewPage {
+            workspace_id: w2.id.clone(),
+            parent_id: None,
+            place: oad_core::model::Placement::Last,
+            title: "别处".into(),
+            icon: None,
+            created_by: None,
+            initial_state: vec![],
+            kind: "page".into(),
+        })
+        .await
+        .unwrap();
+    assert!(s.core.set_file_home(&f8, &o.id).await.is_err());
+    assert!(s.core.set_file_home(&f8, "nope").await.is_err());
+    assert!(s.core.set_file_home("nope", &a1).await.is_err());
     s.stop().await;
 }
 

@@ -357,16 +357,13 @@ impl Core {
             pauses: Default::default(),
         });
         notes.attach(&core);
+        // 从 M5 之前的版本升级：补记库格子的引用、回填文件的归属（只做一次）。做完再接请求，
+        // 不然刚升级的那一阵，已有的文件只有上传者和管理员能读。失败了记日志、照常启动，下次启动再做
+        if let Err(e) = core.upgrade_file_access().await {
+            tracing::warn!("升级时回填文件的归属失败（下次启动再做）：{e}");
+        }
         tokio::spawn(notes.run(Box::pin(core.on_shutdown())));
         core.spawn_trash_purger();
-        {
-            let c = core.clone();
-            tokio::spawn(async move {
-                if let Err(e) = c.backfill_row_file_refs().await {
-                    tracing::warn!("补记库里文件格子的引用失败：{e}");
-                }
-            });
-        }
         core.spawn_audit_purger();
         Ok(core)
     }

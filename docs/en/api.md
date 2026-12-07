@@ -96,7 +96,11 @@ read it, and sharing that page publicly doesn't expose it.
 - **The cost**: if a file URL is handed out directly instead of being pasted or written (a `/api/v1/files/…` link sent in chat, HTML a host builds itself),
   the recipient can open it only if they can see the file's home node. To show it to people who can't, put the file into a page they can see (paste it or
   write it through the API, which makes a copy), or use a signed URL or a share link.
-- On upgrade, existing files get the earliest-created node that references them as their home; files no node references can be read only by the uploader and admins.
+- When upgrading from a version before M5, existing files get their home once, at the first start: among the nodes that reference the file,
+  the earliest-created one that is not in the trash and that the uploader created or edited (for a database row: wrote that cell or created
+  the row). References other people wrote into their own pages don't count. Files with no such node (no references, only other people's
+  pages, or only trashed pages) can be read only by the uploader and admins; once an admin knows where one belongs, run
+  `open-agent-docs file unowned` on the server to list them and `open-agent-docs file claim <file id> <node id>` to home it.
 
 ## Signed file URLs
 

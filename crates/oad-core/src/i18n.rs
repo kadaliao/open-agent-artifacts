@@ -1255,6 +1255,14 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "The page tree just changed; please try again",
     ),
     (
+        "节点 {node_id} 和文件不在同一个工作区",
+        "Node {node_id} is not in the file's workspace",
+    ),
+    (
+        "节点 {node_id} 不存在（或者在回收站里）",
+        "Node {node_id} not found (or it is in the trash)",
+    ),
+    (
         "没有原来上级的编辑权限，不能移走",
         "You can't move it out: you can't edit its current parent",
     ),
