@@ -2,16 +2,16 @@
 
 [English](../en/deployment.md) · [文档目录](README.md)
 
-对外提供服务时：Open Agent Docs 只监听本机或内网，前面放一个做 HTTPS 的反向代理。
+对外提供服务时：Open Agent Artifacts 只监听本机或内网，前面放一个做 HTTPS 的反向代理。
 
 ```sh
-OAD_HOST=127.0.0.1 OAD_PORT=8848 OAD_DATA_DIR=/var/lib/oad \
-OAD_PUBLIC_URL=https://docs.example.com OAD_COOKIE_SECURE=true \
-  open-agent-docs serve
+OAA_HOST=127.0.0.1 OAA_PORT=8848 OAA_DATA_DIR=/var/lib/oad \
+OAA_PUBLIC_URL=https://docs.example.com OAA_COOKIE_SECURE=true \
+  open-agent-artifacts serve
 ```
 
-- `OAD_PUBLIC_URL`：对外的地址。通知、webhook、分享链接里用它；它的 Host 和 Origin 自动允许。
-- `OAD_COOKIE_SECURE=true`：登录 cookie 只走 HTTPS。
+- `OAA_PUBLIC_URL`：对外的地址。通知、webhook、分享链接里用它；它的 Host 和 Origin 自动允许。
+- `OAA_COOKIE_SECURE=true`：登录 cookie 只走 HTTPS。
 - 别的设置见[配置](configuration.md)。
 
 ## 反向代理
@@ -22,7 +22,7 @@ OAD_PUBLIC_URL=https://docs.example.com OAD_COOKIE_SECURE=true \
 - `/api/v1/workspaces/*/events`、`/api/v1/agent/notifications/stream` 是 SSE，不能缓冲；
 - `/mcp` 是 Streamable HTTP（也会用 SSE）；
 - 代理要传原来的 `Host`（或 `X-Forwarded-Host`），服务器靠它判断同源；
-- 审计日志、登录限流要看到真实的客户端 IP，就把代理的地址写进 `OAD_TRUSTED_PROXIES`（下面的例子是 `127.0.0.1`），
+- 审计日志、登录限流要看到真实的客户端 IP，就把代理的地址写进 `OAA_TRUSTED_PROXIES`（下面的例子是 `127.0.0.1`），
   服务器才按代理加的 `X-Forwarded-For` 取 IP；不配时记的是代理的地址（客户端自己带的 `X-Forwarded-For` 不会被信）。
 
 **Caddy**（自动申请证书，WebSocket、SSE 不用额外配置）：
@@ -43,7 +43,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/docs.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/docs.example.com/privkey.pem;
 
-    client_max_body_size 100m;          # 和 OAD_MAX_UPLOAD_MB 对上
+    client_max_body_size 100m;          # 和 OAA_MAX_UPLOAD_MB 对上
 
     location / {
         proxy_pass http://127.0.0.1:8848;
@@ -65,18 +65,18 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 ## systemd
 
 ```ini
-# /etc/systemd/system/open-agent-docs.service
+# /etc/systemd/system/open-agent-artifacts.service
 [Unit]
-Description=Open Agent Docs
+Description=Open Agent Artifacts
 After=network.target
 
 [Service]
 User=oad
-Environment=OAD_DATA_DIR=/var/lib/oad
-Environment=OAD_PUBLIC_URL=https://docs.example.com
-Environment=OAD_COOKIE_SECURE=true
-Environment=OAD_TRUSTED_PROXIES=127.0.0.1
-ExecStart=/usr/local/bin/open-agent-docs serve
+Environment=OAA_DATA_DIR=/var/lib/oad
+Environment=OAA_PUBLIC_URL=https://docs.example.com
+Environment=OAA_COOKIE_SECURE=true
+Environment=OAA_TRUSTED_PROXIES=127.0.0.1
+ExecStart=/usr/local/bin/open-agent-artifacts serve
 Restart=on-failure
 
 [Install]
@@ -87,27 +87,27 @@ WantedBy=multi-user.target
 
 ## Docker Compose
 
-仓库根目录的 [docker-compose.yml](../../docker-compose.yml) 下载下来就能用（`curl -fsSLO https://raw.githubusercontent.com/kadaliao/open-agent-docs/main/docker-compose.yml`）。对外提供服务时大致是这样：
+仓库根目录的 [docker-compose.yml](../../docker-compose.yml) 下载下来就能用（`curl -fsSLO https://raw.githubusercontent.com/kadaliao/open-agent-artifacts/main/docker-compose.yml`）。对外提供服务时大致是这样：
 
 ```yaml
 services:
   oad:
-    image: ghcr.io/kadaliao/open-agent-docs:latest   # 自己编的话换成 build: .
+    image: ghcr.io/kadaliao/open-agent-artifacts:latest   # 自己编的话换成 build: .
     restart: unless-stopped
     ports: ["127.0.0.1:8848:8848"]
     volumes: ["oad-data:/data"]
     environment:
-      OAD_PUBLIC_URL: https://docs.example.com
-      OAD_COOKIE_SECURE: "true"
-      OAD_ADMIN_EMAIL: me@example.com
-      OAD_ADMIN_PASSWORD: ${OAD_ADMIN_PASSWORD}
+      OAA_PUBLIC_URL: https://docs.example.com
+      OAA_COOKIE_SECURE: "true"
+      OAA_ADMIN_EMAIL: me@example.com
+      OAA_ADMIN_PASSWORD: ${OAA_ADMIN_PASSWORD}
 volumes:
   oad-data:
 ```
 
 ## 备份
 
-所有数据都在 `OAD_DATA_DIR` 里：
+所有数据都在 `OAA_DATA_DIR` 里：
 
 | 路径 | 内容 | 备份 |
 | --- | --- | --- |

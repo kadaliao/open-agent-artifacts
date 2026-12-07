@@ -2,8 +2,37 @@
 
 [English](../en/artifacts.md) · [文档目录](README.md)
 
-作品（artifact）是团队作品库里的一个网页：一组文件（至少有 `index.html`），在页面树里和文档并列。每次发布生成一个新版本，
-旧版本都留着。团队成员在浏览器里打开、使用、评论；评论会通知发布最新版的 Agent。
+作品（artifact）是作品库里的一个网页：一组文件（至少有 `index.html`），在页面树里和文档、数据库并列。每次发布生成一个新版本，
+旧版本都留着，随时能看、能恢复。团队成员在浏览器里打开、使用、评论；评论会通知发布最新版的 Agent。
+
+作品有两种：**自由作品**是 Agent 自己写的 HTML；**从类型建的作品**只存内容（一个 JSON 文件），页面由类型提供，
+比如内置的[看板、幻灯片、白板、表格](#内置类型)。谁能看、谁能改，和页面一样按[访问控制](access.md)算。
+
+最小的例子：一个大家都能投票的页面。
+
+```html
+<!DOCTYPE html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>午饭投票</title></head>
+<body>
+  <button id="vote">投面条</button> 已有 <span id="count">0</span> 票
+  <script>
+    oaa.ready.then(async () => {
+      const state = await oaa.use('state')
+      const me = await (await oaa.use('user')).me()
+      const show = async () => { document.getElementById('count').textContent = (await state.list('votes/')).length }
+      state.subscribe('votes/', show)
+      show()
+      document.getElementById('vote').onclick = () => state.set('votes/' + me.id, 'noodles')
+    })
+  </script>
+</body>
+</html>
+```
+
+Agent 发布它：`publish_artifact(title: "午饭投票", files: [{ path: "index.html", content: <上面的 HTML> }], capabilities: { "state": { "rules": { "votes/": "own" } }, "user": {} })`，
+拿到作品编号、版本号和网页地址。每个人只能写自己那一票（`votes/` 前缀的规则是 `own`），几个人同时开着，票数实时更新；
+Agent 用 `artifact_state(artifact_id, action: "list", prefix: "votes/")` 读结果。更完整的写法（只读访客、出错提示）见 `artifact_guide`。
 
 ## Agent 怎么发布
 
@@ -32,15 +61,15 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 ## 页面规则
 
 - `index.html` 是一个完整的 HTML 文档；别的文件用相对路径引用。服务器在 `<head>` 后面插入运行时脚本。
-- 脚本、样式、字体只能来自作品自己的文件和几个常用 CDN（`OAD_CONTENT_CSP_SOURCES` 可改）；`fetch` 只能取作品自己的文件。
+- 脚本、样式、字体只能来自作品自己的文件和几个常用 CDN（`OAA_CONTENT_CSP_SOURCES` 可改）；`fetch` 只能取作品自己的文件。
 - 沙箱里不能用：`alert` / `confirm` / `prompt`、顶层导航、表单提交、`<a download>`；`localStorage` 可能抛异常；Worker 只能从 `blob:` 建。
   链接在新标签页打开。
-- 限制：一个版本合计 64 MB（`OAD_ARTIFACT_MAX_MB`）、最多 2000 个文件；单个文件按 `OAD_MAX_UPLOAD_MB`。
+- 限制：一个版本合计 64 MB（`OAA_ARTIFACT_MAX_MB`）、最多 2000 个文件；单个文件按 `OAA_MAX_UPLOAD_MB`。
 
 ## 运行时 API
 
 页面里的 `window.oaa`：`oaa.ready`（连上宿主后 resolve）、`await oaa.use('state')` 等拿能力（没声明返回 `null`）、
-`oaa.on('theme', …)`。完整类型见 `artifact_guide(topic: "capabilities")` 里的 `oaa.d.ts`。
+`oaa.on('theme', …)`、`oaa.on('lang', …)`（`oaa.ready` 的结果里也有 `theme`、`lang`）。完整类型见 `artifact_guide(topic: "capabilities")` 里的 `oaa.d.ts`。
 
 | 能力 | 声明 | 做什么 |
 | --- | --- | --- |
@@ -53,11 +82,12 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 | `room` | `{}` | 同一个作品的在线的人：presence（光标之类）、广播 |
 | `databases` | `{ ids: [库], write: false }` | 读（`write: true` 时也能改）工作区里的数据库 |
 | `agent` | `{}` 或 `{ name }` | 页面上的请求交给 agent 处理 |
-| `sample` | `{}` | 让服务器配置的模型写一段（要配 `OAD_LLM_*`） |
+| `sample` | `{}` | 让服务器配置的模型写一段（要配 `OAA_LLM_*`），或者工作区在设置里配了模型） |
+| `content` | `{}` | 读写作品自己的文件，存成新版本（类型的页面用它保存内容） |
 
 ### state
 
-键是 1–256 个字符，值是任意 JSON（序列化后 ≤ 256 KB）；一个作品最多 1 万个键、合计 `OAD_STATE_MAX_MB`（默认 32 MB）。
+键是 1–256 个字符，值是任意 JSON（序列化后 ≤ 256 KB）；一个作品最多 1 万个键、合计 `OAA_STATE_MAX_MB`（默认 32 MB）。
 条目是 `{ key, value, rev, created_by, updated_at, updated_by }`，`created_by` 是建这个键的人（删掉再建算新建）。
 
 **写入规则**：声明里按键的前缀写谁能写，不写时只有对作品有编辑权限的人能写：
@@ -98,7 +128,7 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 | `PUT /api/v1/artifacts/{id}/db/{集合}/{行}` | 整行替换，不存在就建（`if_rev: 0` 表示必须是新建） |
 | `DELETE /api/v1/artifacts/{id}/db/{集合}/{行}` | 删一行（`?if_rev=`），本来没有也算成功 |
 
-限制：一行最多 64 KB，一个作品最多 50 个集合、10 万行，合计 `OAD_DB_MAX_MB`（默认 64 MB）。行数、集合数到上限是
+限制：一行最多 64 KB，一个作品最多 50 个集合、10 万行，合计 `OAA_DB_MAX_MB`（默认 64 MB）。行数、集合数到上限是
 409 `limit_reached`，大小超了是 413 `too_large`。每次改动在工作区事件流里发 `artifact.db`
 （`{ page_id, collection, id, rev, by, row?, deleted? }`，行不大时带整行），按集合的读规则过滤：读不到这一行的人收不到。
 
@@ -125,10 +155,16 @@ HTTP 接口在 `/api/v1/workspaces/{ws}/artifacts`、`/api/v1/artifacts/{id}/…
 ### sample
 
 `POST /api/v1/artifacts/{id}/sample`，请求体 `{ prompt?, messages?, system?, max_tokens?, images?, stream? }`：服务器转给
-`OAD_LLM_BASE_URL` 的 `/chat/completions`。不流式时返回 `{ text }`；`stream: true` 时是 SSE：`delta { text }`、
-最后 `done { text: 全文 }`，出错 `error { code, message }`。每人每分钟 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；
+`OAA_LLM_BASE_URL` 的 `/chat/completions`。不流式时返回 `{ text }`；`stream: true` 时是 SSE：`delta { text }`、
+最后 `done { text: 全文 }`，出错 `error { code, message }`。每人每分钟 `OAA_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；
 没配置 503 `not_configured`；上游出错 502 `upstream_error`（不带上游的原文）。作品详情的 `features.sample` 表示服务器配没配模型。
-`OAD_LLM_API_KEY` 只用在发给上游的请求头里，不进日志和响应。
+`OAA_LLM_API_KEY` 只用在发给上游的请求头里，不进日志和响应。
+
+### content
+
+`read(path?)` 读一个文件（不给路径时读主内容文件，自由作品是 `index.html`），`list()` 列作品自己的文件，
+`save([{ path, content }], { remove?, label? })` 发布新版本（作者是看的人，基于正在看的版本；有人先发了是 `conflict`，`current` 是最新版本号），
+`onVersion(cb)` 有新版本时回调。`editable` 表示看的人能不能存：要对作品有编辑权限，而且看的是最新版；公开链接的访客和查看者是 `false`。
 
 ### 公开链接
 
@@ -182,10 +218,12 @@ schema.json      主内容文件的 JSON Schema（可选；有的话发布时服
 | `GET /workspaces/{ws}/types` | `{ types: [...] }`：内置 + 已安装 + 原生（`doc`、`database`，`native: true`），按英文名排。每项 `{ id, version, versions, name, description, icon, native, builtin, installed_by, installed_at }` |
 | `GET /workspaces/{ws}/types/{id}?version=` | 详情：上面的字段，加 `type`（补全过的 type.json；原生类型是 `null`）、`skill`（SKILL.md 原文）、`schema`、`files` |
 | `GET /workspaces/{ws}/types/{id}/files/{path}?version=` | 类型的文件：附件、`nosniff`，HTML、脚本按纯文本给 |
-| `POST /workspaces/{ws}/types` | 安装：请求体是 zip（`application/zip`），或 JSON `{ "url": "https://…/x.zip" }`。工作区管理员才行。同一 id、同一版本已装（或和内置类型重名）409 `type_exists` |
+| `POST /workspaces/{ws}/types` | 安装：请求体是 zip（`application/zip`），或 JSON `{ "url": "https://…/x.zip" }`。同一 id、同一版本已装（或和内置类型重名）409 `type_exists` |
 | `DELETE /workspaces/{ws}/types/{id}?version=` | 卸载（不给 version 卸全部），返回 `{ removed: [...] }`。卸掉以后某个大版本一个都不剩、还有作品（不算回收站里的）在用时 409 `type_in_use`（`error.count`）；不再被引用的文件会被回收 |
 
-从网址安装和 webhook 一样不连内网地址（除非 `OAD_WEBHOOK_ALLOW_PRIVATE`），大小上限同作品。
+默认只有工作区管理员能装、卸；管理员可以在“设置 → 安全与集成”里放开给编辑者（见[管理员设置](access.md#管理员设置)），
+`GET /workspaces/{ws}/types` 的 `can_install` 告诉你当前的人能不能装。Agent 不能装。
+从网址安装和 webhook 一样不连内网地址（除非 `OAA_WEBHOOK_ALLOW_PRIVATE`），大小上限同作品。
 
 ### 从类型建作品
 
@@ -202,10 +240,30 @@ schema.json      主内容文件的 JSON Schema（可选；有的话发布时服
 - agent：`list_types`、`describe_type`、`create_from_type`（`type: "doc"` 建文档，`files` 给 `content.md`）。
   `read_artifact` 的摘要写明类型和版本，默认读主内容文件。
 
-### 内置类型和 `OAD_TYPES_DIR`
+### 内置类型和 `OAA_TYPES_DIR`
 
-仓库的 `types/<id>/` 在构建时打进二进制，服务器启动时校验，坏的记警告、跳过。开发类型时把它放进 `OAD_TYPES_DIR`
-指向的目录（每个子目录一个类型），重启服务器就能用，同一个 id 用磁盘上的。内置类型不能在工作区卸载，工作区也不能装同名的。
+仓库的 `types/<id>/` 在构建时打进二进制，服务器启动时校验，坏的记警告、跳过。开发类型时把它放进 `OAA_TYPES_DIR`
+指向的目录（每个子目录一个类型），同一个 id 用磁盘上的；服务器每秒看一眼这个目录，改了文件刷新页面就是新的，不用重启。
+内置类型不能在工作区卸载，工作区也不能装同名的。
+
+## 内置类型
+
+二进制里带着五个类型。Agent 先 `describe_type(type)` 读写作说明（`SKILL.md`：内容文件的每个字段、完整的例子、怎么写得好看、
+怎么改别人改过的），再 `create_from_type` 写内容；人在网页上接着改，自动保存成新版本，同时开着的人几百毫秒内看到。
+都能离线用（不从外部加载任何东西），中英文界面、亮色暗色都有；没有编辑权限、看旧版本、公开链接的访客只能看、演示、导出。
+
+| 类型 | 内容文件 | 网页上能做什么 | 导出 |
+| --- | --- | --- | --- |
+| `dashboard` 数据看板 | `content/dashboard.json` | 数字、柱状 / 折线 / 面积 / 环形图、表格、说明文字。每个数都有来源：工作区数据库（按看的人的权限查，库变了几秒内重算）、作品自己的数据，或者写明出处的数；点开角上的标记看是哪个库、什么筛选、多少行。能改标题和说明、拖动排序、改宽度、换图表种类 | PNG、CSV |
+| `slides` 幻灯片 | `content/deck.json` | 16:9 或 4:3；标题、要点、两栏、图文、大数字、引用、表格等版式，字多了自动缩小。缩略图拖动排序，点哪改哪，演讲者备注。演示模式（`S` 打开演讲者视图），别人可以跟随翻页 | PDF（每页一张图）、PPTX（文字能改） |
+| `whiteboard` 白板 | `content/board.json` | 无限画布：便签、形状、文字、连线、分组框、图片。能看到别人的光标和拖动过程，两人同时改不同元素都留下 | PNG、SVG |
+| `sheets` 表格 | `content/workbook.json` | 多张工作表、公式（常用的几十个函数，`SUM`、`IF`、`VLOOKUP`、`XLOOKUP`……）、格式、冻结、合并，和 Excel / Google Sheets 互相复制粘贴 | CSV、XLSX |
+| `checklist` 清单 | `content/checklist.json` | 团队一起勾的清单 | |
+
+- 看板要读工作区数据库时，建的时候一起声明：`create_from_type(type: "dashboard", capabilities: { "databases": { "ids": ["<库 id>"] } })`。
+  看的人读不了那个库时，那个部件显示“无权查看”；公开链接的访客看到“登录后才能看”，直接写的数照常显示。
+- 表格的文件里存的是公式，不是算好的值；Agent 要值就自己算，或者让人在网页上看。不支持 `INDIRECT`、`OFFSET`、命名范围。
+- 每个类型支持什么、不支持什么，以它的 `SKILL.md` 为准（仓库的 `types/<id>/SKILL.md`）。
 
 ## 安全模型
 
@@ -213,20 +271,28 @@ schema.json      主内容文件的 JSON Schema（可选；有的话发布时服
   `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups …`：页面是不透明源，读不到应用的 cookie、
   `localStorage`，也碰不到父页面。`connect-src 'self'`、`form-action 'none'` 限制它往外发数据。
 - 票据 `{作品}.{版本}.{看的人}.{过期时间}.{签名}` 用服务器的密钥签名，只对一个作品的一个版本有效，默认 12 小时
-  （`OAD_CONTENT_TICKET_TTL`）。作品删掉、分享撤销后，票据在 30 秒内失效。
+  （`OAA_CONTENT_TICKET_TTL`）。登录的人每个请求都按当前权限再查一次：作品删掉、权限收回后马上打不开；
+  公开链接的票据在作品删掉、分享撤销后 30 秒内失效。
 - 带 `Origin: null` 的请求（沙箱页面发出的）除了 `/c/…` 一律 403 `forbidden_origin`；会话 cookie 是 `SameSite=Lax`，
   不透明源发的请求不会带它。
 - 页面只能通过 `postMessage` 和宿主（应用页面）通信；宿主只回应自己那个 iframe、带对票据通道号的请求，并检查能力声明。
   服务器在状态、资源、db、room、sample、页面请求上也检查声明（agent 调接口不受声明限制），共享状态和 db 的写入还按声明的规则检查。
 - 接口读出的文件（`/artifacts/{id}/files/…`）一律是附件、`nosniff`，HTML 和 JS 按 `text/plain` 给。
+- 页面能从哪些外部地址加载脚本、样式、字体，由服务器的 `OAA_CONTENT_CSP_SOURCES` 决定，工作区管理员可以在设置里整个换掉（见[管理员设置](access.md#管理员设置)）。
+
+
+## 嵌进别的产品
+
+作品能嵌进自己的网页：`<oaa-artifact>` 元素（`@open-agent-artifacts/elements`），用调用者的身份看、用作品，高度自动跟着内容变。
+见[嵌入 · 作品](embedding.md#作品oaa-artifact)。四种语言的 SDK 都能发布作品，`publish_dir` 把一个目录发成作品，适合在 CI 里用（见 [SDK](sdks.md#发布作品)）。
 
 ## 内容域名
 
 默认内容和应用同域名，靠 CSP `sandbox` 隔离。对外服务时建议给内容一个独立域名，浏览器沙箱万一有漏洞也碰不到应用：
 
 ```sh
-OAD_PUBLIC_URL=https://docs.example.com
-OAD_CONTENT_URL=https://usercontent.example.com
+OAA_PUBLIC_URL=https://docs.example.com
+OAA_CONTENT_URL=https://usercontent.example.com
 ```
 
 两个域名都指向同一个服务（反向代理把两个都转过来，证书也要有）。设了以后内容域名上只服务 `/c/…` 和 `/healthz`，

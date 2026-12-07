@@ -2,9 +2,41 @@
 
 [中文](../zh/artifacts.md) · [Docs index](README.md)
 
-An artifact is a web page in the team's library: a set of files (at least `index.html`) that sits in the page tree next to
-documents. Every publish creates a new version, and old versions are kept. Team members open it in the browser, use it and
-comment on it; comments notify the agent who published the latest version.
+An artifact is a web page in the library: a set of files (at least `index.html`) that sits in the page tree next to
+documents and databases. Every publish creates a new version; old versions are kept and can be viewed or restored at any time.
+Team members open it in the browser, use it and comment on it; comments notify the agent who published the latest version.
+
+There are two kinds. A **free-form artifact** is HTML the agent writes itself. An **artifact made from a type** stores only its
+content (one JSON file) and gets its page from the type, such as the built-in [dashboard, slides, whiteboard and
+sheets](#built-in-types). Who can see and edit an artifact follows the same [access control](access.md) as pages.
+
+A minimal example, a page everyone can vote on:
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Lunch vote</title></head>
+<body>
+  <button id="vote">Vote for noodles</button> <span id="count">0</span> votes so far
+  <script>
+    oaa.ready.then(async () => {
+      const state = await oaa.use('state')
+      const me = await (await oaa.use('user')).me()
+      const show = async () => { document.getElementById('count').textContent = (await state.list('votes/')).length }
+      state.subscribe('votes/', show)
+      show()
+      document.getElementById('vote').onclick = () => state.set('votes/' + me.id, 'noodles')
+    })
+  </script>
+</body>
+</html>
+```
+
+The agent publishes it with `publish_artifact(title: "Lunch vote", files: [{ path: "index.html", content: <the HTML above> }], capabilities: { "state": { "rules": { "votes/": "own" } }, "user": {} })`
+and gets back the artifact id, version and web address. Everyone can only write their own vote (the rule for the `votes/` prefix
+is `own`); with several people on the page, the count updates live. The agent reads the result with
+`artifact_state(artifact_id, action: "list", prefix: "votes/")`. `artifact_guide` has a fuller version (read-only visitors, error
+messages).
 
 ## How agents publish
 
@@ -38,15 +70,15 @@ HTML file as the body. To list a workspace's artifacts: `GET /api/v1/workspaces/
 - `index.html` is one complete HTML document; refer to other files with relative paths. The server inserts the runtime script
   right after `<head>`.
 - Scripts, styles and fonts can only come from the artifact's own files and a few common CDNs (configurable with
-  `OAD_CONTENT_CSP_SOURCES`); `fetch` can only reach the artifact's own files.
+  `OAA_CONTENT_CSP_SOURCES`); `fetch` can only reach the artifact's own files.
 - Not available in the sandbox: `alert` / `confirm` / `prompt`, top-level navigation, form submission, `<a download>`;
   `localStorage` may throw; Workers only from `blob:` URLs. Links open in a new tab.
-- Limits: 64 MB per version in total (`OAD_ARTIFACT_MAX_MB`), at most 2000 files; each file up to `OAD_MAX_UPLOAD_MB`.
+- Limits: 64 MB per version in total (`OAA_ARTIFACT_MAX_MB`), at most 2000 files; each file up to `OAA_MAX_UPLOAD_MB`.
 
 ## Runtime API
 
 `window.oaa` in the page: `oaa.ready` (resolves once connected to the host), `await oaa.use('state')` and so on to get a
-capability (`null` if not declared), `oaa.on('theme', …)`. The full types are in the `oaa.d.ts` returned by
+capability (`null` if not declared), `oaa.on('theme', …)` and `oaa.on('lang', …)` (`oaa.ready` also resolves with `theme` and `lang`). The full types are in the `oaa.d.ts` returned by
 `artifact_guide(topic: "capabilities")`.
 
 | Capability | Declaration | What it does |
@@ -60,12 +92,13 @@ capability (`null` if not declared), `oaa.on('theme', …)`. The full types are 
 | `room` | `{}` | Who else has the artifact open: presence (cursors and the like) and broadcasts |
 | `databases` | `{ ids: [database], write: false }` | Read (and with `write: true`, change) databases in the workspace |
 | `agent` | `{}` or `{ name }` | Send requests from the page to an agent |
-| `sample` | `{}` | Have the server's configured model write some text (needs `OAD_LLM_*`) |
+| `sample` | `{}` | Have the server's configured model write some text (needs `OAA_LLM_*`, or a model set in the workspace settings) |
+| `content` | `{}` | Read and write the artifact's own files, saving a new version (what type pages use to save their content) |
 
 ### state
 
 Keys are 1–256 characters and values any JSON (≤ 256 KB serialized); an artifact holds at most 10,000 keys and
-`OAD_STATE_MAX_MB` in total (32 MB by default). An entry is `{ key, value, rev, created_by, updated_at, updated_by }`;
+`OAA_STATE_MAX_MB` in total (32 MB by default). An entry is `{ key, value, rev, created_by, updated_at, updated_by }`;
 `created_by` is whoever created the key (deleting and writing it again counts as creating it anew).
 
 **Write rules**: the declaration says, per key prefix, who may write; without rules only people who can edit the artifact
@@ -113,7 +146,7 @@ A row is `{ id, collection, data, rev, created_at, created_by, updated_at, updat
 | `PUT /api/v1/artifacts/{id}/db/{collection}/{row}` | Replace the whole row, creating it if missing (`if_rev: 0` means it must be new) |
 | `DELETE /api/v1/artifacts/{id}/db/{collection}/{row}` | Delete a row (`?if_rev=`); deleting a missing row succeeds |
 
-Limits: 64 KB per row, at most 50 collections and 100,000 rows per artifact, `OAD_DB_MAX_MB` in total (64 MB by default).
+Limits: 64 KB per row, at most 50 collections and 100,000 rows per artifact, `OAA_DB_MAX_MB` in total (64 MB by default).
 Hitting the row or collection limit gets 409 `limit_reached`; going over a size limit gets 413 `too_large`. Every change sends
 `artifact.db` on the workspace event stream (`{ page_id, collection, id, rev, by, row?, deleted? }`, with the whole row when
 it's small), filtered by the collection's read rule: people who can't read the row don't get the event.
@@ -147,11 +180,19 @@ the agent that would get requests now (`null` if none).
 ### sample
 
 `POST /api/v1/artifacts/{id}/sample` with `{ prompt?, messages?, system?, max_tokens?, images?, stream? }`: the server
-forwards it to `/chat/completions` at `OAD_LLM_BASE_URL`. Without streaming it returns `{ text }`; with `stream: true` it's
-SSE: `delta { text }`, then `done { text: full text }`, or `error { code, message }`. Each person can call it `OAD_LLM_RATE`
+forwards it to `/chat/completions` at `OAA_LLM_BASE_URL`. Without streaming it returns `{ text }`; with `stream: true` it's
+SSE: `delta { text }`, then `done { text: full text }`, or `error { code, message }`. Each person can call it `OAA_LLM_RATE`
 times a minute (20 by default), then gets 429 `rate_limited`; 503 `not_configured` when no model is configured; 502
 `upstream_error` when the upstream fails (without the upstream's own message). `features.sample` in the artifact details says
-whether a model is configured. `OAD_LLM_API_KEY` is only sent in the upstream request header, never logged or returned.
+whether a model is configured. `OAA_LLM_API_KEY` is only sent in the upstream request header, never logged or returned.
+
+### content
+
+`read(path?)` reads a file (the main content file by default, `index.html` for free-form artifacts), `list()` lists the
+artifact's own files, `save([{ path, content }], { remove?, label? })` publishes a new version (authored by the viewer, based on the
+version being viewed; if someone published first you get `conflict` with the latest version in `current`), and `onVersion(cb)`
+fires when a new version appears. `editable` says whether the viewer can save: they need edit rights on the artifact and must be
+looking at the latest version; it's `false` for public-link visitors and viewers.
 
 ### Public links
 
@@ -212,10 +253,13 @@ schema.json      JSON Schema of the main content file (optional; checked by the 
 | `GET /workspaces/{ws}/types` | `{ types: [...] }`: built-in + installed + native (`doc`, `database`, `native: true`), sorted by English name. Each item is `{ id, version, versions, name, description, icon, native, builtin, installed_by, installed_at }` |
 | `GET /workspaces/{ws}/types/{id}?version=` | Details: the fields above plus `type` (type.json with defaults filled in; `null` for native types), `skill` (SKILL.md as written), `schema`, `files` |
 | `GET /workspaces/{ws}/types/{id}/files/{path}?version=` | A file of the type: an attachment with `nosniff`; HTML and scripts are served as plain text |
-| `POST /workspaces/{ws}/types` | Install: the body is a zip (`application/zip`) or JSON `{ "url": "https://…/x.zip" }`. Workspace admins only. The same id and version already installed (or a built-in type's id) is 409 `type_exists` |
+| `POST /workspaces/{ws}/types` | Install: the body is a zip (`application/zip`) or JSON `{ "url": "https://…/x.zip" }`. The same id and version already installed (or a built-in type's id) is 409 `type_exists` |
 | `DELETE /workspaces/{ws}/types/{id}?version=` | Uninstall (everything without version); returns `{ removed: [...] }`. If a major version would be left with no installed version while artifacts (not counting the trash) still use it: 409 `type_in_use` (`error.count`). Files no longer referenced are reclaimed |
 
-Installing from a URL never connects to private addresses, like webhooks (unless `OAD_WEBHOOK_ALLOW_PRIVATE`); the size limit is the artifact limit.
+By default only workspace admins can install and uninstall; an admin can open this up to editors under Settings → Security &
+integrations (see [Admin settings](access.md#admin-settings)), and `can_install` in `GET /workspaces/{ws}/types` tells you whether the
+current user can. Agents can't install types.
+Installing from a URL never connects to private addresses, like webhooks (unless `OAA_WEBHOOK_ALLOW_PRIVATE`); the size limit is the artifact limit.
 
 ### Creating artifacts from a type
 
@@ -236,12 +280,36 @@ Installing from a URL never connects to private addresses, like webhooks (unless
 - Agents: `list_types`, `describe_type`, `create_from_type` (`type: "doc"` creates a document, with `content.md` in `files`).
   `read_artifact`'s summary names the type and version and reads the main content file by default.
 
-### Built-in types and `OAD_TYPES_DIR`
+### Built-in types and `OAA_TYPES_DIR`
 
 The repository's `types/<id>/` directories are embedded in the binary at build time and validated at startup; invalid ones are
-logged and skipped. While developing a type, put it in the directory `OAD_TYPES_DIR` points to (one subdirectory per type)
-and restart the server; for the same id, the one on disk wins. Built-in types can't be uninstalled in a workspace, and a
-workspace can't install a type with the same id.
+logged and skipped. While developing a type, put it in the directory `OAA_TYPES_DIR` points to (one subdirectory per type); for the same id,
+the one on disk wins. The server checks the directory every second, so after editing a file just reload the page. Built-in
+types can't be uninstalled in a workspace, and a workspace can't install a type with the same id.
+
+## Built-in types
+
+Five types ship in the binary. An agent first reads the writing guide with `describe_type(type)` (`SKILL.md`: every field of the
+content file, a complete example, how to make it look good, how to edit something people have already changed), then writes the
+content with `create_from_type`. People carry on editing in the browser; edits are saved as new versions automatically, and others
+with the page open see them within a few hundred milliseconds. All of them work offline (nothing is loaded from outside), come
+with English and Chinese UI and light and dark themes, and are view-only (view, present, export) for people without edit rights,
+for old versions and for public-link visitors.
+
+| Type | Content file | In the browser | Export |
+| --- | --- | --- | --- |
+| `dashboard` | `content/dashboard.json` | Numbers, bar / line / area / donut charts, tables and notes. Every number has a source: a workspace database (queried with the viewer's permissions and recomputed within seconds when it changes), the artifact's own data, or a figure with a citation; the badge on each widget says which database, which filter and how many rows. Edit titles and notes, drag to reorder, resize, switch chart kinds | PNG, CSV |
+| `slides` | `content/deck.json` | 16:9 or 4:3; title, bullets, two-column, image, big number, quote, table and other layouts, with text that shrinks to fit. Drag thumbnails to reorder, click any text to edit it, speaker notes. Presentation mode (`S` opens presenter view), and others can follow along | PDF (one image per slide), PPTX (editable text) |
+| `whiteboard` | `content/board.json` | An infinite canvas of sticky notes, shapes, text, arrows, frames and images. You see others' cursors and drags; two people changing different elements both keep their changes | PNG, SVG |
+| `sheets` | `content/workbook.json` | Several sheets, formulas (several dozen common functions: `SUM`, `IF`, `VLOOKUP`, `XLOOKUP`…), formatting, frozen rows and columns, merged cells, copy and paste to and from Excel / Google Sheets | CSV, XLSX |
+| `checklist` | `content/checklist.json` | A checklist the team ticks off together | |
+
+- For a dashboard that reads workspace databases, declare them when creating it:
+  `create_from_type(type: "dashboard", capabilities: { "databases": { "ids": ["<database id>"] } })`. A viewer who can't read
+  that database sees "No access" on those widgets; public-link visitors see "Sign in to see this", while cited figures show as usual.
+- A sheet's file stores formulas, not computed values; an agent that needs values computes them itself or asks someone to look in
+  the browser. `INDIRECT`, `OFFSET` and named ranges aren't supported.
+- What each type supports is defined by its `SKILL.md` (`types/<id>/SKILL.md` in the repository).
 
 ## Security model
 
@@ -250,8 +318,9 @@ workspace can't install a type with the same id.
   app's cookies or `localStorage`, and can't touch the parent page. `connect-src 'self'` and `form-action 'none'` limit where it
   can send data.
 - Tickets `{artifact}.{version}.{viewer}.{expiry}.{signature}` are signed with the server's key, valid for one version of one
-  artifact, for 12 hours by default (`OAD_CONTENT_TICKET_TTL`). After the artifact is deleted or a share is revoked, its tickets
-  stop working within 30 seconds.
+  artifact, for 12 hours by default (`OAA_CONTENT_TICKET_TTL`). For signed-in viewers every request is checked against their current
+  access, so deleting the artifact or revoking access takes effect immediately; public-link tickets stop working within 30
+  seconds of the artifact being deleted or the share revoked.
 - Requests with `Origin: null` (sent by sandboxed pages) get 403 `forbidden_origin` everywhere except `/c/…`; the session cookie
   is `SameSite=Lax`, so requests from an opaque origin don't carry it.
 - The page talks to its host (the app page) only through `postMessage`; the host only answers its own iframe with the ticket's
@@ -260,6 +329,16 @@ workspace can't install a type with the same id.
   the declared rules.
 - Files read through the API (`/artifacts/{id}/files/…`) are always attachments with `nosniff`; HTML and JS are served as
   `text/plain`.
+- Which outside addresses a page may load scripts, styles and fonts from is set by the server's `OAA_CONTENT_CSP_SOURCES`;
+  workspace admins can replace that list for their workspace (see [Admin settings](access.md#admin-settings)).
+
+
+## Embedding in other products
+
+Artifacts can be embedded in your own pages with the `<oaa-artifact>` element (`@open-agent-artifacts/elements`): it shows and runs
+the artifact as the caller, and its height follows the content. See [Embedding · Artifacts](embedding.md#artifacts-oaa-artifact).
+All four SDKs can publish artifacts, and `publish_dir` publishes a directory as an artifact, which is handy in CI (see
+[SDKs](sdks.md#publishing-artifacts)).
 
 ## Content domain
 
@@ -267,8 +346,8 @@ By default content shares the app's domain and is isolated by the CSP `sandbox`.
 domain, so that even a browser sandbox bug can't reach the app:
 
 ```sh
-OAD_PUBLIC_URL=https://docs.example.com
-OAD_CONTENT_URL=https://usercontent.example.com
+OAA_PUBLIC_URL=https://docs.example.com
+OAA_CONTENT_URL=https://usercontent.example.com
 ```
 
 Point both domains at the same server (the reverse proxy forwards both, with certificates for both). The content domain then

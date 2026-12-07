@@ -6,8 +6,8 @@ By default the server listens on `127.0.0.1:8848` and keeps its data in `./data`
 
 ## System requirements
 
-Every way of running the server locally (the release binaries, Homebrew, Python's `open-agent-docs[server]`, Node's
-`@open-agent-docs/server`, and each SDK's `start()`) uses the same compiled program, so the requirements are the same:
+Every way of running the server locally (the release binaries, Homebrew, Python's `open-agent-artifacts[server]`, Node's
+`@open-agent-artifacts/server`, and each SDK's `start()`) uses the same compiled program, so the requirements are the same:
 
 | System | Requirement |
 | --- | --- |
@@ -25,34 +25,34 @@ This only applies to **running** the server. The SDKs themselves (the Python, Go
 macOS and Linux (arm64 and x86_64):
 
 ```sh
-brew install kadaliao/tap/open-agent-docs
+brew install kadaliao/tap/open-agent-artifacts
 # Create an admin first (you'll be asked for the password); the data directory matches the service below
-open-agent-docs user add --email me@example.com --name Me --role owner --data-dir "$(brew --prefix)/var/open-agent-docs"
-brew services start open-agent-docs      # runs as a service and starts at login; data lives in $(brew --prefix)/var/open-agent-docs
+open-agent-artifacts user add --email me@example.com --name Me --role owner --data-dir "$(brew --prefix)/var/open-agent-artifacts"
+brew services start open-agent-artifacts      # runs as a service and starts at login; data lives in $(brew --prefix)/var/open-agent-artifacts
 ```
 
-Open http://127.0.0.1:8848 and sign in. Logs go to `$(brew --prefix)/var/log/open-agent-docs.log`; upgrade with `brew upgrade open-agent-docs`.
+Open http://127.0.0.1:8848 and sign in. Logs go to `$(brew --prefix)/var/log/open-agent-artifacts.log`; upgrade with `brew upgrade open-agent-artifacts`.
 
-To run it in the foreground and watch the log, first `brew services stop open-agent-docs`, then
-`open-agent-docs serve --data-dir "$(brew --prefix)/var/open-agent-docs"`. Without `--data-dir` it uses `./data` in the
+To run it in the foreground and watch the log, first `brew services stop open-agent-artifacts`, then
+`open-agent-artifacts serve --data-dir "$(brew --prefix)/var/open-agent-artifacts"`. Without `--data-dir` it uses `./data` in the
 current directory, which doesn't have the account created above, so signing in fails with a wrong-password error.
 
 ## Binary
 
-Download the archive for your platform from the [releases page](https://github.com/kadaliao/open-agent-docs/releases/latest)
+Download the archive for your platform from the [releases page](https://github.com/kadaliao/open-agent-artifacts/releases/latest)
 (macOS and Linux, arm64 and x86_64), or [build it from source](#build-from-source).
 
 ```sh
-tar xzf open-agent-docs-*.tar.gz
-cd open-agent-docs-*/
+tar xzf open-agent-artifacts-*.tar.gz
+cd open-agent-artifacts-*/
 # macOS only: the binary is not notarized, so clear the quarantine flag once
-xattr -d com.apple.quarantine open-agent-docs 2>/dev/null
+xattr -d com.apple.quarantine open-agent-artifacts 2>/dev/null
 ```
 
 ```sh
 # When there are no users yet, these two create the admin (ignored once any user exists)
-OAD_ADMIN_EMAIL=me@example.com OAD_ADMIN_PASSWORD='at least 8 chars' \
-  ./open-agent-docs serve --data-dir ~/oad-data
+OAA_ADMIN_EMAIL=me@example.com OAA_ADMIN_PASSWORD='at least 8 chars' \
+  ./open-agent-artifacts serve --data-dir ~/oad-data
 ```
 
 Open http://127.0.0.1:8848 and sign in with that email and password.
@@ -60,14 +60,14 @@ Open http://127.0.0.1:8848 and sign in with that email and password.
 Or create the account first:
 
 ```sh
-./open-agent-docs user add --email me@example.com --name Me --role owner --data-dir ~/oad-data
-# The password comes from OAD_USER_PASSWORD, or is read from the terminal
+./open-agent-artifacts user add --email me@example.com --name Me --role owner --data-dir ~/oad-data
+# The password comes from OAA_USER_PASSWORD, or is read from the terminal
 ```
 
 Just for yourself on your own machine, without signing in:
 
 ```sh
-OAD_AUTH=none ./open-agent-docs serve
+OAA_AUTH=none ./open-agent-artifacts serve
 ```
 
 In `none` mode every request is the same local user. Keep it on a loopback address (the server warns if you don't: anyone who can
@@ -75,34 +75,34 @@ reach it can read and write).
 
 ## Docker
 
-No source checkout needed: use the published image (`ghcr.io/kadaliao/open-agent-docs`, amd64 and arm64; `latest` is the newest release, or pin a
-version such as `:0.1.0`):
+No source checkout needed: use the published image (`ghcr.io/kadaliao/open-agent-artifacts`, amd64 and arm64; `latest` is the newest release, or pin a
+version such as `:0.5.0`):
 
 ```sh
 docker run -d --name oad -p 8848:8848 -v oad-data:/data \
-  -e OAD_ADMIN_EMAIL=me@example.com -e OAD_ADMIN_PASSWORD='at least 8 chars' \
-  ghcr.io/kadaliao/open-agent-docs
+  -e OAA_ADMIN_EMAIL=me@example.com -e OAA_ADMIN_PASSWORD='at least 8 chars' \
+  ghcr.io/kadaliao/open-agent-artifacts
 ```
 
 With Docker Compose:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/kadaliao/open-agent-docs/main/docker-compose.yml
-# edit OAD_ADMIN_EMAIL in it
-OAD_ADMIN_PASSWORD='at least 8 chars' docker compose up -d
+curl -fsSLO https://raw.githubusercontent.com/kadaliao/open-agent-artifacts/main/docker-compose.yml
+# edit OAA_ADMIN_EMAIL in it
+OAA_ADMIN_PASSWORD='at least 8 chars' docker compose up -d
 ```
 
-To build the image yourself, run `docker build -t open-agent-docs .` in a source checkout.
+To build the image yourself, run `docker build -t open-agent-artifacts .` in a source checkout.
 
-The image sets `OAD_HOST=0.0.0.0` and `OAD_DATA_DIR=/data`, and runs as a non-root user (uid 65532). If you bind-mount your own
+The image sets `OAA_HOST=0.0.0.0` and `OAA_DATA_DIR=/data`, and runs as a non-root user (uid 65532). If you bind-mount your own
 directory, `chown 65532:65532` it first. The image contains only the server binary, no shell. To add an account:
 
 ```sh
-docker run --rm -it -v oad-data:/data ghcr.io/kadaliao/open-agent-docs user add --email you@example.com --role editor
+docker run --rm -it -v oad-data:/data ghcr.io/kadaliao/open-agent-artifacts user add --email you@example.com --role editor
 ```
 
 Before exposing it to the internet, read [Deployment](deployment.md): put it behind an HTTPS reverse proxy and set
-`OAD_PUBLIC_URL` and `OAD_COOKIE_SECURE`.
+`OAA_PUBLIC_URL` and `OAA_COOKIE_SECURE`.
 
 ## Build from source
 
@@ -115,7 +115,7 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 pnpm install
 sh packages/db-wasm/build.sh          # database engine for the browser (WASM)
 pnpm build                            # web app → apps/web/dist
-cargo build --release -p oad-bin      # web app embedded → target/release/open-agent-docs
+cargo build --release -p oad-bin      # web app embedded → target/release/open-agent-artifacts
 ```
 
 Development: `cargo run -p oad-bin -- serve` for the server, `pnpm dev` for the web app (Vite, proxies `/api` to 8848).
@@ -123,5 +123,7 @@ Tests: `pnpm -r test`, `cargo test`.
 
 ## Next
 
-- Connect an agent: [Agents](agents.md)
+- Connect an agent: [Agents](agents.md), then have it publish its first artifact: [Artifacts](artifacts.md)
+- Set it up for a team: [Access and teams](access.md), [Deployment](deployment.md)
 - All settings: [Configuration](configuration.md)
+- Upgrading from 0.4 or earlier: [Upgrading to 0.5](upgrading-0.5.md)

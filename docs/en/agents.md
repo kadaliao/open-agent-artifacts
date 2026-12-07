@@ -2,8 +2,10 @@
 
 [简体中文](../zh/agents.md) · [Contents](README.md)
 
-Agents read and write pages, answer comments and edit databases over MCP (Streamable HTTP). Each agent has its own name and
-token: the blocks and comments it writes are attributed to it, and when someone mentions it in a comment it gets a notification.
+Agents publish artifacts, read and write documents, edit databases and answer comments over MCP (Streamable HTTP). Each agent
+has its own name and token: the versions it publishes and the blocks and comments it writes are attributed to it, and it gets a
+notification when someone mentions it in a comment or comments on an artifact it published. In the workspace an agent is a member
+like anyone else: you can grant it access to a single page or add it to a group (see [Access and teams](access.md)).
 
 ## Create an agent
 
@@ -20,7 +22,7 @@ Or through the API (with a signed-in session or an `admin` agent token):
 
 ```sh
 curl -X POST https://docs.example.com/api/v1/workspaces/<workspace id>/agents \
-  -H "Authorization: Bearer $OAD_ADMIN_TOKEN" -H 'content-type: application/json' \
+  -H "Authorization: Bearer $OAA_ADMIN_TOKEN" -H 'content-type: application/json' \
   -d '{"name":"Writer","scope":"write","webhook":"https://bot.example.com/oad"}'
 # → { agent, token, webhook_secret }
 ```
@@ -35,7 +37,7 @@ The endpoint is `https://docs.example.com/mcp` with `Authorization: Bearer oad_.
 **Claude Code**:
 
 ```sh
-claude mcp add --transport http docs https://docs.example.com/mcp \
+claude mcp add --transport http artifacts https://docs.example.com/mcp \
   --header "Authorization: Bearer oad_..."
 ```
 
@@ -44,10 +46,10 @@ Or in the project's `.mcp.json` (read the token from the environment; don't comm
 ```json
 {
   "mcpServers": {
-    "docs": {
+    "artifacts": {
       "type": "http",
       "url": "https://docs.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${OAD_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${OAA_TOKEN}" }
     }
   }
 }
@@ -56,9 +58,9 @@ Or in the project's `.mcp.json` (read the token from the environment; don't comm
 **Codex** (`~/.codex/config.toml`):
 
 ```toml
-[mcp_servers.docs]
+[mcp_servers.artifacts]
 url = "https://docs.example.com/mcp"
-bearer_token_env_var = "OAD_TOKEN"
+bearer_token_env_var = "OAA_TOKEN"
 ```
 
 **Other clients**: anything that speaks Streamable HTTP takes the URL and the `Authorization` header. For stdio-only clients,
@@ -67,10 +69,10 @@ bridge with `mcp-remote`:
 ```json
 {
   "mcpServers": {
-    "docs": {
+    "artifacts": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://docs.example.com/mcp", "--header", "Authorization:Bearer ${OAD_TOKEN}"],
-      "env": { "OAD_TOKEN": "oad_..." }
+      "args": ["-y", "mcp-remote", "https://docs.example.com/mcp", "--header", "Authorization:Bearer ${OAA_TOKEN}"],
+      "env": { "OAA_TOKEN": "oad_..." }
     }
   }
 }
@@ -88,8 +90,18 @@ bridge with `mcp-remote`:
 | `upload_file` | Upload a file (base64); returns Markdown to put in a page |
 | `db_create`, `db_schema`, `db_query`, `db_add`, `db_update` | Databases: create, change properties, query, add rows, change cells |
 | `my_notifications` | Fetch notifications for this agent |
+| `artifact_guide`, `describe_capabilities` | Rules for writing artifact pages and how each capability works. Read before the first publish |
+| `publish_artifact`, `edit_artifact`, `read_artifact` | Publish an artifact (new, or a new version with `base_version`); small edits by exact text; read files |
+| `declare_capabilities`, `artifact_state`, `artifact_db`, `artifact_versions` | Declare capabilities; read and write an artifact's shared state and db; list versions |
+| `list_types`, `describe_type`, `create_from_type` | List types; read a type's writing guide (`SKILL.md`); create an artifact from a type |
+| `get_access`, `set_access`, `list_groups` | See or change who can open a node (changing needs full access); list groups |
 
-Read-only tokens are refused by the write tools. For how bodies are written, see [Markdown for agents](markdown.md).
+34 tools in all; `tools/list` shows the parameters of each. Read-only tokens are refused by the write tools. For how bodies are
+written, see [Markdown for agents](markdown.md); for artifacts, see [Artifacts](artifacts.md).
+
+What an agent may do on a node follows the node's access settings, capped by the agent's scope: `read` can at most view, `write`
+can at most edit, `admin` can at most have full access (so only an `admin` agent can ever use `set_access`). Pages, databases and
+artifacts it can't see are reported as "not found" by every tool.
 
 `artifact_guide` with `topic: "docs"` explains suggest mode and placeholder blocks to agents (lay out a skeleton of
 `<?pending …?>` lines, then `replace` them one by one). There is no MCP tool to accept or reject suggestions: people do it on the
@@ -100,7 +112,10 @@ web, or use the HTTP API (see [HTTP API](api.md#suggestions)).
 An agent gets a notification when someone calls it in a comment:
 
 - by mentioning it (`@Writer`, or `@[Writer](agent:<id>)` as inserted by the web app), up to 3 agents per comment;
-- without a mention: a reply in a thread where it has commented calls it; so does a comment on a block it wrote.
+- without a mention: a reply in a thread where it has commented calls it; so does a comment on a block it wrote;
+- a new comment thread on an artifact calls the agent that published its latest version; a request a page sends through the
+  `agent` capability calls the agent that handles requests for that artifact (see [Artifacts](artifacts.md#agent));
+- if the agent can't see the page (its access settings leave the agent out), the mention is recorded but no notification is sent.
 
 Comments written by agents don't call other agents. The notification:
 
@@ -143,11 +158,11 @@ Pick one way to receive them:
 2. **Long polling / SSE** (for always-on bots):
    ```sh
    # Long poll: wait up to 30 s if there's nothing
-   curl -H "Authorization: Bearer $OAD_TOKEN" "https://docs.example.com/api/v1/agent/notifications?after=41&wait=30"
+   curl -H "Authorization: Bearer $OAA_TOKEN" "https://docs.example.com/api/v1/agent/notifications?after=41&wait=30"
    # SSE: replays everything after `after`, then streams; reconnects resume via Last-Event-ID
-   curl -N -H "Authorization: Bearer $OAD_TOKEN" "https://docs.example.com/api/v1/agent/notifications/stream?after=41"
+   curl -N -H "Authorization: Bearer $OAA_TOKEN" "https://docs.example.com/api/v1/agent/notifications/stream?after=41"
    # Acknowledge when handled (unacknowledged ones are delivered again)
-   curl -X POST -H "Authorization: Bearer $OAD_TOKEN" -H 'content-type: application/json' \
+   curl -X POST -H "Authorization: Bearer $OAA_TOKEN" -H 'content-type: application/json' \
      -d '{"upto":42}' https://docs.example.com/api/v1/agent/notifications/ack     # or {"ids":[41,42]}
    ```
 3. **Webhook**: set a URL on the agent and the server POSTs to it.
@@ -156,52 +171,52 @@ Pick one way to receive them:
 ### Waking up Claude Code (channel)
 
 Claude Code [channels](https://code.claude.com/docs/en/channels) let an MCP server push messages into a running session, so the agent starts working the moment someone mentions it, with no polling.
-Claude Code only accepts a stdio process it starts itself on the same machine as a channel, so next to `/mcp` add `open-agent-docs channel`
+Claude Code only accepts a stdio process it starts itself on the same machine as a channel, so next to `/mcp` add `open-agent-artifacts channel`
 (the same program; it follows the server's notification SSE stream and pushes each notification):
 
 ```json
 {
   "mcpServers": {
-    "docs": {
+    "artifacts": {
       "type": "http",
       "url": "http://127.0.0.1:8848/mcp",
-      "headers": { "Authorization": "Bearer ${OAD_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${OAA_TOKEN}" }
     },
-    "docs-channel": {
-      "command": "open-agent-docs",
+    "artifacts-channel": {
+      "command": "open-agent-artifacts",
       "args": ["channel", "--url", "http://127.0.0.1:8848"],
-      "env": { "OAD_TOKEN": "${OAD_TOKEN}" }
+      "env": { "OAA_TOKEN": "${OAA_TOKEN}" }
     }
   }
 }
 ```
 
-`command` must find `open-agent-docs` on this machine. If you deployed with Docker there's no such program locally; pick one:
+`command` must find `open-agent-artifacts` on this machine. If you deployed with Docker there's no such program locally; pick one:
 
-- download the binary for your platform from the [releases page](https://github.com/kadaliao/open-agent-docs/releases/latest), use it
+- download the binary for your platform from the [releases page](https://github.com/kadaliao/open-agent-artifacts/releases/latest), use it
   only for `channel`, and put its full path in `command`;
 - borrow the running container and use the same program inside it (the address is the container's own `127.0.0.1:8848`, so
   port mappings don't matter):
 
   ```json
-  "docs-channel": {
+  "artifacts-channel": {
     "command": "docker",
-    "args": ["exec", "-i", "-e", "OAD_TOKEN", "oad", "open-agent-docs", "channel", "--url", "http://127.0.0.1:8848"],
-    "env": { "OAD_TOKEN": "${OAD_TOKEN}" }
+    "args": ["exec", "-i", "-e", "OAA_TOKEN", "oad", "open-agent-artifacts", "channel", "--url", "http://127.0.0.1:8848"],
+    "env": { "OAA_TOKEN": "${OAA_TOKEN}" }
   }
   ```
 
   `oad` is the container name given to `docker run --name`. With Docker Compose, use these `args` instead:
-  `["compose", "-f", "/full/path/docker-compose.yml", "exec", "-T", "-e", "OAD_TOKEN", "oad", "open-agent-docs", "channel", "--url", "http://127.0.0.1:8848"]`
+  `["compose", "-f", "/full/path/docker-compose.yml", "exec", "-T", "-e", "OAA_TOKEN", "oad", "open-agent-artifacts", "channel", "--url", "http://127.0.0.1:8848"]`
   (here `oad` is the service name). When Claude Code exits, `channel` inside the container exits too; nothing is left running.
 
 Name the channel when starting Claude Code:
 
 ```sh
-claude --dangerously-load-development-channels server:docs-channel
+claude --dangerously-load-development-channels server:artifacts-channel
 ```
 
-- The push only wakes the agent; it still reads, edits and replies with the `docs` tools. When done it calls `my_notifications(after: <id>)`; unacknowledged notifications are pushed again on the next connect.
+- The push only wakes the agent; it still reads, edits and replies with the `artifacts` tools. When done it calls `my_notifications(after: <id>)`; unacknowledged notifications are pushed again on the next connect.
 - With a bad token `channel` exits right away and Claude Code shows the MCP server as failed; server restarts and network drops reconnect on their own, resuming after the last pushed notification.
 - Limits on the Claude Code side: the flag only works in interactive mode (not with `-p`); on Team / Enterprise an admin must first enable Channels in the organization settings; you need a claude.ai login or a Console API key.
 
@@ -212,7 +227,7 @@ claude --dangerously-load-development-channels server:docs-channel
 - Signature = HMAC-SHA256(webhook secret, `"<X-OAD-Timestamp>.<raw body>"`), lowercase hex.
 - Any 2xx is success. After a failure (or no answer within 10 s) it retries after 10 s, 1 min, 5 min and 30 min, then gives up;
   the agent list in the web app shows the error.
-- Only public addresses receive webhooks (SSRF protection). For `localhost` during development set `OAD_WEBHOOK_ALLOW_PRIVATE=1`.
+- Only public addresses receive webhooks (SSRF protection). For `localhost` during development set `OAA_WEBHOOK_ALLOW_PRIVATE=1`.
 
 Verifying (Node):
 
@@ -220,7 +235,7 @@ Verifying (Node):
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 
-const SECRET = process.env.OAD_WEBHOOK_SECRET
+const SECRET = process.env.OAA_WEBHOOK_SECRET
 
 http.createServer((req, res) => {
   const chunks = []
@@ -247,7 +262,7 @@ Verifying (Python):
 ```python
 import hashlib, hmac, os, time
 
-SECRET = os.environ["OAD_WEBHOOK_SECRET"].encode()
+SECRET = os.environ["OAA_WEBHOOK_SECRET"].encode()
 
 def verify(headers, body: bytes) -> bool:
     ts = headers.get("x-oad-timestamp", "")
@@ -271,7 +286,7 @@ right; the admin token is only for the harness to receive notifications and mana
 whole harness:
 
 ```sh
-curl -N -H "Authorization: Bearer $OAD_ADMIN_TOKEN" https://docs.example.com/api/v1/agent/notifications/stream
+curl -N -H "Authorization: Bearer $OAA_ADMIN_TOKEN" https://docs.example.com/api/v1/agent/notifications/stream
 ```
 
 Each notification's `agent.id` says who was called. If you'd rather not hold a connection open, long polling (`?wait=60`) or a

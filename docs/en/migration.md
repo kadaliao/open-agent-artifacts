@@ -1,10 +1,13 @@
-# Migrating from the old version
+# Migrating from the Python version
 
 [简体中文](../zh/migration.md) · [Contents](README.md)
 
-The old version (Python, `uv run open-agent-docs`, data in `~/.open-agent-docs/docs.db`) stores data differently, so you can't
-just swap the program. `scripts/migrate-legacy` imports the old data through the new server's API. The old version doesn't need
-to be running: the tool only reads its database file and never changes it.
+This page is only for users of the original Python version (`uv run open-agent-docs`, data in `~/.open-agent-docs/docs.db`). It
+stores data differently, so you can't just swap the program. If you run 0.1 or later (the single binary), you don't need this page:
+swap the program instead, see [Upgrading from 0.4 to 0.5](upgrading-0.5.md).
+
+`scripts/migrate-legacy` imports the old data through the new server's API. The old version doesn't need to be running: the
+tool only reads its database file and never changes it.
 
 ## Steps
 
@@ -12,23 +15,23 @@ to be running: the tool only reads its database file and never changes it.
 2. Start the new version ([Quick start](quickstart.md)) and create the admin.
 3. Prepare the tool in the repo (Node 22.5 or newer):
    ```sh
-   pnpm install && pnpm --filter @open-agent-docs/client build
+   pnpm install && pnpm --filter @open-agent-artifacts/client build
    ```
 4. See what would be imported (writes nothing):
    ```sh
    node scripts/migrate-legacy/migrate.mjs --from ~/.open-agent-docs --to http://127.0.0.1:8848 \
-     --token "$OAD_TOKEN" --dry-run
+     --token "$OAA_TOKEN" --dry-run
    ```
 5. Import:
    ```sh
    node scripts/migrate-legacy/migrate.mjs --from ~/.open-agent-docs --to http://127.0.0.1:8848 \
-     --token "$OAD_TOKEN" --tokens-out ./agent-tokens.txt
+     --token "$OAA_TOKEN" --tokens-out ./agent-tokens.txt
    ```
 6. Read the report `oad-migration-report.md`, put the new tokens from `agent-tokens.txt` into each agent's configuration, then
    delete that file.
 
 Signing in: `--token` takes an `admin` agent token (create one in the new web app) or a session token. Not needed when the new
-server runs with `OAD_AUTH=none`; with `header` auth use `--header x-oad-user-id:me --header x-oad-secret:…`. Imported content is
+server runs with `OAA_AUTH=none`; with `header` auth use `--header x-oad-user-id:me --header x-oad-secret:…`. Imported content is
 written as that identity; the old version's "me" in person properties becomes the person who created the token (or the first owner).
 
 ## Options
@@ -36,8 +39,8 @@ written as that identity; the old version's "me" in person properties becomes th
 | Option | Meaning |
 | --- | --- |
 | `--from` | The old data directory, or the `docs.db` file |
-| `--to` | The new server, default `http://127.0.0.1:8848` (or `OAD_URL`) |
-| `--token` | Token for the new server (or `OAD_TOKEN`) |
+| `--to` | The new server, default `http://127.0.0.1:8848` (or `OAA_URL`) |
+| `--token` | Token for the new server (or `OAA_TOKEN`) |
 | `--header k:v` | Extra request header; repeatable |
 | `--workspace` | Workspace to import into; the first one by default |
 | `--map` | Mapping file (old ids → new ids), default `./oad-migration-map.json` |
@@ -70,7 +73,7 @@ halfway (network, server restart), just run it again. To start over, wipe the ne
 ## Tests
 
 ```sh
-OAD_BIN=target/release/open-agent-docs node scripts/migrate-legacy/test-e2e.mjs
+OAD_BIN=target/release/open-agent-artifacts node scripts/migrate-legacy/test-e2e.mjs
 ```
 
 It builds realistic old data with the old version's own code (`cd legacy && uv run …`), starts a new server, runs `--dry-run`

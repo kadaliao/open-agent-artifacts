@@ -7,13 +7,13 @@ against a real server ([contract](../sdk-contract.md), Chinese).
 
 | Language | Install | Notes |
 | --- | --- | --- |
-| Python | `pip install open-agent-docs` | Sync and async clients, pydantic models, Python 3.9+. [README](../../sdks/python/README.md) |
-| Go | `go get github.com/kadaliao/open-agent-docs/sdks/go` | Standard library only, Go 1.23+. [README](../../sdks/go/README.md) |
-| Rust | `cargo add open-agent-docs` | Async (tokio + reqwest), Rust 1.85+. [README](../../sdks/rust/README.md) |
-| JS / TS | `npm i @open-agent-docs/client` | Browsers and Node 18+; the only SDK with live collaborative documents and the local database engine. [README](../../packages/client/README.md) |
+| Python | `pip install open-agent-artifacts` | Sync and async clients, pydantic models, Python 3.9+. [README](../../sdks/python/README.md) |
+| Go | `go get github.com/kadaliao/open-agent-artifacts/sdks/go` | Standard library only, Go 1.23+. [README](../../sdks/go/README.md) |
+| Rust | `cargo add open-agent-artifacts` | Async (tokio + reqwest), Rust 1.85+. [README](../../sdks/rust/README.md) |
+| JS / TS | `npm i @open-agent-artifacts/client` | Browsers and Node 18+; the only SDK with live collaborative documents and the local database engine. [README](../../packages/client/README.md) |
 
-For the front end: `@open-agent-docs/elements` provides Web Components (any framework), `@open-agent-docs/editor` provides React components,
-and `@open-agent-docs/markdown` renders documents to read-only HTML. See [Embedding](embedding.md).
+For the front end: `@open-agent-artifacts/elements` provides Web Components (any framework), `@open-agent-artifacts/editor` provides React components,
+and `@open-agent-artifacts/markdown` renders documents to read-only HTML. See [Embedding](embedding.md).
 
 The SDKs share the server's version number and ship with it. The server's `/api/v1` only ever gains things, so a newer SDK works against an older
 server; endpoints the older server doesn't have return 404.
@@ -24,14 +24,16 @@ server; endpoints the older server doesn't have return 404.
 | --- | --- |
 | Let your back end read and write documents as the signed-in user | An SDK plus `with_user` ([acting as a user](#acting-as-a-user)) |
 | Build an agent that acts when someone @-mentions it in a comment | MCP is easiest ([Agents](agents.md)); for your own loop, use the SDK's notification stream or a webhook |
-| Let people edit inside your web app | `<oad-editor>` (Web Component), `@open-agent-docs/editor` for React, or an iframe |
+| Let people edit inside your web app | `<oad-editor>` (Web Component), `@open-agent-artifacts/editor` for React, or an iframe |
 | Only show documents | `pages.content.get(id, format="html")` and put the HTML in your page, or `<oad-viewer>` |
+| Push a built report or site to the library (CI) | `publish_dir` ([publishing artifacts](#publishing-artifacts)) |
+| Show an artifact inside your web app | `<oaa-artifact>` (see [Embedding · Artifacts](embedding.md#artifacts-oaa-artifact)) |
 | Get a server for tests or local development | Each SDK's `start()` |
 
 ## Create a client
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 client = oad.Client(base_url="https://docs.example.com", token="oad_…")
 ```
 
@@ -47,7 +49,7 @@ let client = oad::Client::builder().base_url("https://docs.example.com").token("
 const client = createClient({ baseUrl: 'https://docs.example.com', token: 'oad_…' })
 ```
 
-Without arguments, every SDK reads `OAD_BASE_URL` (default `http://127.0.0.1:8848`) and `OAD_TOKEN`. The token can be an agent token (`oad_…`),
+Without arguments, every SDK reads `OAA_BASE_URL` (default `http://127.0.0.1:8848`) and `OAA_TOKEN`. The token can be an agent token (`oad_…`),
 a session token, or a JWT signed by your host.
 
 ## Create a page and write Markdown
@@ -78,8 +80,8 @@ await client.putContent(page.id, { markdown: '# This week' })
 
 ## Acting as a user
 
-Your host handles sign-in, and your back end calls Open Agent Docs as the current user. Run the server with `OAD_AUTH=header` and
-`OAD_HEADER_SECRET`, or with `OAD_AUTH=jwt` and `OAD_JWT_SECRET`, and give the SDK the matching secret:
+Your host handles sign-in, and your back end calls Open Agent Artifacts as the current user. Run the server with `OAA_AUTH=header` and
+`OAA_HEADER_SECRET`, or with `OAA_AUTH=jwt` and `OAA_JWT_SECRET`, and give the SDK the matching secret:
 
 ```python
 admin = oad.Client(base_url=URL, jwt_secret=SECRET)          # or header_secret=
@@ -97,7 +99,7 @@ let u = admin.with_user(oad::User::new("u-42").name("Alice"))?;
 ```
 
 ```ts
-import { createClient } from '@open-agent-docs/client/node'
+import { createClient } from '@open-agent-artifacts/client/node'
 const u = createClient({ baseUrl, jwtSecret }).withUser('u-42', { name: 'Alice' })
 ```
 
@@ -107,7 +109,7 @@ renews it 60 seconds before it expires. The first time a user shows up, the serv
 
 ## Embedding: sign a JWT, build an iframe URL
 
-When the browser talks to Open Agent Docs directly, your back end signs it a short-lived JWT:
+When the browser talks to Open Agent Artifacts directly, your back end signs it a short-lived JWT:
 
 ```python
 token = oad.sign_jwt(SECRET, "u-42", name="Alice", ttl=3600)
@@ -120,12 +122,46 @@ The token goes after `#`, so it never reaches server logs or the Referer header.
 renewing tokens before they expire.
 
 > **Image links in read-only HTML expire.** In the HTML from `format=html`, image and file links carry a signature so they open without signing in.
-> The signature lasts 24 hours by default (`OAD_SIGNED_URL_TTL`). So:
+> The signature lasts 24 hours by default (`OAA_SIGNED_URL_TTL`). So:
 > - If you cache the HTML (a knowledge-base front end, for example), don't keep it longer than that; fetch it again before it expires.
 > - Anyone holding the HTML can open the files in it until the signature expires. Shorten the lifetime for content that shouldn't leak;
 >   use a share link for content that should stay public.
 >
 > Details: [Embedding · read-only HTML](embedding.md).
+
+## Publishing artifacts
+
+All four SDKs cover the artifact API (`artifacts.*`: create, publish a new version, edit by exact text, versions, files, shared
+state, the artifact's db), and each has a `publish_dir` helper that publishes a directory as an artifact: without an artifact id it
+creates one, with one it publishes a new version against `base_version`. Handy in CI for pushing a built report or site to the
+library:
+
+```python
+art = oad.publish_dir(client, "dist", title="Weekly report")                                 # new artifact
+art = oad.publish_dir(client, "dist", artifact_id=art.id, base_version=art.live_version)      # new version
+```
+
+```go
+art, err := client.PublishDir(ctx, "dist", oad.PublishDirParams{Title: "Weekly report"})
+art, err = client.PublishDir(ctx, "dist", oad.PublishDirParams{ArtifactID: art.ID, BaseVersion: art.LiveVersion})
+```
+
+```rust
+let art = client.publish_dir("dist", oad::PublishDirOptions::new().title("Weekly report")).await?;
+let art = client.publish_dir("dist", oad::PublishDirOptions::update(&art.id, art.live_version)).await?;
+```
+
+```ts
+import { createClient, publishDir } from '@open-agent-artifacts/client/node'
+const art = await publishDir(createClient(), './dist', { title: 'Weekly report' })
+```
+
+- Files and directories starting with `.` (`.git`, `.env`…) and symlinks are skipped; html, css, js, json, svg, md and the like go
+  as text, everything else as base64.
+- If any file is over the limit (100 MB by default), nothing is sent and you get an error.
+- New versions default to `replace`: the directory is the whole artifact, and files missing from it are removed; `patch` only
+  adds and replaces.
+- If someone published in between you get 409 `version_conflict`, with the latest version in the error's `live_version`.
 
 ## Live events
 
@@ -183,9 +219,9 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
     client = oad.Client(base_url=server.url, header_secret="dev")
 ```
 
-- In Python with `open-agent-docs[server]` installed, the server runs inside your process. In Node, `@open-agent-docs/server` does the same.
+- In Python with `open-agent-artifacts[server]` installed, the server runs inside your process. In Node, `@open-agent-artifacts/server` does the same.
 - Otherwise (including Go, and Rust with the `launcher` feature), the SDK downloads the same-version binary from the release page,
-  checks it against `SHA256SUMS`, and runs it as a child process. If `OAD_BINARY` is set, that binary is used instead.
+  checks it against `SHA256SUMS`, and runs it as a child process. If `OAA_BINARY` is set, that binary is used instead.
 - Supported on macOS 11+ and Linux (x86_64, arm64, **glibc 2.34 or later**, i.e. Ubuntu 22.04+, Debian 12+, RHEL 9+). On older systems and Windows, use Docker;
   see [System requirements](quickstart.md#system-requirements). The SDKs themselves (just connecting to a server) have no such limit.
 

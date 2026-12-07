@@ -1,8 +1,10 @@
-# 从旧版迁移
+# 从 Python 旧版迁移
 
 [English](../en/migration.md) · [文档目录](README.md)
 
-旧版（Python，`uv run open-agent-docs`，数据在 `~/.open-agent-docs/docs.db`）和新版的数据格式不一样，不能直接换程序。
+这一篇只给最早的 Python 版（`uv run open-agent-docs`，数据在 `~/.open-agent-docs/docs.db`）的用户看。它和现在的版本数据格式不一样，不能直接换程序。
+用的是 0.1 起的版本（一个二进制的那种）的话不用看这里，换程序就行，见[从 0.4 升级到 0.5](upgrading-0.5.md)。
+
 用 `scripts/migrate-legacy` 把旧数据经新版的接口导进去：旧版不用开着，只读它的数据库文件，不会改它。
 
 ## 步骤
@@ -11,22 +13,22 @@
 2. 启动新版（[快速开始](quickstart.md)），建好管理员。
 3. 在仓库里准备好迁移工具（要 Node 22.5 以上）：
    ```sh
-   pnpm install && pnpm --filter @open-agent-docs/client build
+   pnpm install && pnpm --filter @open-agent-artifacts/client build
    ```
 4. 先看看会导什么（不写任何东西）：
    ```sh
    node scripts/migrate-legacy/migrate.mjs --from ~/.open-agent-docs --to http://127.0.0.1:8848 \
-     --token "$OAD_TOKEN" --dry-run
+     --token "$OAA_TOKEN" --dry-run
    ```
 5. 真的导：
    ```sh
    node scripts/migrate-legacy/migrate.mjs --from ~/.open-agent-docs --to http://127.0.0.1:8848 \
-     --token "$OAD_TOKEN" --tokens-out ./agent-tokens.txt
+     --token "$OAA_TOKEN" --tokens-out ./agent-tokens.txt
    ```
 6. 看报告 `oad-migration-report.md`，把 `agent-tokens.txt` 里的新 token 换到各个 Agent 的配置里，然后删掉这个文件。
 
 登录：`--token` 给一个新版的会话令牌，或者 `admin` 权限的 Agent token（在新版网页上建一个）。
-新版用 `OAD_AUTH=none` 跑着时不用给；`header` 登录时用 `--header x-oad-user-id:me --header x-oad-secret:…`。
+新版用 `OAA_AUTH=none` 跑着时不用给；`header` 登录时用 `--header x-oad-user-id:me --header x-oad-secret:…`。
 导进去的内容以这个身份写入；旧版人员属性里的“我”换成建这个 token 的人（找不到就用第一个所有者）。
 
 ## 参数
@@ -34,8 +36,8 @@
 | 参数 | 说明 |
 | --- | --- |
 | `--from` | 旧版的数据目录，或者 `docs.db` 文件 |
-| `--to` | 新版的地址，默认 `http://127.0.0.1:8848`（或环境变量 `OAD_URL`） |
-| `--token` | 新版的 token（或环境变量 `OAD_TOKEN`） |
+| `--to` | 新版的地址，默认 `http://127.0.0.1:8848`（或环境变量 `OAA_URL`） |
+| `--token` | 新版的 token（或环境变量 `OAA_TOKEN`） |
 | `--header k:v` | 每个请求多带的头，可以给多次 |
 | `--workspace` | 导进哪个工作区，默认第一个 |
 | `--map` | 对照表（旧编号 → 新编号），默认 `./oad-migration-map.json` |
@@ -68,7 +70,7 @@
 ## 测试
 
 ```sh
-OAD_BIN=target/release/open-agent-docs node scripts/migrate-legacy/test-e2e.mjs
+OAD_BIN=target/release/open-agent-artifacts node scripts/migrate-legacy/test-e2e.mjs
 ```
 
 用旧版自己的代码（`cd legacy && uv run …`）造一份覆盖各种情况的旧数据，起一个新版服务器，先 `--dry-run`（确认什么都没写），
