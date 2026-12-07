@@ -100,10 +100,15 @@ impl Core {
     /// 放回来，返回放回来的页面（第一个是它自己）。侧栏发 page.created，行发 db.changed。
     pub async fn restore_trash(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
         let root = self.trashed(id, who).await?;
+        // 上级不在了要放到最外层：先把原来的有效设置复制到它身上，放回来不会让更多人看到
+        self.keep_access_on_restore(&root, who).await?;
         let back = self.storage.restore_page(id).await?;
         // 上级不在了会放到最外层：树变了
         if back.first().is_some_and(|p| p.parent_id != root.parent_id) {
             self.access.bump(&root.workspace_id, true);
+        }
+        if let Ok(ix) = self.access_index(&root.workspace_id).await {
+            ix.note_all(&back);
         }
         if root.kind != "row" {
             self.audit(
@@ -133,12 +138,35 @@ impl Core {
                 to: crate::events::Audience::Node(db.clone()),
             });
         }
-        Ok(back)
+        // 返回里只有调用者看得到的（一起放回来的看不到的子页不出现，M5 安全修复）
+        let filter = self.node_filter(&root.workspace_id, who).await?;
+        let mut out = Vec::with_capacity(back.len());
+        for p in back {
+            if filter.can_see(self, &p.id).await? {
+                out.push(p);
+            }
+        }
+        Ok(out)
     }
 
-    /// 彻底删。
+    /// 彻底删。看不到的子树不删（M5 安全修复）：拆出来，在回收站里单独成一项（还在回收站里的），或者挪到最外层（没删的）。
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
         let p = self.trashed(id, who).await?;
+        if p.kind != "row" {
+            let tops = self.hidden_tops(&p, who).await?;
+            if !tops.is_empty() {
+                let ix = self.access_index(&p.workspace_id).await?;
+                for h in tops {
+                    if h.deleted_at.is_some() {
+                        self.storage.split_trash(&h.id, None).await?;
+                    } else {
+                        self.storage.move_page(&h.id, None, Placement::Last).await?;
+                    }
+                    ix.note(&h.id, None);
+                }
+                self.access.bump(&p.workspace_id, true);
+            }
+        }
         self.purge(&p).await?;
         if p.kind != "row" {
             self.audit(

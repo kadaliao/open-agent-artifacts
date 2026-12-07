@@ -26,6 +26,8 @@ pub fn routes() -> Router<AppState> {
             post(upload).layer(DefaultBodyLimit::disable()),
         )
         .route("/files/sign", post(sign_files))
+        // 名字叫 copy 的文件照样能下载（GET 和 /files/{id}/{name} 一样）
+        .route("/files/{id}/copy", post(copy_file).get(get_file_bare))
         .route("/files/{id}/{name}", get(get_file))
         .route("/files/{id}", get(get_file_bare))
         .route("/media/{hash}", get(get_media))
@@ -53,7 +55,9 @@ pub(crate) struct UploadForm {
 #[utoipa::path(post, path = "/workspaces/{ws}/files", tag = "files",
     description = "上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。\
 大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。",
-    params(("ws" = String, Path, description = "工作区"), ("X-Filename" = Option<String>, Header, description = "原始正文上传时的文件名（百分号编码），默认 file")),
+    params(("ws" = String, Path, description = "工作区"), ("X-Filename" = Option<String>, Header, description = "原始正文上传时的文件名（百分号编码），默认 file"),
+        ("page_id" = Option<String>, Query, description = "归属节点（页面、库、行、作品）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，\
+之后上传者经接口或 MCP 把它写进哪个节点就归到哪里")),
     request_body(content((UploadForm = "multipart/form-data"), ("application/octet-stream"))),
     responses((status = 201, body = Uploaded), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody),
         (status = 404, body = ErrorBody), (status = 413, body = ErrorBody)))]
@@ -61,9 +65,24 @@ pub(crate) async fn upload(
     State(s): State<AppState>,
     Auth(p): Auth,
     Path(ws): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
     req: Request,
 ) -> ApiResult<Response> {
     s.core.require(&ws, &p, true).await?;
+    // 归属节点：要看得到、在这个工作区里（看不到的和不存在一样）
+    let home = match q.get("page_id").map(|x| x.trim()).filter(|x| !x.is_empty()) {
+        Some(id) => {
+            let (page, _) = s
+                .core
+                .node_for(id, &p, oad_core::access::NodeRole::Viewer)
+                .await?;
+            if page.workspace_id != ws {
+                return Err(oad_core::Error::NotFound(format!("页面 {id} 不存在")).into());
+            }
+            Some(page.id)
+        }
+        None => None,
+    };
     let max = s.core.media.max_upload;
     // 声明的长度已经超了就别读了（multipart 的头和分隔符多给一点余量）
     if let Some(n) = req
@@ -121,7 +140,11 @@ pub(crate) async fn upload(
             .map_err(|_| too_large(max))?;
         (name, body.to_vec())
     };
-    let up = s.core.media.upload(&ws, &p, &name, data).await?;
+    let up = s
+        .core
+        .media
+        .upload(&ws, &p, &name, data, home.as_deref())
+        .await?;
     Ok((StatusCode::CREATED, Json(up)).into_response())
 }
 
@@ -297,6 +320,31 @@ pub(crate) struct SignFileUrls {
     /// 要签的：文件地址 `/api/v1/files/<id>[/<文件名>]`、转存图片的地址 `/api/v1/media/<hash>`（根相对的或者带域名的，可以带 `?w=`），
     /// 或者只给文件 id。最多 500 个
     urls: Vec<String>,
+}
+
+/// 把文件复制到一个节点。
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct CopyFile {
+    /// 目标节点（页面、库、行、作品）：要能写它
+    page_id: String,
+}
+
+#[utoipa::path(post, path = "/files/{id}/copy", tag = "files",
+    description = "把一个上传文件复制到某个节点（编辑器粘贴、拖进来别处的图片和文件时调）：新文件和原来的共用同一份内容，归属是这个节点\
+（能看到这个节点的人能读）。要能读原来的文件、能写这个节点。原来的归属已经是它就原样返回；没有归属、是自己传的就直接归过去。\
+同一个节点里已经有内容和名字都一样的文件时返回那一个。读不了的文件、看不到的节点是 404，能看不能写是 403。",
+    params(("id" = String, Path, description = "文件 id")),
+    request_body = CopyFile,
+    responses((status = 200, body = Uploaded), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody)))]
+pub(crate) async fn copy_file(
+    State(s): State<AppState>,
+    Auth(p): Auth,
+    Path(id): Path<String>,
+    JsonBody(b): JsonBody<CopyFile>,
+) -> ApiResult<Json<Uploaded>> {
+    let f = s.core.copy_file(&id, b.page_id.trim(), &p).await?;
+    Ok(Json(Uploaded::of(&f)))
 }
 
 /// 签好的地址。
@@ -570,5 +618,13 @@ mod tests {
 
 /// 这个模块的接口（合进 [`crate::openapi`]）。
 #[derive(OpenApi)]
-#[openapi(paths(upload, get_file, get_file_bare, get_media, sign_files, unfurl))]
+#[openapi(paths(
+    upload,
+    get_file,
+    get_file_bare,
+    get_media,
+    sign_files,
+    copy_file,
+    unfurl
+))]
 pub(crate) struct Doc;

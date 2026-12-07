@@ -129,7 +129,7 @@ impl SearchService {
 }
 
 /// 节点里引用的本站上传文件（图片、文件卡片、链接）。
-fn collect_files(n: &Node, out: &mut Vec<String>) {
+pub(crate) fn collect_files(n: &Node, out: &mut Vec<String>) {
     for k in ["src", "url", "href"] {
         if let Some(u) = n.attr_str(k)
             && let Some(id) = crate::media::own_file_id(u)

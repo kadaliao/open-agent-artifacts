@@ -344,6 +344,8 @@ pub struct FileRow {
     pub created_by: Option<String>,
     pub created_at: i64,
     pub blob: BlobInfo,
+    /// 归属节点（M5 安全修复）：能看到它的人能读这个文件。None = 还没有归属，只有上传者和管理员能读
+    pub home_id: Option<String>,
 }
 
 /// 一个数据库的表结构、视图和版本号。

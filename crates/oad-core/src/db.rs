@@ -269,6 +269,23 @@ impl Core {
         let title_key = eng::title_key(&meta.schema)?;
         let mut news = Vec::with_capacity(rows.len());
         let mut bodies = Vec::new();
+        let files: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| crate::access::props_files(&r.props))
+            .collect();
+        // 格子里引用的别处的文件：按这一次是谁写的复制（归到这个库，行跟着库的访问设置）、改写
+        let all: Vec<String> = files.iter().flatten().cloned().collect();
+        let map = self
+            .place_files(&page.workspace_id, Some(&page.id), who, &all)
+            .await?;
+        let mut rows = rows;
+        if !map.is_empty() {
+            for r in &mut rows {
+                for v in r.props.values_mut() {
+                    crate::media::rewrite_file_ids_json(v, &map);
+                }
+            }
+        }
         for r in rows {
             let title = r
                 .props
@@ -290,7 +307,9 @@ impl Core {
             .storage
             .add_db_rows(&page.id, news, &eng::person_ref(who))
             .await?;
-        for (id, body) in ids.iter().zip(bodies) {
+        for ((id, body), files) in ids.iter().zip(bodies).zip(files) {
+            // 格子里的文件：写的人是上传者（或管理员）时归到这一行
+            self.claim_files(&page.workspace_id, id, who, files).await?;
             if let Some(md) = body.filter(|b| !b.trim().is_empty()) {
                 self.set_content(id, who, oad_markdown::parse(&md), None)
                     .await?;
@@ -318,6 +337,22 @@ impl Core {
         }
         self.check_hidden_writes(&page, &meta, who, ops.iter().flat_map(|o| o.set.keys()))
             .await?;
+        // 格子里引用的别处的文件：按这一次是谁写的复制（归到这个库）、改写
+        let mut ops = ops;
+        let files: Vec<String> = ops
+            .iter()
+            .flat_map(|o| crate::access::props_files(&o.set))
+            .collect();
+        let map = self
+            .place_files(&page.workspace_id, Some(&page.id), who, &files)
+            .await?;
+        if !map.is_empty() {
+            for o in &mut ops {
+                for v in o.set.values_mut() {
+                    crate::media::rewrite_file_ids_json(v, &map);
+                }
+            }
+        }
         let title_key = eng::title_key(&meta.schema)?;
         let mut clean = Vec::with_capacity(ops.len());
         {
@@ -338,6 +373,16 @@ impl Core {
             .storage
             .patch_db_rows(db_id, &title_key, clean, &eng::person_ref(who))
             .await?;
+        for c in &changes {
+            let mut files = Vec::new();
+            if let Some(v) = &c.new {
+                let mut m = serde_json::Map::new();
+                m.insert(String::new(), v.clone());
+                files = crate::access::props_files(&m);
+            }
+            self.claim_files(&page.workspace_id, &c.row_id, who, files)
+                .await?;
+        }
         for c in changes.iter().filter(|c| c.prop == title_key) {
             let t = c
                 .new
@@ -654,8 +699,10 @@ impl Core {
             cursor,
         } = h;
         let before = crate::parse_cursor(cursor)?;
-        let (_, meta) = self.db_for(db_id, who, false).await?;
+        let (page, meta) = self.db_for(db_id, who, false).await?;
         let schema = eng::parse_schema(&meta.schema)?;
+        // 看不到的关联库：关联到它们的列（和因此算出来的）在历史里也遮掉，连关联行的编号都不给（M5 安全修复）
+        let mask = self.relation_mask(&page, &schema, who).await?;
         let prop = prop.map(|p| {
             schema
                 .find(p)
@@ -728,8 +775,18 @@ impl Core {
                         .map(|p| p.name.clone())
                         .unwrap_or_else(|| o.prop.clone())
                 );
-                v["old"] = o.old.unwrap_or(Value::Null);
-                v["new"] = o.new.unwrap_or(Value::Null);
+                if mask.props.contains(&o.prop) {
+                    let hide = |x: Option<Value>| match x {
+                        None | Some(Value::Null) => Value::Null,
+                        Some(_) => json!({ "hidden": true }),
+                    };
+                    v["old"] = hide(o.old);
+                    v["new"] = hide(o.new);
+                    v["hidden"] = json!(true);
+                } else {
+                    v["old"] = o.old.unwrap_or(Value::Null);
+                    v["new"] = o.new.unwrap_or(Value::Null);
+                }
             }
             items.push((o.seq, o.at, v));
         }
@@ -787,6 +844,17 @@ impl Core {
         if self.storage.db_schema_op(db_id, seq).await?.is_some() {
             return self.undo_schema(db_id, who, seq).await;
         }
+        // 撤销格子改动等于写这些列：看不到的关联列不能撤（M5 安全修复）。加 / 删行（`*`）照旧可以
+        let cells: Vec<String> = self
+            .storage
+            .db_op_cells(db_id, seq)
+            .await?
+            .into_iter()
+            .map(|(_, p)| p)
+            .filter(|p| p != "*")
+            .collect();
+        self.check_hidden_writes(&page, &meta, who, cells.iter())
+            .await?;
         let title_key = eng::title_key(&meta.schema)?;
         let (new_seq, titles, back) = self
             .storage

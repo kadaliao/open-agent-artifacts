@@ -1,7 +1,7 @@
 // 侧栏：页面树。新建、重命名、拖动排序和移进别的页面、删除；别人（或 Agent）改了会通过 SSE 实时更新。
 // 访问控制（docs/m5-contract.md §1.6）：受限的节点标题旁一个小锁；上级看不到、自己能看到的节点（orphan）放在“共享给我”下面。
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { api, type Me, type Page } from './api'
+import { api, ApiError, type Me, type Page } from './api'
 import { ArtifactIcon, Logo, SidebarIcon, UploadIcon } from './icons'
 import { applyTheme, colorFor, initials, navigate, onCommand, pagePath, runCommand, storageGet, storageSet, useTheme, type Theme } from './lib'
 import { buildTree, createAndOpen, uploadAndOpen, usePages, type PageStore, type TreeNode } from './store'
@@ -33,6 +33,10 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const [drag, setDrag] = useState<{ id: string; over: string | null; zone: Zone } | null>(null)
+  // 移动失败的提示（比如移过去会改变谁能看到这一页、又没有它的完全权限：服务器给的人话）
+  const [moveError, setMoveError] = useState<string | null>(null)
+  const moveErrorTimer = useRef(0)
+  useEffect(() => () => clearTimeout(moveErrorTimer.current), [])
 
   const toggle = (id: string, open?: boolean) =>
     setExpanded((s) => {
@@ -117,9 +121,15 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
   }
 
   const move = async (id: string, b: { parent_id: string | null; after?: string | null }) => {
-    const p = await api.patchPage(id, b).catch(() => null)
-    if (p) store.upsert(p)
-    else store.load().catch(() => {})
+    try {
+      store.upsert(await api.patchPage(id, b))
+    } catch (e) {
+      store.load().catch(() => {})
+      clearTimeout(moveErrorTimer.current)
+      setMoveError(e instanceof ApiError && e.status !== 404 ? e.message : t('moveFailed'))
+      moveErrorTimer.current = window.setTimeout(() => setMoveError(null), 6000)
+      return
+    }
     if (b.parent_id) toggle(b.parent_id, true)
   }
 
@@ -407,6 +417,11 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
           >
             {t('delete')}
           </button>
+        </div>
+      )}
+      {moveError && (
+        <div className="side-toast" role="alert" onClick={() => setMoveError(null)}>
+          {moveError}
         </div>
       )}
     </aside>

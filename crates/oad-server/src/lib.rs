@@ -52,6 +52,8 @@ pub struct ServerConfig {
     pub allowed_origins: Vec<String>,
     /// 同一个 IP + 邮箱在 `login_window` 里最多失败几次。
     pub login_max_failures: u32,
+    /// 同一个 IP（不管邮箱）在 `login_window` 里最多失败几次：防止从一个 IP 换着邮箱试密码。
+    pub login_ip_max_failures: u32,
     pub login_window: Duration,
     /// 每个调用者每分钟最多多少次接口请求，0 不限（默认；命令行程序按 `OAD_RATE_LIMIT`，默认 1200）。
     pub rate_limit: u32,
@@ -79,6 +81,7 @@ impl Default for ServerConfig {
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             login_max_failures: 10,
+            login_ip_max_failures: 50,
             login_window: Duration::from_secs(15 * 60),
             rate_limit: 0,
             signed_url_ttl: 86400,

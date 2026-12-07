@@ -89,6 +89,8 @@ fn every_route_is_documented() {
     let mut missing: Vec<_> = routes_in_source()
         .union(&share)
         .filter(|r| r.1 != "/openapi.json" && !documented.contains(*r))
+        // 名字叫 copy 的文件的下载：就是 GET /files/{id}/{name}，不另写
+        .filter(|r| *r != &("get".to_string(), "/files/{id}/copy".to_string()))
         .cloned()
         .collect();
     missing.sort();

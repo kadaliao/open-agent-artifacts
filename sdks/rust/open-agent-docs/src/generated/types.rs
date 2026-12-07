@@ -582,6 +582,14 @@ pub struct Content {
     pub version: String,
 }
 
+/// 把文件复制到一个节点。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CopyFile {
+    /// 目标节点（页面、库、行、作品）：要能写它
+    pub page_id: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CreateAgent {

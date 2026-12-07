@@ -295,9 +295,10 @@ async fn build(
             continue;
         }
         if let Some(id) = oad_core::media::own_file_id(u) {
+            // 归属节点在分享范围里的文件才给（正文里写了别人私密文件的地址不算）
             if !cx.files.contains_key(&id)
-                && core.storage.page_uses_file(&target.id, &id).await?
                 && let Some(f) = core.storage.file(&id).await?
+                && core.share_has_file(&share, &root, &f).await?
             {
                 cx.files.insert(id, f);
             }
@@ -316,7 +317,9 @@ async fn build(
                     let t = table_html(&cx, s, &id, view.as_deref(), 0).await?;
                     cx.tables.insert(id.clone(), t);
                 }
-                cx.pages.insert(id, (p.title, ok));
+                // 不在分享里的页面不给标题（M5 安全修复：提及、卡片里只写“页面”）
+                let title = if ok { p.title } else { String::new() };
+                cx.pages.insert(id, (title, ok));
             }
             continue;
         }
@@ -805,7 +808,8 @@ async fn more_rows(
     Ok(Json(json!({ "html": h, "next": next })))
 }
 
-/// 分享页面里的图片、文件：要是分享范围里的页面用过的。
+/// 分享页面里的图片、文件：归属节点要在分享范围里（M5 安全修复：以前看“分享范围里的页面用过”，
+/// 往自己分享的页面里写别人私密文件的地址就能公开出去）。
 async fn file(
     State(s): State<AppState>,
     Path((token, id, _name)): Path<(String, String, String)>,
@@ -815,22 +819,7 @@ async fn file(
     let nf = || ApiError::not_found("文件不存在");
     let (share, root, _) = s.core.open_share(&token, None).await.map_err(|_| nf())?;
     let f = s.core.storage.file(&id).await?.ok_or_else(nf)?;
-    if f.workspace_id != root.workspace_id {
-        return Err(nf());
-    }
-    // 用它的页面里有一个在分享范围里
-    let mut ok = s.core.storage.page_uses_file(&root.id, &id).await?;
-    if !ok && share.include_children {
-        for p in s.core.storage.pages(&root.workspace_id).await? {
-            if s.core.storage.page_uses_file(&p.id, &id).await?
-                && s.core.in_scope(&share, &root, &p.id).await?
-            {
-                ok = true;
-                break;
-            }
-        }
-    }
-    if !ok {
+    if !s.core.share_has_file(&share, &root, &f).await? {
         return Err(nf());
     }
     crate::files::serve(&s, &f.blob, Some(&f.name), &q, &headers).await
@@ -1394,8 +1383,12 @@ fn inline(out: &mut String, nodes: &[Node], cx: &mut Ctx) {
                                 esc(t)
                             );
                         }
-                        Some((t, false)) => {
-                            let _ = write!(out, "<span class=\"mention\">📄 {}</span>", esc(t));
+                        Some((_, false)) => {
+                            let _ = write!(
+                                out,
+                                "<span class=\"mention\">📄 {}</span>",
+                                esc(&t(cx.lang, "页面", &[]))
+                            );
                         }
                         None => out.push_str("<span class=\"mention\">📄</span>"),
                     },

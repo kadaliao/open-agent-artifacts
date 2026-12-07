@@ -446,4 +446,61 @@ document.head.appendChild(s)
     expect(last).toEqual({ model: 'm5-new-model', authorization: `Bearer ${key}` })
     await p.close()
   })
+
+  // M5 安全修复（§9 安全修复）：文件按归属节点判断谁能读；粘贴时编辑器把别处的文件复制一份归到这一页
+  test('8. 复制图片：安娜把“仅指定的人”页面里的图片贴到全工作区可见的页面，奥托能看到；内容里是新的文件编号', async () => {
+    const fileIds = (md: string) => [...md.matchAll(/\/api\/v1\/files\/([A-Za-z0-9]{12})(?![A-Za-z0-9])/g)].map((m) => m[1])
+    // 受限页面（只有安娜），里面一张图片：上传时归到这一页
+    const locked = await newPage(anna, '受限图库', '图在下面：\n')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGP4z8AARww4OQD1MQv1NXv7ggAAAABJRU5ErkJggg==', 'base64')
+    const up = await anna.post(`/api/v1/workspaces/${ws}/files?page_id=${locked}`, { multipart: { file: { name: 'red.png', mimeType: 'image/png', buffer: png } } })
+    expect(up.status(), await up.text()).toBe(201)
+    const orig = (await up.json()) as { id: string; url: string }
+    const put = await anna.put(`/api/v1/pages/${locked}/content`, { data: { markdown: `图在下面：\n\n![红点](${orig.url})\n` } })
+    expect(put.status()).toBe(204)
+    const acc = await anna.put(`/api/v1/pages/${locked}/access`, { data: { inherit: false, general: 'none' } })
+    expect(acc.status(), await acc.text()).toBe(200)
+    expect((await otto.get(`/api/v1/files/${orig.id}`)).status()).toBe(404)
+    const open = await newPage(anna, '公开的图', '下面贴图：\n')
+
+    // 安娜在受限页面全选、复制，到公开页面末尾粘贴
+    await annaCtx.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const p = await annaCtx.newPage()
+    await p.goto(`/p/${locked}`)
+    const prose = p.locator('.oad-prose[contenteditable]')
+    await expect(prose.locator('img')).toHaveCount(1)
+    await prose.click()
+    await p.keyboard.press(`${mod}+a`)
+    await p.keyboard.press(`${mod}+c`)
+    await p.goto(`/p/${open}`)
+    const prose2 = p.locator('.oad-prose[contenteditable]')
+    await expect(prose2).toContainText('下面贴图')
+    await prose2.locator('p', { hasText: '下面贴图' }).click()
+    await p.keyboard.press('End')
+    await p.keyboard.press('Enter')
+    await p.keyboard.press(`${mod}+v`)
+    await expect(prose2.locator('img')).toHaveCount(1)
+    // 先按原地址插入，复制回来以后换成新文件：存下去的内容里是新编号，归属这一页
+    let fresh = ''
+    await expect
+      .poll(async () => {
+        const md = (await (await anna.get(`/api/v1/pages/${open}/content`)).json()).markdown as string
+        const got = fileIds(md)
+        fresh = got.length === 1 && got[0] !== orig.id ? got[0] : ''
+        return fresh
+      }, { timeout: 15_000 })
+      .not.toBe('')
+    await expect(prose2.locator('img')).toHaveAttribute('src', new RegExp(fresh))
+    await shot(p, 'paste-copied-image')
+    await p.close()
+    // 奥托：新文件能读，原文件照样读不到；打开公开页图片能显示
+    expect((await otto.get(`/api/v1/files/${fresh}`)).status()).toBe(200)
+    expect((await otto.get(`/api/v1/files/${orig.id}`)).status()).toBe(404)
+    const o = await ottoCtx.newPage()
+    await o.goto(`/p/${open}`)
+    const img = o.locator('.oad-prose img').first()
+    await expect(img).toBeVisible()
+    await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await o.close()
+  })
 })

@@ -267,7 +267,8 @@ impl Core {
             let Some(f) = self.storage.file(&fid).await? else {
                 continue;
             };
-            if f.workspace_id != page.workspace_id {
+            // 和直接取文件一样要能读（M5 安全修复：以前只看是不是这个工作区的，别人没给你看的图片也会打进 Word）
+            if f.workspace_id != page.workspace_id || !self.can_read_file(&f, who).await? {
                 continue;
             }
             let Ok(data) = self.media.read(&f.blob.hash, None).await else {
@@ -383,7 +384,7 @@ impl Core {
             for img in images {
                 if let Ok(u) = self
                     .media
-                    .upload(workspace_id, who, &img.name, img.data)
+                    .upload(workspace_id, who, &img.name, img.data, Some(&page.id))
                     .await
                     && u.mime.starts_with("image/")
                 {

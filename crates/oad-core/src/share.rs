@@ -148,6 +148,28 @@ impl Core {
         Ok(true)
     }
 
+    /// 上传文件在不在这个分享里（M5 安全修复）：它的归属节点在分享范围里（行看所在的库，分享的就是这个库也算）。
+    /// 没有归属的不在。正文里引用了它不算（引用谁都能写）。
+    pub async fn share_has_file(&self, share: &Share, root: &Page, f: &FileRow) -> Result<bool> {
+        if f.workspace_id != root.workspace_id {
+            return Ok(false);
+        }
+        let Some(home) = &f.home_id else {
+            return Ok(false);
+        };
+        let node = match self.storage.page(home).await? {
+            Some(p) if p.deleted_at.is_none() && p.workspace_id == root.workspace_id => p,
+            _ => return Ok(false),
+        };
+        if node.kind == "row" {
+            let Some(db) = &node.parent_id else {
+                return Ok(false);
+            };
+            return Ok(*db == root.id || self.in_scope(share, root, db).await?);
+        }
+        self.in_scope(share, root, &node.id).await
+    }
+
     /// 公开分享里看一个库时不给看的关联库：不在分享范围里的。关联到它们的列（和因此算出来的）在分享页上写“无权查看”，
     /// 筛选、排序也拿不到它们（[`Core::db_public_table`] 的 `hide`）。
     pub async fn share_hidden_dbs(

@@ -16,6 +16,7 @@ import { CodeHighlight } from './code-highlight'
 import { FlashBlock, LiveBlock } from './live-block'
 import { MediaServicesExt, type MediaServices } from './media'
 import { Paste } from './paste'
+import { FileCopy } from './file-copy'
 import { PortalRootExt } from './portal'
 import { OadPlaceholder } from './placeholder'
 import { NotionKeys } from './keys'
@@ -77,6 +78,7 @@ export function editorExtensions(o: EditorExtensionOptions): AnyExtension[] {
     LinkOpen.configure({ open: (href) => o.openLink?.(href) ?? false }),
     CodeHighlight,
     Paste,
+    FileCopy,
     BlockHandle,
     Comments.configure({ onOpen: (ids) => o.onOpenThreads?.(ids) }),
     Suggestions.configure({ onOpen: (s) => o.onOpenSuggestion?.(s), onChange: (ids) => o.onSuggestionsChange?.(ids) }),

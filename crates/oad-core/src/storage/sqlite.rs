@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/010_artifact_types.sql"),
     include_str!("migrations/011_access.sql"),
     include_str!("migrations/012_audit.sql"),
+    include_str!("migrations/013_file_home.sql"),
 ];
 const READERS: usize = 4;
 /// 每条连接缓存的语句数（所有 SQL 都走缓存，够放下全部）。
@@ -48,10 +49,29 @@ fn open(path: &Path) -> Result<Connection> {
     Ok(c)
 }
 
+/// 迁移前先加的列：(第几个迁移, 表, 列, 类型)。SQLite 的 `ADD COLUMN` 没有 `IF NOT EXISTS`，
+/// 迁移要能重跑（测试会把版本退回去再升级），所以先看表里有没有这一列。
+const COLUMNS: &[(usize, &str, &str, &str)] = &[(13, "files", "home_id", "TEXT")];
+
 fn migrate(c: &mut Connection) -> Result<()> {
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(v as usize) {
         let tx = c.transaction()?;
+        for (n, table, col, ty) in COLUMNS {
+            if *n != i + 1 {
+                continue;
+            }
+            let has: bool = tx.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1)"
+                ),
+                [col],
+                |r| r.get(0),
+            )?;
+            if !has {
+                tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))?;
+            }
+        }
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
         tx.commit()?;

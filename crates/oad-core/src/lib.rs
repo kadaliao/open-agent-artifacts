@@ -17,6 +17,7 @@ pub mod dbschema;
 pub mod docx;
 mod error;
 pub mod events;
+pub mod filehome;
 pub mod groups;
 pub mod history;
 pub mod hub;
@@ -538,6 +539,17 @@ impl Core {
                 } else {
                     self.require(&page.workspace_id, who, true).await?;
                 }
+                // 自己没有设置、换了访问根：移过去以后谁能看到它会变，要有它的完全权限（M5 安全修复）
+                if self.access_would_change(&page, parent.as_deref()).await?
+                    && self.node_role(id, who).await? != access::NodeRole::Full
+                {
+                    return Err(Error::coded(
+                        403,
+                        "access_would_change",
+                        "移过去以后能看到这一页的人会变，要有这一页的完全权限才能这样移",
+                        serde_json::Value::Null,
+                    ));
+                }
             }
             let visibility = self.moving(&page, parent.as_deref()).await?;
             page = self.storage.move_page(id, parent, place).await?;
@@ -554,6 +566,22 @@ impl Core {
 
     pub async fn delete_page(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
         let (page, _) = self.page_for(id, who, true).await?;
+        // 看不到的子树不删（M5 安全修复）：挪到被删节点原来的上级下面。它们自己有访问设置（看不到才会这样），挪了谁能看到也不变
+        if page.kind != "row" {
+            let tops = self.hidden_tops(&page, who).await?;
+            if !tops.is_empty() {
+                let ix = self.access_index(&page.workspace_id).await?;
+                for h in tops {
+                    let moved = self
+                        .storage
+                        .move_page(&h.id, page.parent_id.clone(), Placement::Last)
+                        .await?;
+                    ix.note(&moved.id, moved.parent_id.as_deref());
+                    self.events.page(EventKind::Moved, moved);
+                }
+                self.access.bump(&page.workspace_id, true);
+            }
+        }
         let gone = self.storage.delete_page(id).await?;
         self.storage
             .set_deleted_by(vec![id.to_string()], &dbengine::person_ref(who))
@@ -609,12 +637,19 @@ impl Core {
         doc: Node,
         base: Option<Vec<u8>>,
     ) -> Result<()> {
-        self.doc_for(id, who, true).await?;
+        let (page, _) = self.doc_for(id, who, true).await?;
+        // 引用的别处的文件：按这一次是谁写的复制、改写（filehome.rs）
+        let (mut nodes, files) = self
+            .place_nodes(&page.workspace_id, id, who, vec![doc])
+            .await?;
+        let doc = nodes
+            .pop()
+            .ok_or_else(|| Error::Internal("改写后的文档不见了".into()))?;
         let w = Writer {
             principal: who.clone(),
             block: None,
         };
-        let who = who.clone();
+        let me = who.clone();
         self.hub
             .edit(
                 id,
@@ -626,12 +661,13 @@ impl Core {
                 },
                 move |d| {
                     let mut doc = doc;
-                    doc.content = suggestions::resolve_in(d, &who, doc.content);
+                    doc.content = suggestions::resolve_in(d, &me, doc.content);
                     d.set_content(&doc);
                     Ok(())
                 },
             )
-            .await
+            .await?;
+        self.claim_files(&page.workspace_id, id, who, files).await
     }
 
     /// 当前版本（写完之后给 Agent 接着改用）。
@@ -663,14 +699,16 @@ impl Core {
         nodes: Vec<Node>,
         base: Option<Vec<u8>>,
     ) -> Result<Vec<String>> {
-        self.doc_for(id, who, true).await?;
+        let (page, _) = self.doc_for(id, who, true).await?;
+        let (nodes, files) = self.place_nodes(&page.workspace_id, id, who, nodes).await?;
         let b = block_id.to_string();
         let w = Writer {
             principal: who.clone(),
             block: Some(b.clone()),
         };
-        let who = who.clone();
-        self.hub
+        let me = who.clone();
+        let out = self
+            .hub
             .edit(
                 id,
                 Some(w),
@@ -679,9 +717,11 @@ impl Core {
                     content: vec![b.clone()],
                     ..Default::default()
                 },
-                move |d| Ok(d.replace_block(&b, &suggestions::resolve_in(d, &who, nodes))?),
+                move |d| Ok(d.replace_block(&b, &suggestions::resolve_in(d, &me, nodes))?),
             )
-            .await
+            .await?;
+        self.claim_files(&page.workspace_id, id, who, files).await?;
+        Ok(out)
     }
 
     /// 插入：after 为 None 时加到最后。返回新块的编号。
@@ -692,21 +732,25 @@ impl Core {
         who: &Principal,
         nodes: Vec<Node>,
     ) -> Result<Vec<String>> {
-        self.doc_for(id, who, true).await?;
+        let (page, _) = self.doc_for(id, who, true).await?;
+        let (nodes, files) = self.place_nodes(&page.workspace_id, id, who, nodes).await?;
         let w = Writer {
             principal: who.clone(),
             block: after.clone(),
         };
-        let who = who.clone();
-        self.hub
+        let me = who.clone();
+        let out = self
+            .hub
             .edit(id, Some(w), None, Targets::default(), move |d| {
-                let nodes = suggestions::resolve_in(d, &who, nodes);
+                let nodes = suggestions::resolve_in(d, &me, nodes);
                 match after {
                     Some(a) => Ok(d.insert_after(Some(&a), &nodes)?),
                     None => Ok(d.append(&nodes)),
                 }
             })
-            .await
+            .await?;
+        self.claim_files(&page.workspace_id, id, who, files).await?;
+        Ok(out)
     }
 
     pub async fn delete_block(&self, id: &str, block_id: &str, who: &Principal) -> Result<()> {
@@ -747,9 +791,29 @@ impl Core {
         ops: Vec<BlockOp>,
         mode: EditMode,
     ) -> Result<(Vec<Vec<String>>, Option<String>)> {
-        self.doc_for(id, who, true).await?;
+        let (page, _) = self.doc_for(id, who, true).await?;
         if ops.is_empty() {
             return Err(Error::BadRequest("ops 是空的".into()));
+        }
+        // 引用的别处的文件：按这一次是谁写的复制、改写（filehome.rs）
+        let mut files: Vec<String> = Vec::new();
+        let mut ops = ops;
+        for op in &ops {
+            if let Some(md) = op.markdown() {
+                for n in &oad_markdown::parse(md).content {
+                    search::collect_files(n, &mut files);
+                }
+            }
+        }
+        let map = self
+            .place_files(&page.workspace_id, Some(id), who, &files)
+            .await?;
+        if !map.is_empty() {
+            for op in &mut ops {
+                if let Some(md) = op.markdown_mut() {
+                    *md = media::rewrite_file_ids(md, &map);
+                }
+            }
         }
         let w = Writer {
             principal: who.clone(),
@@ -767,9 +831,11 @@ impl Core {
                 BlockOp::Append { .. } => {}
             }
         }
-        let who = who.clone();
-        self.hub
+        let me = who.clone();
+        let out = self
+            .hub
             .edit(id, Some(w), base, targets, move |d| {
+                let who = &me;
                 // 直接写在文档上、没法撤回：先检查一遍，有一步不行就都不改
                 let mut gone = std::collections::HashSet::new();
                 for (i, op) in ops.iter().enumerate() {
@@ -783,11 +849,11 @@ impl Core {
                     }
                 }
                 if mode == EditMode::Suggest {
-                    return suggestions::suggest_ops(d, &who, &ops);
+                    return suggestions::suggest_ops(d, who, &ops);
                 }
                 // 输入里的建议、占位块对照页面：要对照时整页只读一次（改之前的样子）
                 let mut known: Option<oad_doc::suggest::Known> = None;
-                let stamp = suggestions::stamp(&who);
+                let stamp = suggestions::stamp(who);
                 let mut md = |m: &str| {
                     let nodes = oad_markdown::parse(m).content;
                     if !oad_doc::suggest::needs_resolving(&nodes) {
@@ -820,7 +886,9 @@ impl Core {
                 }
                 Ok((out, None))
             })
-            .await
+            .await?;
+        self.claim_files(&page.workspace_id, id, who, files).await?;
+        Ok(out)
     }
 
     /// 关机：先通知长连接结束，再把所有打开的页面存好。
@@ -859,6 +927,27 @@ impl BlockOp {
             | BlockOp::InsertBefore { block, .. }
             | BlockOp::Delete { block } => Some(block),
             BlockOp::Append { .. } => None,
+        }
+    }
+
+    /// 这一步要写进去的 Markdown（删除没有）。
+    pub fn markdown(&self) -> Option<&str> {
+        match self {
+            BlockOp::Replace { markdown, .. }
+            | BlockOp::InsertAfter { markdown, .. }
+            | BlockOp::InsertBefore { markdown, .. }
+            | BlockOp::Append { markdown } => Some(markdown),
+            BlockOp::Delete { .. } => None,
+        }
+    }
+
+    fn markdown_mut(&mut self) -> Option<&mut String> {
+        match self {
+            BlockOp::Replace { markdown, .. }
+            | BlockOp::InsertAfter { markdown, .. }
+            | BlockOp::InsertBefore { markdown, .. }
+            | BlockOp::Append { markdown } => Some(markdown),
+            BlockOp::Delete { .. } => None,
         }
     }
 }

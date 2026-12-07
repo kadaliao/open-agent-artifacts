@@ -76,8 +76,9 @@ export function unfurl(url: string): Promise<Unfurl | null> {
 }
 
 // ---------- 上传 ----------
-export function uploader(ws: string) {
-  return (file: File, onProgress: (f: number) => void) => client.upload(ws, file, onProgress) as Promise<Uploaded>
+/** 上传；pageId 是归属节点（这一页的读者能看到），不给时只有自己和管理员能读（头像之类） */
+export function uploader(ws: string, pageId?: string) {
+  return (file: File, onProgress: (f: number) => void) => client.upload(ws, file, { onProgress, pageId }) as Promise<Uploaded>
 }
 
 // ---------- Markdown（WASM） ----------
@@ -124,7 +125,7 @@ export interface DbHost {
   mount: (box: HTMLElement, id: string, view: string | null) => () => void
 }
 
-export function mediaServices(ws: string, db?: DbHost): Partial<MediaServices> {
+export function mediaServices(ws: string, db?: DbHost, pageId?: string): Partial<MediaServices> {
   return {
     isDatabase: db ? (url) => !!internalPage(url) && db.isDatabase(internalPage(url)!.id) : null,
     renderDatabase: db
@@ -136,7 +137,9 @@ export function mediaServices(ws: string, db?: DbHost): Partial<MediaServices> {
       : null,
     unfurl,
     peek: (url) => mem.get(url) ?? null,
-    upload: uploader(ws),
+    upload: uploader(ws, pageId),
+    // 粘贴、拖进来别处的图片和文件：复制一份归到这一页（服务器检查能读原文件、能写这一页）
+    copyFile: pageId ? (id) => client.copyFile(id, pageId) as Promise<Uploaded> : null,
     remember: (url, d) => {
       mem.set(url, d)
       idbPut(url, d)

@@ -73,6 +73,28 @@ Each caller (by token / session, otherwise by IP) gets `OAD_RATE_LIMIT` requests
 
 Over the limit you get 429 `too_many_requests` with `Retry-After` (seconds). Failed sign-ins have their own limit (10 failures per IP + email per 15 minutes).
 
+## Who can read an uploaded file
+
+Every uploaded file has a **home node** (a page, database, row or artifact): anyone who can see that node can read the file, and so can the uploader
+and workspace admins. Mentioning a file's URL in content doesn't count: writing someone else's private file URL into your own page doesn't let you
+read it, and sharing that page publicly doesn't expose it.
+
+- **Set the home when uploading**: `POST /workspaces/{ws}/files?page_id=<node>`. The node must be visible to you (an invisible node is treated as
+  missing, 404). The web editor always sends the current page. Without `page_id` the file starts with no home (only the uploader and admins can read it);
+  the first node the uploader writes it into through the API or MCP (page content, a database files cell, an artifact) becomes its home.
+- **Placing it in another node makes a copy**: when someone writes a file that lives elsewhere into another node and can read that file at that moment,
+  the server makes a copy homed in the target node (it shares the stored bytes, so it takes no extra space) and rewrites the reference to the new file.
+  If the writer can't read the file, nothing is copied or rewritten and the reference simply won't open.
+  - Images and files pasted or dropped into the web editor: the editor calls `POST /files/{id}/copy` (`{ "page_id": "<node>" }`; you need to be able to
+    read the file and write the node), inserts the original URL first and swaps in the new one when the copy comes back. Hosts embedding the editor get
+    this by passing `media.copyFile` (`clientFileCopier(client, pageId)`).
+  - Writing page content through the API or MCP (replace, block edits, append), writing database files cells, importing Markdown / Word and publishing
+    artifacts: the server copies and rewrites automatically. Copies made for a database files cell are homed in the database (rows follow the database's access).
+- **The cost**: if a file URL is handed out directly instead of being pasted or written (a `/api/v1/files/…` link sent in chat, HTML a host builds itself),
+  the recipient can open it only if they can see the file's home node. To show it to people who can't, put the file into a page they can see (paste it or
+  write it through the API, which makes a copy), or use a signed URL or a share link.
+- On upgrade, existing files get the earliest-created node that references them as their home; files no node references can be read only by the uploader and admins.
+
 ## Signed file URLs
 
 Uploaded files (`GET /files/{id}`, `/files/{id}/{name}`) and rehosted images (`GET /media/{hash}`) need sign-in, but `<img>`, `<video>` and links

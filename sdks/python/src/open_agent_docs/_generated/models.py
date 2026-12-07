@@ -50,6 +50,7 @@ __all__ = [
     "CommentCreatedEvent",
     "CommentView",
     "Content",
+    "CopyFile",
     "CreateAgent",
     "CreateArtifactBody",
     "CreateGroup",
@@ -608,6 +609,12 @@ class Content(BaseModel):
     total: Optional[int] = None
     """顶层块一共几个（给了 `limit` 才有）"""
     version: str
+
+
+class CopyFile(BaseModel):
+    """把文件复制到一个节点。"""
+    page_id: str
+    """目标节点（页面、库、行、作品）：要能写它"""
 
 
 class CreateAgent(BaseModel):
@@ -2035,6 +2042,7 @@ for _m in (
     CommentCreatedEvent,
     CommentView,
     Content,
+    CopyFile,
     CreateAgent,
     CreateArtifactBody,
     CreateGroup,

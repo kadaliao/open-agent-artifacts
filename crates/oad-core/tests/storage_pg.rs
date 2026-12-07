@@ -109,7 +109,7 @@ async fn migrate_users_pages() {
             sc.name
         ))
         .await;
-    assert_eq!(v[0].get::<_, i64>(0), 12);
+    assert_eq!(v[0].get::<_, i64>(0), 13);
 
     // 邮箱不分大小写
     let u = s
@@ -606,6 +606,7 @@ async fn artifacts() {
         created_by: None,
         created_at: 0,
         blob: blob("h1", 10),
+        home_id: None,
     })
     .await
     .unwrap();

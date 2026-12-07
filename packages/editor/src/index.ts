@@ -35,6 +35,7 @@ export type { MediaServices } from './extensions/media'
 export type { Unfurl, Uploaded } from './media/types'
 export { createUrlResolver, clientUrlResolver, isServerAsset, type UrlResolver, type UrlResolverOptions } from './media/resolve'
 export { looksLikeMarkdown, isUrl, uploadFiles, convertEmbed } from './extensions/paste'
+export { FileCopy, clientFileCopier, serverFileId } from './extensions/file-copy'
 export { openLightbox } from './views/image'
 export { flashBlock } from './extensions/live-block'
 // 编辑器自己的文字跟着界面语言（@open-agent-docs/editor/i18n 的 setLocale；默认跟浏览器）
