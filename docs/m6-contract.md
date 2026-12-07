@@ -185,6 +185,8 @@
 
 第 2–4 步可以像 2026-11-20 那样：你在旁边，我用 Chrome 操作；token 从剪贴板直接 `gh secret set`，不打印出来。
 
+**进度（2026-12-07）**：第 1–4 步已做完。仓库已改名 `kadaliao/open-agent-artifacts`；npm 组织已建，新的 `NPM_TOKEN`（两个 scope 读写、绕过 2FA）和 `CARGO_REGISTRY_TOKEN`（只限 `open-agent-artifacts`）都 2027-01-06 过期；PyPI 两个 pending publisher 已配。还剩第 5–8 步。
+
 ## 9. 实现时的调整
 
 ### R
