@@ -166,3 +166,10 @@ export const WRITE_METHODS = new Set([
   'sample.run',
   'content.save',
 ])
+
+/**
+ * 浏览器的无害提示，不算页面错误（运行时不转给宿主，宿主收到也不记）：ResizeObserver 一帧里没送完的通知留到下一帧，
+ * 浏览器在 window 上发一个 error 事件说一声（新的 Chrome、Firefox 是 “…completed with undelivered notifications.”，
+ * 旧的 Chrome 是 “…limit exceeded”）。只认这一句，别的都照报。
+ */
+export const isBenignPageError = (message: string) => /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)\.?$/.test(message.trim())

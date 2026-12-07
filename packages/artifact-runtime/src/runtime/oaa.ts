@@ -14,7 +14,7 @@ import type {
   RoomSelf,
   Theme,
 } from '../oaa.d.ts'
-import type { ConnectInfo, PushMessage, ResponseMessage, RoomPush } from '../protocol.ts'
+import { isBenignPageError, type ConnectInfo, type PushMessage, type ResponseMessage, type RoomPush } from '../protocol.ts'
 
 export interface RuntimeEnv {
   /** 页面自己的窗口：收握手消息、error、unhandledrejection、securitypolicyviolation */
@@ -308,8 +308,11 @@ export function createOaa(env: RuntimeEnv): Oaa {
     if (port) port.postMessage({ method: 'page.error', params: q })
     else if (queued.length < 20) queued.push(q)
   }
-  win.addEventListener('error', ((e: ErrorEvent) =>
-    report(e.message || 'Error', e.error?.stack || (e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : ''))) as EventListener)
+  win.addEventListener('error', ((e: ErrorEvent) => {
+    // ResizeObserver 的那句无害提示不是错误，不报
+    if (!e.error && isBenignPageError(e.message || '')) return
+    report(e.message || 'Error', e.error?.stack || (e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : ''))
+  }) as EventListener)
   win.addEventListener('unhandledrejection', ((e: PromiseRejectionEvent) => {
     const r = e.reason
     report(r instanceof Error ? `${r.name}: ${r.message}` : `Unhandled rejection: ${String(r)}`, r?.stack)
