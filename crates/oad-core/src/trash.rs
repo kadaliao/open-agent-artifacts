@@ -158,20 +158,19 @@ impl Core {
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
         let _tree = self.tree_lock_for(id).await?;
         let p = self.trashed(id, who).await?;
-        if p.kind != "row" {
-            let tops = self.protected_tops(&p, who).await?;
-            if !tops.is_empty() {
-                let ix = self.access_index(&p.workspace_id).await?;
-                for h in tops {
-                    if h.deleted_at.is_some() {
-                        self.storage.split_trash(&h.id, None).await?;
-                    } else {
-                        self.storage.move_page(&h.id, None, Placement::Last).await?;
-                    }
-                    ix.note(&h.id, None);
+        // 行下面也可以有页面（第二轮）：彻底删一行也要保护
+        let tops = self.protected_tops(&p, who).await?;
+        if !tops.is_empty() {
+            let ix = self.access_index(&p.workspace_id).await?;
+            for h in tops {
+                if h.deleted_at.is_some() {
+                    self.storage.split_trash(&h.id, None).await?;
+                } else {
+                    self.storage.move_page(&h.id, None, Placement::Last).await?;
                 }
-                self.access.bump(&p.workspace_id, true);
+                ix.note(&h.id, None);
             }
+            self.access.bump(&p.workspace_id, true);
         }
         self.purge(&p).await?;
         if p.kind != "row" {

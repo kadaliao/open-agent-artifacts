@@ -435,7 +435,8 @@ pub trait Storage: Send + Sync + 'static {
         files: Vec<String>,
         uploader: Option<String>,
     ) -> Result<()>;
-    /// 节点的整棵子树（含自己、含回收站里的，不含行），从浅到深。
+    /// 节点的整棵子树（含自己、含回收站里的），从浅到深。穿过库的行往下找（行下面可以建页面），
+    /// 和 `delete_page`、`purge_page` 的递归覆盖同样的范围（M5 安全修复第二轮）。
     async fn subtree(&self, id: &str) -> Result<Vec<Page>>;
     /// 回收站里的 top（和它下面跟它同一次删的）从原来那一项里拆出来，单独成一项，挂到 parent 下（放最后）。
     async fn split_trash(&self, top: &str, parent: Option<String>) -> Result<()>;

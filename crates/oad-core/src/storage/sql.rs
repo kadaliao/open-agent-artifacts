@@ -3487,7 +3487,6 @@ impl<E: Engine> Storage for SqlStore<E> {
                     SELECT id, 0 FROM pages WHERE id = ?1
                     UNION ALL
                     SELECT p.id, sub.depth + 1 FROM pages p JOIN sub ON p.parent_id = sub.id
-                    WHERE p.kind <> 'row'
                  ) SELECT {} FROM sub JOIN pages p ON p.id = sub.id ORDER BY sub.depth, p.position, p.id",
                 PAGE_COLS
                     .split(", ")

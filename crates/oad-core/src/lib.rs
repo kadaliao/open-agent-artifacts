@@ -608,21 +608,20 @@ impl Core {
         let _tree = self.tree_lock_for(id).await?;
         let (page, _) = self.page_for(id, who, true).await?;
         // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪到被删节点原来的上级下面。
-        // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变
-        if page.kind != "row" {
-            let tops = self.protected_tops(&page, who).await?;
-            if !tops.is_empty() {
-                let ix = self.access_index(&page.workspace_id).await?;
-                for h in tops {
-                    let moved = self
-                        .storage
-                        .move_page(&h.id, page.parent_id.clone(), Placement::Last)
-                        .await?;
-                    ix.note(&moved.id, moved.parent_id.as_deref());
-                    self.events.page(EventKind::Moved, moved);
-                }
-                self.access.bump(&page.workspace_id, true);
+        // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变。
+        // 删的是一行也一样：行下面可以建页面（第二轮）
+        let tops = self.protected_tops(&page, who).await?;
+        if !tops.is_empty() {
+            let ix = self.access_index(&page.workspace_id).await?;
+            for h in tops {
+                let moved = self
+                    .storage
+                    .move_page(&h.id, page.parent_id.clone(), Placement::Last)
+                    .await?;
+                ix.note(&moved.id, moved.parent_id.as_deref());
+                self.events.page(EventKind::Moved, moved);
             }
+            self.access.bump(&page.workspace_id, true);
         }
         let gone = self.storage.delete_page(id).await?;
         self.storage
@@ -650,7 +649,28 @@ impl Core {
                 to: crate::events::Audience::Node(db.clone()),
             });
         }
-        Ok(gone)
+        // 返回里只有调用者看得到的（第二轮）。行按所在的库算，同一个库只查一次
+        let filter = self.node_filter(&page.workspace_id, who).await?;
+        let mut seen: HashMap<String, bool> = HashMap::new();
+        let mut out = Vec::with_capacity(gone.len());
+        for p in gone {
+            let node = match (&p.kind[..], &p.parent_id) {
+                ("row", Some(db)) => db.clone(),
+                _ => p.id.clone(),
+            };
+            let ok = match seen.get(&node) {
+                Some(v) => *v,
+                None => {
+                    let v = filter.can_see(self, &node).await?;
+                    seen.insert(node, v);
+                    v
+                }
+            };
+            if ok {
+                out.push(p);
+            }
+        }
+        Ok(out)
     }
 
     /// 正文（节点树）和当前版本。
