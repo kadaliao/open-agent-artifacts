@@ -11,6 +11,10 @@
 
 ![浏览器里的作品库：Agent 发布的一个数据看板，左边是页面树，右边是评论](docs/assets/hero-artifacts-zh.jpg)
 
+两分半钟的介绍视频（有声音）：
+
+https://github.com/user-attachments/assets/addcca4d-af14-499b-91ea-659ad013ea75
+
 ## 和同类的区别
 
 | | Claude artifacts | Open Artifact（JimLiu） | Open Agent Artifacts |

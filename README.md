@@ -12,6 +12,10 @@ share it in the browser, and the comments go back to the agents.
 
 ![The library in the browser: a dashboard an agent published, with the page tree on the left and a comment thread on the right](docs/assets/hero-artifacts.jpg)
 
+A two-and-a-half-minute tour (sound on):
+
+https://github.com/user-attachments/assets/bebe8805-f985-4347-ba82-beb298d0ba40
+
 ## How it compares
 
 | | Claude artifacts | Open Artifact (JimLiu) | Open Agent Artifacts |
