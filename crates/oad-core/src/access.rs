@@ -988,8 +988,9 @@ impl Core {
         who: &Principal,
         input: AccessInput,
     ) -> Result<AccessView> {
-        // 检查和写入在树锁里（M5 安全修复第二轮）：检查完、写之前别人移进来的节点也按写入后的设置算
-        let _tree = self.tree_lock_for(id).await?;
+        // 检查和写入在树锁里（M5 安全修复第二轮）：检查完、写之前别人移进来的节点也按写入后的设置算。
+        // 不是成员不排队（第三轮）
+        let _tree = self.tree_lock_member(id, who).await?;
         let (page, _) = self.node_for(id, who, NodeRole::Full).await?;
         if page.kind == "row" {
             return Err(Error::BadRequest(

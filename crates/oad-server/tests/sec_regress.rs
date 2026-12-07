@@ -3197,3 +3197,55 @@ async fn purge_deletes_blobs_outside_tree_lock() {
     assert_eq!(body, kept);
     s.stop().await;
 }
+// ---- 第三轮 5. 拿树锁之前先查是不是成员 ----
+
+/// 第三轮第 5 项：改访问设置、删除、放回、彻底删除以前先拿节点所在工作区的树锁、再查权限：随便拿到一个页面编号，
+/// 就能在别的工作区的锁上排队。现在拿锁之前先查是不是这个工作区的成员；不是成员和页面不存在一样是 404，完整的检查在锁里。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tree_lock_waits_only_for_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob"]).await;
+    let w2 = s.core.storage.create_workspace("别人的").await.unwrap();
+    let q = s
+        .core
+        .storage
+        .create_page(oad_core::model::NewPage {
+            workspace_id: w2.id.clone(),
+            parent_id: None,
+            place: oad_core::model::Placement::Last,
+            title: "别人的页面".into(),
+            icon: None,
+            created_by: None,
+            initial_state: vec![],
+            kind: "page".into(),
+        })
+        .await
+        .unwrap();
+    let guard = s.core.tree_lock(&w2.id).await;
+    let req = |what: &str, id: &str| -> reqwest::RequestBuilder {
+        let r = match what {
+            "改访问设置" => c
+                .put(s.api(&format!("/pages/{id}/access")))
+                .json(&json!({ "inherit": false, "general": "view" })),
+            "删除" => c.delete(s.api(&format!("/pages/{id}"))),
+            "放回" => c.post(s.api(&format!("/trash/{id}/restore"))),
+            _ => c.delete(s.api(&format!("/trash/{id}"))),
+        };
+        as_user(r, "bob")
+    };
+    for what in ["改访问设置", "删除", "放回", "彻底删除"] {
+        let mut seen = Vec::new();
+        for id in [q.id.as_str(), "nope00000000"] {
+            let (st, body) = tokio::time::timeout(Duration::from_secs(2), send(req(what, id)))
+                .await
+                .unwrap_or_else(|_| panic!("{what}：不是成员也在别的工作区的树锁上排队"));
+            seen.push((st, body.replace(id, "<id>")));
+        }
+        assert_eq!(seen[0].0, 404, "{what}：{seen:?}");
+        assert_eq!(seen[0], seen[1], "{what}：不是成员和不存在回的不一样");
+    }
+    drop(guard);
+    s.stop().await;
+}

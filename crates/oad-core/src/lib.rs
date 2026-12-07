@@ -473,6 +473,26 @@ impl Core {
         })
     }
 
+    /// 同上，先查调用者是不是节点所在工作区的成员（M5 安全修复第三轮）：不是成员不在别人的树锁上排队，
+    /// 和节点不存在一样马上报 404（报错一样，看不出这个编号在不在）。完整的检查照旧在锁里做。
+    pub(crate) async fn tree_lock_member(
+        &self,
+        id: &str,
+        who: &Principal,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let missing = || Error::NotFound(format!("页面 {id} 不存在"));
+        let p = self.storage.page(id).await?.ok_or_else(missing)?;
+        if self
+            .storage
+            .member_role(&p.workspace_id, &who.user_id)
+            .await?
+            .is_none()
+        {
+            return Err(missing());
+        }
+        Ok(self.tree_lock(&p.workspace_id).await)
+    }
+
     pub async fn require(&self, workspace_id: &str, who: &Principal, write: bool) -> Result<Role> {
         let role = self.role(workspace_id, who).await?;
         if write && !role.can_write() {
@@ -612,8 +632,8 @@ impl Core {
     }
 
     pub async fn delete_page(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
-        // 检查和写入在树锁里（M5 安全修复第二轮）
-        let _tree = self.tree_lock_for(id).await?;
+        // 检查和写入在树锁里（M5 安全修复第二轮）；不是成员不排队（第三轮）
+        let _tree = self.tree_lock_member(id, who).await?;
         let (page, _) = self.page_for(id, who, true).await?;
         // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪出来，谁能看到、谁能改都不变。
         // 删的是一行也一样：行下面可以建页面（第二轮）；行下面的挪到库的上级下面（第三轮）。
