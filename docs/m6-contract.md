@@ -302,3 +302,57 @@
 - R：上面第 3、5 条；`types/checklist/style.css` 的注释里还写着 Open Agent Docs（不是 md，归 R）；`docker-compose.yml` 里的 `OAD_*` 和镜像名。
 - 截图和动图：照 `SHOTS.md` 拍，拍好后删旧图、把 `check-md-links.mjs --strict` 加进 CI。
 - 发布：`gh release edit v0.5.0 --notes-file docs/releases/0.5.0.md`。
+
+### V
+
+**做了什么**
+
+- README 的截图和动图：照 `docs/assets/SHOTS.md` 拍了 16 个文件（中英各 8 张），改版前的 16 张旧图删了；CI 的链接检查加了 `--strict`。
+  - 演示服务器用 0.5 的新二进制，数据是重写的种子（人只有 Anna / Otto、安娜 / 奥托，Agent 叫 Claude）。
+  - 人在网页里的操作用 Playwright 驱动系统 Chrome，Claude 的动作用它自己的 token 调真的 MCP / HTTP 接口。
+  - token 只露 `oad_`，webhook 密钥只露 `whsec_`，分享链接只露 `/s/`，后面都打码。
+- 宣传视频三条：中文横屏、中文竖屏、英文横屏，都在 `/Volumes/Data-External/MacCache/oaa-video/`，不进仓库。
+  - 按 §6 的顺序讲：MCP 发布投票页、两个人在浏览器里同时投 → 从类型建看板、幻灯片、白板、表格 → 评论里 @Claude，Claude 发第 2 版并回复 → 文档的修改建议和占位块、数据库四种视图 → 每页的访问控制、SSO 登录 → 一个二进制部署。前后加了开场、名字、上手三步和结尾。
+  - 画面里的界面都是录的真操作：投票、评论回路、文档建议这三段是录屏，其余是同一份种子数据的截图。
+  - 制作流程在 `/Users/Shared/oad-demo/video-pipeline-0.5/`（0.4 那份没动），说明见其中的 README。
+
+**和约定不一样、或者约定没写到的地方**
+
+1. **没有新 logo**：改名后还没有新标，视频里沿用 0.4 的标。
+2. **SSO 只拍了登录页**：临时起了一台配了 OIDC 的服务器（身份提供方是 example.com 的假地址），画面里是带“用公司账号登录”按钮的登录页，没有走真的登录流程。
+3. **“数据库和文档”这一步先讲文档再讲数据库**，和 README 里的顺序一致。
+4. **封面图没放进 `docs/assets/`**：README 里没有引用视频封面，按“不改 README 文字”的要求，没加没人引用的文件。
+   三条视频各出了一张封面（`open-agent-artifacts-<lang>-<fmt>-poster.jpg`），和视频放在一起，发布时可以一起用。
+5. **旁白**：只用了 OpenRouter 的 `google/gemini-3.8-flash-tts`（音色 Charon），一共 26 次请求，都是 200，没碰到 403。每次请求记在流程目录的 `vo/calls.log`。
+
+**验证**
+
+- 16 个文件逐个打开看过；`node scripts/check-md-links.mjs --strict` 和名字检查都过。
+- 视频：三条都是 1920×1080 或 1080×1920、60 帧，H.264 加 AAC（48 kHz 立体声）。
+  - 时长：中文横屏 145.7 秒、中文竖屏 145.7 秒、英文横屏 146.2 秒（都是 2 分 26 秒左右）。
+  - 渲染前逐场景出单帧预览，横屏、竖屏、英文各看了一遍。出片后每条按时长均匀抽 15 帧看过，画面、标题、字幕和旁白的段落对得上。
+  - 响度：-16.2、-16.2、-16.4 LUFS，最高电平 -1.3 dB。
+
+**发现的界面问题（没改，留给别的路）**
+
+拍图时都绕开了，没有挡住哪个镜头。
+
+1. 窄卡片里 KPI 的标题会折行（看板“Revenue, last week”“Average order value”在 1440 宽的窗口里折成两行）。
+2. 作品里一条无害的 `ResizeObserver loop completed with undelivered notifications` 被当成页面错误，标题栏出红色角标。
+   复现：打开内置看板，标题栏的“页面错误”按钮会出红色角标，点开就是这一条（拍图时每次点“清除”绕过去）。
+3. 英文单复数：“1 errors”“1 members”。
+4. 英文界面的 Agent 列表里用了全角冒号：“Last used：”“Pending：”“Webhook：”。
+5. Agent 密钥弹窗里给的 Claude Code 命令和 MCP JSON，服务器名是 `oad`；README 和文档里是 `artifacts`。
+6. `read_page` 读带修改建议的段落时，建议标记跨过加粗的地方会吐出原始的 `<strong>` HTML。
+   复现：《上线清单》第一段“12 月 14 日周一”是加粗的，Claude 用 `edit_page` 的 suggest 模式把它改成 15 日周二，再 `read_page` 这一页。
+7. 新建 Agent 时没填 webhook，也会发一个 webhook 密钥（`whsec_…`）。
+8. 文档修改建议的浮层里，几段新加的文字直接连在一起，中间没有空格或分隔：英文显示成“Tuesday15, after the billing freezeTell existing customers…”，中文同样连在一起。
+   复现：Claude 在《上线清单》里一次提的建议改了两处（第一段的日期、清单里加一条），点建议标记看浮层。
+9. 录屏的限制（不是产品问题）：CDP 截图带 `clip.scale: 2` 时，鼠标事件进跨域 iframe 的坐标会错（投票点不上、图表冒出提示框），投票那段只能按 1 倍录。
+
+**留给协调的人**
+
+- README 的 alt 文字和图有两处对不上（我没改 README）：
+  - `doc-suggestions` 中英两版的 alt 后半句都是数据库（“a database as a table and a board”“同一个库的表格和看板”），动图里后半段其实是 Claude 在填发布说明的占位块（照 SHOTS.md 拍的）；
+  - 中文 `comment-loop` 的 alt 写的是“@Claude 图表改成按周”，动图里打的是“@Claude 把图表改成按周”。
+- 视频文件太大，按 §6 发布时传到 GitHub Release 的附件里（外部动作）。
