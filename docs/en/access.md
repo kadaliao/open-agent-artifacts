@@ -71,8 +71,9 @@ Pages you can see whose parent you can't (someone shared just a subpage with you
   - Moving a node without its own settings to a place with a different access root (which changes who can see it) needs `full`
     on it, otherwise `403 access_would_change`. A node with its own settings only needs edit rights at the destination, since its
     access doesn't change.
-  - Delete and permanent delete only touch what you can see: hidden nodes in the subtree stay (moved under the deleted node's
-    parent, or kept as separate trash entries).
+  - Delete and permanent delete only touch what you can edit: nodes in the subtree you can't edit stay (moved under the deleted
+    node's parent, under the database's parent for a row, or to the top level if that parent is gone; or kept as separate trash
+    entries). Deleting rows takes the pages under them to the trash. See [API · Deleting and the trash](api.md#deleting-and-the-trash).
   - Restoring from trash when the original parent is gone puts the node at the top level with the access settings it had, so it
     doesn't suddenly become visible to everyone.
 - **Public links**: when a share includes subpages, descendants with their own access settings are not part of it. Mentions and

@@ -142,8 +142,12 @@ who can see what is the same as before. Some of the changes below apply right aw
 - **Moving into a different access scope needs full access.** An editor who drags a page under a parent with different access
   (so that a different set of people could see it) needs full access to the page, or gets 403 `access_would_change`. Pages with
   their own access settings aren't affected.
-- **Deleting leaves hidden parts behind.** When you delete a page, subpages you can't see don't go to the trash with it; they
-  move up to the deleted page's former parent.
+- **Deleting leaves behind what you can't edit.** When you delete a page, subpages you can't edit (someone made them private, or
+  you can only view them) don't go to the trash with it; they move up to the deleted page's former parent, or, for a database
+  row, to the database's parent. They have their own access settings, so who can see and edit them doesn't change.
+- **Deleting a row takes the pages under it.** Deleting rows in a table (`DELETE /databases/{db}/rows`) or undoing an added row
+  now moves the pages under those rows to the trash too; before, they stayed where they were. Deleting permanently only removes
+  what is in the trash; see [API · Deleting and the trash](api.md#deleting-and-the-trash).
 - **Notifications and search follow access.** Mentions on pages an agent can't see no longer notify it, and no webhook is sent;
   search only returns what you can see.
 
@@ -151,10 +155,15 @@ who can see what is the same as before. Some of the changes below apply right aw
 
 - **A file belongs to the page it was uploaded to.** It can be read by the uploader, workspace admins, and people who can see that
   page. Before, access followed the pages that referenced the file, so writing the URL of someone else's private file into your
-  own page let you read it; that hole is closed. On upgrade, existing files are assigned to the earliest page that references
-  them; files no page references can then only be read by the uploader and admins.
+  own page let you read it; that hole is closed.
+- **On its first start after the upgrade, the server finds a home for existing files** before it starts taking requests, which
+  can take a moment if there are many. A file goes to a page that references it and that the uploader created or edited. Files
+  without such a page can then only be read by the uploader and admins: an admin can list them on the server with
+  `open-agent-artifacts file unowned` and, once they know where one belongs, run
+  `open-agent-artifacts file claim <file id> <node id>`. See [Deployment · Upgrading](deployment.md#upgrading).
 - **Files are copied when they move.** When you paste or drag a file into another page, or write it into another page through the
   API or MCP, and you can read it, the server gives that page its own copy (same content, new URL), so that page's readers can see it.
+- **Uploading to a page (`?page_id=`) needs edit access to that page.**
 - **Hand-written URLs may not open for others.** If you send someone a file's URL directly, or type a URL pointing at another
   page's file into the editor, people who can't see the original page get 404.
 - Word exports leave out images you can't read.
