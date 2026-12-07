@@ -134,6 +134,46 @@ async fn webhook_signature_and_retry() {
     s.stop().await;
 }
 
+/// HMAC-SHA256(secret, "<ts>.<body>") 的十六进制。
+fn signature(secret: &str, ts: &str, body: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(format!("{ts}.{body}").as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn webhook_added_later_signs_with_secret_from_creation() {
+    // 建 Agent 时没设 webhook：接口照样发 webhook 密钥（网页上不显示）；后来加了 webhook，推送用的就是这个密钥
+    let dir = tempfile::tempdir().unwrap();
+    let s = server(dir.path(), vec![Duration::from_millis(100)]).await;
+    let c = http();
+    let (url, hook) = receiver().await;
+    let agents = s.api(&format!("/workspaces/{}/agents", s.ws_id()));
+    let (agent, _, secret) = make_agent(c.post(&agents), "后加钩子", "write", None).await;
+    assert!(secret.starts_with("whsec_"), "{secret}");
+    let (st, a) = json(
+        c.patch(s.api(&format!("/agents/{agent}")))
+            .json(&json!({ "webhook": url })),
+    )
+    .await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!(a["webhook"], url.as_str());
+    let page = page_with(&s, &c, "后加钩子页", "一段\n").await;
+    poke(&s, &c, "后加钩子", &page).await;
+    eventually("投到了", async || !hook.lock().unwrap().got.is_empty()).await;
+    let (headers, body, _) = hook.lock().unwrap().got[0].clone();
+    let ts = headers["x-oad-timestamp"].to_str().unwrap();
+    assert_eq!(
+        headers["x-oad-signature"].to_str().unwrap(),
+        format!("sha256={}", signature(&secret, ts, &body))
+    );
+    s.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn webhook_gives_up_and_records_error() {
     let dir = tempfile::tempdir().unwrap();

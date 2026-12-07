@@ -14,7 +14,8 @@ Agent 经 MCP（Streamable HTTP）发布作品、读写文档、改数据库、�
 - **权限**：`read` 只读；`write` 读写；`admin` 读写，还能管别的 Agent（给托管很多 Bot 的平台用）。
 - **webhook**（可选）：有人叫它时往这个地址推通知，见[通知](#通知)。
 
-建好后显示一次 token（`oad_...`）和 webhook 密钥，之后看不到，丢了就“重新生成”。只有工作区的所有者、管理员能建。
+建好后显示一次 token（`oad_...`），设了 webhook 的还显示一次 webhook 密钥，之后看不到，丢了就“重发”；后来才加 webhook 的，
+用“重发 webhook 密钥”拿密钥。只有工作区的所有者、管理员能建。
 
 也可以用接口建（要登录的会话或 admin 权限的 Agent token）：
 
@@ -24,6 +25,8 @@ curl -X POST https://docs.example.com/api/v1/workspaces/<工作区 id>/agents \
   -d '{"name":"Writer","scope":"write","webhook":"https://bot.example.com/oad"}'
 # → { agent, token, webhook_secret }
 ```
+
+没设 webhook 时接口也返回 `webhook_secret`：以后加了 webhook，推送就用它签名。
 
 Agent 看到的说明和报错默认是中文；英文 Agent 用 `PATCH /api/v1/agents/<id>` `{"locale":"en"}` 改。
 

@@ -67,8 +67,10 @@ test('在网页上建 Agent，token 只显示一次', async ({ page, request }) 
 
   const token = (await page.getByTestId('agent-token').textContent())!.trim()
   expect(token).toMatch(/^oad_[0-9A-Za-z]{20,}$/)
-  await expect(page.getByTestId('agent-webhook-secret')).not.toBeEmpty()
-  await expect(page.getByTestId('agent-claude-cmd')).toContainText(`claude mcp add --transport http oad`)
+  // 没设 webhook：不显示 webhook 密钥（接口照样发，用不上）
+  await expect(page.getByTestId('agent-webhook-secret')).toHaveCount(0)
+  // 服务器名和文档一样：artifacts
+  await expect(page.getByTestId('agent-claude-cmd')).toContainText(`claude mcp add --transport http artifacts`)
   await expect(page.getByTestId('agent-claude-cmd')).toContainText(`/mcp --header "Authorization: Bearer ${token}"`)
   await page.getByRole('button', { name: '完成' }).click()
 
@@ -85,6 +87,25 @@ test('在网页上建 Agent，token 只显示一次', async ({ page, request }) 
   expect(r.status()).toBe(200)
   const list = await (await request.get(`/api/v1/workspaces/${ws}/agents`)).json()
   agent = { id: list.agents.find((a: any) => a.name === name).id, name, token }
+  // 没设 webhook 的 Agent 也没有“重发 webhook 密钥”
+  await expect(page.locator(`.agent-row[data-agent="${name}"]`).getByRole('button', { name: '重发 webhook 密钥' })).toHaveCount(0)
+})
+
+test('设了 webhook 才显示 webhook 密钥，才能重发', async ({ page }) => {
+  await page.goto('/settings/agents')
+  await page.getByRole('button', { name: '新建 Agent' }).click()
+  const name = 'hook' + Date.now().toString(36)
+  await page.locator('.modal input[name=name]').fill(name)
+  // .invalid 不会解析：没有通知就不会往外投
+  await page.locator('.modal input[name=webhook]').fill('https://hooks.invalid/oaa')
+  await page.locator('.modal button.btn-primary', { hasText: '创建' }).click()
+  await expect(page.getByTestId('agent-webhook-secret')).toHaveText(/^whsec_/)
+  await page.getByRole('button', { name: '完成' }).click()
+  const row = page.locator(`.agent-row[data-agent="${name}"]`)
+  await row.getByRole('button', { name: '重发 webhook 密钥' }).click()
+  await expect(page.getByTestId('agent-webhook-secret')).toHaveText(/^whsec_/)
+  await expect(page.getByTestId('agent-token')).toHaveCount(0)
+  await page.getByRole('button', { name: '完成' }).click()
 })
 
 test('评论 @Agent → Agent 收到通知 → 回复 → 网页实时看到；收件箱', async ({ page, request }) => {

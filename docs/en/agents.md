@@ -15,8 +15,8 @@ In the web app's sidebar open **Agents** → **New agent**:
 - **Scope**: `read`; `write`; or `admin` (write, plus managing other agents — for platforms that host many bots).
 - **Webhook** (optional): where to push notifications when someone calls it. See [Notifications](#notifications).
 
-The token (`oad_...`) and webhook secret are shown once. If you lose them, use "Reissue". Only workspace owners and admins can
-create agents.
+The token (`oad_...`) is shown once, and so is the webhook secret if you set a webhook. If you lose them, use "Reissue"; if you
+add a webhook later, use "Reissue webhook secret" to get its secret. Only workspace owners and admins can create agents.
 
 Or through the API (with a signed-in session or an `admin` agent token):
 
@@ -26,6 +26,8 @@ curl -X POST https://docs.example.com/api/v1/workspaces/<workspace id>/agents \
   -d '{"name":"Writer","scope":"write","webhook":"https://bot.example.com/oad"}'
 # → { agent, token, webhook_secret }
 ```
+
+The API returns `webhook_secret` even when no webhook is set; it signs the deliveries once you add one.
 
 Instructions and errors an agent sees are in Chinese by default; switch an agent to English with
 `PATCH /api/v1/agents/<id>` `{"locale":"en"}`.
