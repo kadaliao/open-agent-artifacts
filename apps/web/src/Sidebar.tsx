@@ -1,6 +1,6 @@
 // 侧栏：页面树。新建、重命名、拖动排序和移进别的页面、删除；别人（或 Agent）改了会通过 SSE 实时更新。
 // 访问控制（docs/m5-contract.md §1.6）：受限的节点标题旁一个小锁；上级看不到、自己能看到的节点（orphan）放在“共享给我”下面。
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, type Me, type Page } from './api'
 import { ArtifactIcon, Logo, SidebarIcon, UploadIcon } from './icons'
 import { applyTheme, colorFor, initials, navigate, onCommand, pagePath, runCommand, storageGet, storageSet, useTheme, type Theme } from './lib'
@@ -32,6 +32,17 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(storageGet<string[]>(EXPANDED_KEY) ?? []))
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  // 菜单实际放的位置：超出窗口就往上、往左挪（树长了以后，底下几页的菜单原来会落到窗口外，点不到“删除”）
+  const menuBox = useRef<HTMLDivElement>(null)
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    const el = menuBox.current
+    if (!menu || !el) return setMenuPos(null)
+    setMenuPos({
+      left: Math.max(8, Math.min(menu.x, window.innerWidth - el.offsetWidth - 8)),
+      top: Math.max(8, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8)),
+    })
+  }, [menu])
   const [drag, setDrag] = useState<{ id: string; over: string | null; zone: Zone } | null>(null)
   // 移动失败的提示（比如移过去会改变谁能看到这一页、又没有它的完全权限：服务器给的人话）
   const [moveError, setMoveError] = useState<string | null>(null)
@@ -337,7 +348,7 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
       </div>
 
       {menu && (
-        <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()} role="menu">
+        <div ref={menuBox} className="menu" style={menuPos ?? { left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()} role="menu">
           <button
             role="menuitem"
             onClick={() => {
