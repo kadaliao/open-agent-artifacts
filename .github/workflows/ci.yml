@@ -51,6 +51,8 @@ jobs:
       - run: node scripts/versions.mjs
       # 改名前的旧名字（产品名、包名、OAD_* 用户配置）只能出现在白名单里（docs/m6-contract.md §5）
       - run: node scripts/check-names.mjs
+      # Markdown 里的相对链接和锚点都要能打开（还没拍的截图只提示，拍好后改成 --strict）
+      - run: node scripts/check-md-links.mjs
       - run: node sdks/check-operations.mjs
       # 内置类型里的 kit.js / kit.css 是 packages/type-kit/src 的拷贝，要一致
       - run: node scripts/type-kit.mjs --check
