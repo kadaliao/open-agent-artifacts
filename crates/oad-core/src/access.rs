@@ -299,27 +299,31 @@ impl AccessIndex {
         self.generation
     }
 
-    /// 记下（或改正）一个节点的上级。
+    /// 记下一个不在索引里的节点的上级（快照里没有的行、建索引以后新建的节点）。已经有的不改（M5 安全修复）：
+    /// 调用方从库里读到的上级可能比索引旧（读完以后别人移走了它），写回去就会按旧的上级算权限。
+    /// 同一代的索引里已经有的上级就是对的：换上级（移动、放回到别处、彻底删时拆出来）都会换代，换代后从库里重建。
     pub fn note(&self, id: &str, parent: Option<&str>) {
-        {
-            let p = self.parents.read().unwrap();
-            if p.get(id).is_some_and(|x| x.as_deref() == parent) {
-                return;
-            }
+        if self.parents.read().unwrap().contains_key(id) {
+            return;
         }
         self.parents
             .write()
             .unwrap()
-            .insert(id.to_string(), parent.map(str::to_string));
+            .entry(id.to_string())
+            .or_insert_with(|| parent.map(str::to_string));
     }
 
-    /// 一批页面（列页面时）。
+    /// 一批页面（列页面时）。和 [`AccessIndex::note`] 一样只补没有的。
     pub fn note_all(&self, pages: &[Page]) {
+        {
+            let p = self.parents.read().unwrap();
+            if pages.iter().all(|x| p.contains_key(&x.id)) {
+                return;
+            }
+        }
         let mut p = self.parents.write().unwrap();
         for x in pages {
-            if p.get(&x.id).is_none_or(|y| *y != x.parent_id) {
-                p.insert(x.id.clone(), x.parent_id.clone());
-            }
+            p.entry(x.id.clone()).or_insert_with(|| x.parent_id.clone());
         }
     }
 
@@ -1685,8 +1689,15 @@ mod tests {
         assert_eq!(ix.resolve(&s, "new"), Err("new".to_string()));
         ix.note("new", Some("c"));
         assert_eq!(ix.resolve(&s, "new").unwrap().role, NodeRole::None);
-        // 移到别处
+        // 同一代里不改（M5 安全修复）：读到的可能是移动之前的旧上级。移动会换代，新的一代从库里重建
         ix.note("new", Some("e"));
+        assert_eq!(ix.resolve(&s, "new").unwrap().role, NodeRole::None);
+        // 快照里有的也一样
+        ix.note("c", Some("e"));
+        assert_eq!(ix.resolve(&s, "c").unwrap().role, NodeRole::None);
+        let mut sn = snap();
+        sn.nodes.push(("new".into(), Some("e".into())));
+        let ix = AccessIndex::build("w", 2, sn);
         assert_eq!(ix.resolve(&s, "new").unwrap().role, NodeRole::Full);
     }
 }

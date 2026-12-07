@@ -233,9 +233,22 @@ async fn serve(
             return;
         }
     };
-    // 权限收回（看不到了）：关闭码 4404，客户端不要重连
+    // 权限收回（看不到了）：关闭码 4404，客户端不要重连。先订阅、再查一次权限、再进房间（M5 安全修复）：
+    // 升级前那次检查到订阅之间收回的权限也看得到
     let mut changes = s.core.access_watch(&ws);
     changes.borrow_and_update();
+    if let Err(e) = s.core.room_access(&artifact, &who).await {
+        let (code, message) = if e.code() == "internal" {
+            ("internal".to_string(), "服务器出错了".to_string())
+        } else {
+            (e.code().to_string(), e.to_string())
+        };
+        let _ = socket
+            .send(WsMessage::Text(error(lang, &code, &message)))
+            .await;
+        let _ = socket.send(WsMessage::Close(None)).await;
+        return;
+    }
     let (tx, mut rx) = mpsc::channel::<Utf8Bytes>(QUEUE);
     let rooms = s.rooms.clone();
     let Ok((room, conn, person)) = rooms.join(&artifact, &who, tx) else {
