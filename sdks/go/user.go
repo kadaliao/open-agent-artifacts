@@ -29,8 +29,8 @@ func UserWorkspaces(ws ...WorkspaceGrant) UserOption {
 
 // WithUser 返回一个以这个用户身份调的新客户端（宿主后端替当前登录的用户调用）。原来的客户端不变，两者共享连接池和配置。
 //
-//   - 配了 WithHeaderSecret（服务器 OAD_AUTH=header）：带 X-OAD-Secret、X-OAD-User-Id、X-OAD-User-Name、X-OAD-User-Email。
-//   - 配了 WithJWTSecret（服务器 OAD_AUTH=jwt）：用 SignJWT 签一个，缓存到过期前 60 秒再换。
+//   - 配了 WithHeaderSecret（服务器 OAA_AUTH=header）：带 X-OAD-Secret、X-OAD-User-Id、X-OAD-User-Name、X-OAD-User-Email。
+//   - 配了 WithJWTSecret（服务器 OAA_AUTH=jwt）：用 SignJWT 签一个，缓存到过期前 60 秒再换。
 //
 // 两个都配了或者都没配、userID 是空的、header 模式给了 UserWorkspaces：返回 ErrConfig。
 func (c *Client) WithUser(userID string, opts ...UserOption) (*Client, error) {
@@ -42,7 +42,7 @@ func (c *Client) WithUser(userID string, opts ...UserOption) (*Client, error) {
 	case cfg.headerSecret != "" && cfg.jwtSecret != "":
 		return nil, configError("WithHeaderSecret 和 WithJWTSecret 只能配一个")
 	case cfg.headerSecret == "" && cfg.jwtSecret == "":
-		return nil, configError("WithUser 要先配 WithHeaderSecret（OAD_AUTH=header）或 WithJWTSecret（OAD_AUTH=jwt）")
+		return nil, configError("WithUser 要先配 WithHeaderSecret（OAA_AUTH=header）或 WithJWTSecret（OAA_AUTH=jwt）")
 	}
 	u := &userIdentity{id: userID}
 	for _, o := range opts {

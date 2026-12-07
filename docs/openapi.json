@@ -843,7 +843,7 @@
         "description": "登录方式和站点设置。",
         "properties": {
           "allowed_origins": {
-            "description": "允许跨源嵌入的宿主（`OAD_ALLOWED_ORIGINS`，加上 `OAD_PUBLIC_URL` 的 origin），如 `https://app.example.com`。\niframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段",
+            "description": "允许跨源嵌入的宿主（`OAA_ALLOWED_ORIGINS`，加上 `OAA_PUBLIC_URL` 的 origin），如 `https://app.example.com`。\niframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段",
             "items": {
               "type": "string"
             },
@@ -854,14 +854,14 @@
             "description": "登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）"
           },
           "needs_admin": {
-            "description": "账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员\n（`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人\n是所有者）。旧版服务器没有这个字段",
+            "description": "账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员\n（`open-agent-artifacts user add`，或设 `OAA_ADMIN_EMAIL` / `OAA_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人\n是所有者）。旧版服务器没有这个字段",
             "type": "boolean"
           },
           "oidc": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/OidcInfo",
-                "description": "OIDC 登录（`OAD_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段"
+                "description": "OIDC 登录（`OAA_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段"
               },
               {
                 "type": "null"
@@ -1146,7 +1146,7 @@
             ]
           },
           "html": {
-            "description": "只读 HTML（`?format=html`）：外面包 `<div class=\"oad-content\">`，配 `/embed/content.css` 显示。\n只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAD_PUBLIC_URL` 时文件、页面链接是完整地址。\n调用者看得到的图片、文件地址带签名（`?exp=&sig=`），不登录也打得开，过期时间见 `assets_expire_at`",
+            "description": "只读 HTML（`?format=html`）：外面包 `<div class=\"oad-content\">`，配 `/embed/content.css` 显示。\n只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAA_PUBLIC_URL` 时文件、页面链接是完整地址。\n调用者看得到的图片、文件地址带签名（`?exp=&sig=`），不登录也打得开，过期时间见 `assets_expire_at`",
             "type": [
               "string",
               "null"
@@ -1993,7 +1993,7 @@
         "description": "服务器这边配没配的功能。",
         "properties": {
           "sample": {
-            "description": "配了模型（`OAD_LLM_*`），`sample` 能用",
+            "description": "配了模型（`OAA_LLM_*`），`sample` 能用",
             "type": "boolean"
           }
         },
@@ -2970,11 +2970,11 @@
         "description": "登录页的 SSO 按钮。",
         "properties": {
           "label": {
-            "description": "按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）",
+            "description": "按钮上的字（`OAA_OIDC_LABEL`，默认 `SSO`）",
             "type": "string"
           },
           "only": {
-            "description": "登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进",
+            "description": "登录页只显示 SSO（`OAA_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进",
             "type": "boolean"
           }
         },
@@ -4412,7 +4412,7 @@
         "description": "签好的地址。",
         "properties": {
           "expires_at": {
-            "description": "签名什么时候过期（毫秒时间戳）。有效期是 `OAD_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）",
+            "description": "签名什么时候过期（毫秒时间戳）。有效期是 `OAA_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）",
             "format": "int64",
             "type": "integer"
           },
@@ -4439,7 +4439,7 @@
             "type": "string"
           },
           "invite": {
-            "description": "邀请的 token（OAD_SIGNUP=invite 时必须有），注册完直接加入那个工作区",
+            "description": "邀请的 token（OAA_SIGNUP=invite 时必须有），注册完直接加入那个工作区",
             "type": [
               "string",
               "null"
@@ -5431,7 +5431,7 @@
         "description": "工作区的设置。",
         "properties": {
           "content_csp_default": {
-            "description": "服务器的默认（`OAD_CONTENT_CSP_SOURCES`）",
+            "description": "服务器的默认（`OAA_CONTENT_CSP_SOURCES`）",
             "items": {
               "type": "string"
             },
@@ -5449,7 +5449,7 @@
           },
           "sample": {
             "$ref": "#/components/schemas/SampleView",
-            "description": "`sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set`"
+            "description": "`sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAA_LLM_*`）；key 读不出来，只给 `api_key_set`"
           },
           "types_install": {
             "$ref": "#/components/schemas/TypesInstall",
@@ -5466,7 +5466,7 @@
     },
     "securitySchemes": {
       "bearer": {
-        "description": "会话令牌（登录后的 cookie 值）、Agent 的 token（oad_…），或者 OAD_AUTH=jwt 时宿主签的 JWT",
+        "description": "会话令牌（登录后的 cookie 值）、Agent 的 token（oad_…），或者 OAA_AUTH=jwt 时宿主签的 JWT",
         "scheme": "bearer",
         "type": "http"
       },
@@ -5476,7 +5476,7 @@
         "type": "apiKey"
       },
       "header": {
-        "description": "OAD_AUTH=header：宿主反代带 X-OAD-Secret 和 X-OAD-User-Id / -Name / -Email",
+        "description": "OAA_AUTH=header：宿主反代带 X-OAD-Secret 和 X-OAD-User-Id / -Name / -Email",
         "in": "header",
         "name": "X-OAD-Secret",
         "type": "apiKey"
@@ -5484,12 +5484,12 @@
     }
   },
   "info": {
-    "description": "人和 Agent 一起写的文档。接口都在 /api/v1 下；Agent 也可以用 MCP（/mcp）。",
+    "description": "团队和 AI agent 共用的作品库。接口都在 /api/v1 下；Agent 也可以用 MCP（/mcp）。",
     "license": {
       "identifier": "MIT OR Apache-2.0",
       "name": "MIT OR Apache-2.0"
     },
-    "title": "Open Agent Docs",
+    "title": "Open Agent Artifacts",
     "version": "0.4.0"
   },
   "openapi": "3.1.0",
@@ -6438,7 +6438,7 @@
         ]
       },
       "post": {
-        "description": "新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。",
+        "description": "新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAA_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。",
         "operationId": "insert_artifact_row",
         "parameters": [
           {
@@ -7248,7 +7248,7 @@
     },
     "/artifacts/{id}/sample": {
       "post": {
-        "description": "让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {\"text\":\"…\"}`，结束 `event: done` / `data: {\"text\":\"全文\"}`，出错 `event: error` / `data: {\"code\",\"message\"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。",
+        "description": "让服务器配置的模型（OpenAI 兼容，`OAA_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {\"text\":\"…\"}`，结束 `event: done` / `data: {\"text\":\"全文\"}`，出错 `event: error` / `data: {\"code\",\"message\"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAA_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。",
         "operationId": "sample_artifact",
         "parameters": [
           {
@@ -7363,7 +7363,7 @@
             "description": "响应"
           }
         },
-        "summary": "让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {\"text\":\"…\"}`，结束 `event: done` / `data: {\"text\":\"全文\"}`，出错 `event: error` / `data: {\"code\",\"message\"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。",
+        "summary": "让服务器配置的模型（OpenAI 兼容，`OAA_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {\"text\":\"…\"}`，结束 `event: done` / `data: {\"text\":\"全文\"}`，出错 `event: error` / `data: {\"code\",\"message\"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAA_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。",
         "tags": [
           "artifacts"
         ]
@@ -8279,7 +8279,7 @@
     },
     "/auth/signup": {
       "post": {
-        "description": "注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。",
+        "description": "注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。",
         "operationId": "signup",
         "requestBody": {
           "content": {
@@ -8366,7 +8366,7 @@
         "security": [
           {}
         ],
-        "summary": "注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。",
+        "summary": "注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。",
         "tags": [
           "auth"
         ]
@@ -14662,7 +14662,7 @@
     },
     "/workspaces/{ws}/files": {
       "post": {
-        "description": "上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。",
+        "description": "上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAA_MAX_UPLOAD_MB。图片会算宽高和 blurhash，音视频算时长。",
         "operationId": "upload",
         "parameters": [
           {
@@ -16971,7 +16971,7 @@
     "style": "cursor"
   },
   "x-rate-limit": {
-    "config": "OAD_RATE_LIMIT（每个调用者每分钟多少次，0 不限）",
+    "config": "OAA_RATE_LIMIT（每个调用者每分钟多少次，0 不限）",
     "exceeded": {
       "code": "too_many_requests",
       "header": "Retry-After",

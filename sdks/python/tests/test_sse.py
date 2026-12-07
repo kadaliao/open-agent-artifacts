@@ -7,8 +7,8 @@ from typing import AsyncIterator, List
 import httpx
 import pytest
 
-import open_agent_docs as oad
-from open_agent_docs._sse import SSEDecoder, _Lines
+import open_agent_artifacts as oad
+from open_agent_artifacts._sse import SSEDecoder, _Lines
 from oad_test_helpers import make_async_client, make_client
 
 PAGE = '{"id":"p1","workspace_id":"w1","position":"a","title":"周报","created_at":1,"updated_at":2}'
@@ -130,7 +130,7 @@ def test_fatal_status_does_not_reconnect(status: int, cls: type) -> None:
 
 
 def test_close_from_another_thread_stops_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
-    import open_agent_docs._sse as sse
+    import open_agent_artifacts._sse as sse
 
     monkeypatch.setattr(sse, "RECONNECT_INITIAL", 30.0)
     c, _ = make_client(lambda r: httpx.Response(503))

@@ -22,7 +22,7 @@ func fakeTarball(t *testing.T, dir string, content []byte) []byte {
 	for _, f := range []struct {
 		name string
 		body []byte
-	}{{dir + "/README.md", []byte("readme")}, {dir + "/open-agent-docs", content}} {
+	}{{dir + "/README.md", []byte("readme")}, {dir + "/open-agent-artifacts", content}} {
 		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.body)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
@@ -38,8 +38,9 @@ func TestResolveBinaryDownload(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
+	t.Setenv("OAA_BINARY", "")
 	t.Setenv("OAD_BINARY", "")
-	name := fmt.Sprintf("open-agent-docs-v9.9.9-%s", target)
+	name := fmt.Sprintf("open-agent-artifacts-v9.9.9-%s", target)
 	tarball := fakeTarball(t, name, []byte("#!/bin/sh\necho hi\n"))
 	sum := sha256.Sum256(tarball)
 	sums := hex.EncodeToString(sum[:]) + "  " + name + ".tar.gz\n"
@@ -69,7 +70,7 @@ func TestResolveBinaryDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bin != filepath.Join(cache, "v9.9.9", "open-agent-docs") {
+	if bin != filepath.Join(cache, "v9.9.9", "open-agent-artifacts") {
 		t.Fatalf("bin = %s", bin)
 	}
 	b, _ := os.ReadFile(bin)
@@ -82,12 +83,21 @@ func TestResolveBinaryDownload(t *testing.T) {
 	if _, err := resolveBinary(ctx, StartOptions{Version: "9.9.9"}); err != nil || f.n.Load() != n {
 		t.Fatalf("没走缓存：%v", err)
 	}
-	// Binary、OAD_BINARY 优先
+	// Binary、OAA_BINARY 优先
 	if b, _ := resolveBinary(ctx, StartOptions{Binary: "/x"}); b != "/x" {
 		t.Fatal(b)
 	}
-	t.Setenv("OAD_BINARY", "/y")
+	t.Setenv("OAA_BINARY", "/y")
 	if b, _ := resolveBinary(ctx, StartOptions{}); b != "/y" {
+		t.Fatal(b)
+	}
+	// 旧名字 OAD_BINARY 也认，新名字优先
+	t.Setenv("OAD_BINARY", "/z")
+	if b, _ := resolveBinary(ctx, StartOptions{}); b != "/y" {
+		t.Fatal(b)
+	}
+	t.Setenv("OAA_BINARY", "")
+	if b, _ := resolveBinary(ctx, StartOptions{}); b != "/z" {
 		t.Fatal(b)
 	}
 	t.Setenv("OAD_BINARY", "")
@@ -98,7 +108,7 @@ func TestResolveBinaryDownload(t *testing.T) {
 	if _, err := resolveBinary(ctx, StartOptions{Version: "9.9.9"}); err == nil || !strings.Contains(err.Error(), "SHA256") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "v9.9.9", "open-agent-docs")); err == nil {
+	if _, err := os.Stat(filepath.Join(cache, "v9.9.9", "open-agent-artifacts")); err == nil {
 		t.Fatal("校验失败还留下了二进制")
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"strconv"
 )
 
-// Client 是 Open Agent Docs 的客户端，用 NewClient 建。资源是字段：client.Pages.Versions.List(ctx, …)。
+// Client 是 Open Agent Artifacts 的客户端，用 NewClient 建。资源是字段：client.Pages.Versions.List(ctx, …)。
 // 可以在多个 goroutine 里同时用。
 type Client struct {
 	core *core
@@ -722,7 +722,7 @@ type ArtifactsRowsInsertParams struct {
 }
 
 // Insert 对应 POST /artifacts/{id}/db/{collection}。
-// 新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+// 新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAA_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
 func (r *ArtifactsRowsService) Insert(ctx context.Context, id string, collection string, params ArtifactsRowsInsertParams) (*RowView, error) {
 	req := &request{method: "POST", path: "/artifacts/" + url.PathEscape(id) + "/db/" + url.PathEscape(collection)}
 	if err := req.setJSON(InsertRowBody{Data: params.Data, ID: params.ID}); err != nil {
@@ -1012,7 +1012,7 @@ func (r *AuthService) Logout(ctx context.Context) error {
 type AuthSignupParams struct {
 	// Email 必填。
 	Email string
-	// Invite 邀请的 token（OAD_SIGNUP=invite 时必须有），注册完直接加入那个工作区
+	// Invite 邀请的 token（OAA_SIGNUP=invite 时必须有），注册完直接加入那个工作区
 	Invite Opt[string]
 	// Name 显示的名字；不给就用邮箱 @ 前面那段
 	Name Opt[string]
@@ -1021,7 +1021,7 @@ type AuthSignupParams struct {
 }
 
 // Signup 对应 POST /auth/signup。
-// 注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。
+// 注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。
 func (r *AuthService) Signup(ctx context.Context, params AuthSignupParams) (*Me, error) {
 	req := &request{method: "POST", path: "/auth/signup"}
 	if err := req.setJSON(SignupBody{Email: params.Email, Invite: params.Invite, Name: params.Name, Password: params.Password}); err != nil {
@@ -1647,7 +1647,7 @@ type FilesUploadParams struct {
 }
 
 // Upload 对应 POST /workspaces/{ws}/files。
-// 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
+// 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAA_MAX_UPLOAD_MB。图片会算宽高和 blurhash，音视频算时长。
 func (r *FilesService) Upload(ctx context.Context, ws string, name string, file io.Reader, params FilesUploadParams) (*Uploaded, error) {
 	req := &request{method: "POST", path: "/workspaces/" + url.PathEscape(ws) + "/files"}
 	q := url.Values{}

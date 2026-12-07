@@ -10,7 +10,7 @@ use axum::routing::get;
 use common::{Counter, serve};
 use futures_util::{StreamExt, TryStreamExt};
 use oad::types::WorkspaceEvent;
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

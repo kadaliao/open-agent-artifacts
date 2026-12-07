@@ -40,9 +40,9 @@ type JWTOptions struct {
 	Now time.Time
 }
 
-// SignJWT 签一个给 OAD_AUTH=jwt 的服务器用的 JWT（HS256，secret 是 OAD_JWT_SECRET）。
+// SignJWT 签一个给 OAA_AUTH=jwt 的服务器用的 JWT（HS256，secret 是 OAA_JWT_SECRET）。
 // claims：sub、name、email、workspaces、iat、exp、iss、aud（没给的不写）。
-// 只做 HS256；要 RS256 / ES256 的用自己的 JWT 库签同样的 claims，服务器配 OAD_JWT_JWKS_URL。
+// 只做 HS256；要 RS256 / ES256 的用自己的 JWT 库签同样的 claims，服务器配 OAA_JWT_JWKS_URL。
 func SignJWT(secret, userID string, opts JWTOptions) (string, error) {
 	if secret == "" {
 		return "", configError("SignJWT 的 secret 不能是空的")

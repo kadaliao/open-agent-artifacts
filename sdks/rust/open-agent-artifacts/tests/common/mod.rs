@@ -40,8 +40,8 @@ pub fn me_json(name: &str) -> serde_json::Value {
 }
 
 /// 客户端：连假服务器，重试的等待短一点也没关系（用默认规则）
-pub fn client(base: &str) -> open_agent_docs::Client {
-    open_agent_docs::Client::builder()
+pub fn client(base: &str) -> open_agent_artifacts::Client {
+    open_agent_artifacts::Client::builder()
         .base_url(base)
         .token("oad_test")
         .build()

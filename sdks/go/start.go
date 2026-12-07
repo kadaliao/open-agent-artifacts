@@ -27,22 +27,22 @@ import (
 
 // StartOptions 是 Start 的参数。
 type StartOptions struct {
-	// Binary 是服务器二进制的路径。不给就看环境变量 OAD_BINARY，再没有就用缓存的，缓存里也没有就从 GitHub release 下载。
+	// Binary 是服务器二进制的路径。不给就看环境变量 OAA_BINARY，再没有就用缓存的，缓存里也没有就从 GitHub release 下载。
 	Binary string
 	// Version 是要下载的服务器版本，默认和 SDK 同版本（Version）。
 	Version string
 
-	// DataDir → OAD_DATA_DIR（数据目录；不给是服务器的默认 ./data）。
+	// DataDir → OAA_DATA_DIR（数据目录；不给是服务器的默认 ./data）。
 	DataDir string
-	// Port → OAD_PORT；不给就挑一个空端口。
+	// Port → OAA_PORT；不给就挑一个空端口。
 	Port int
-	// Auth → OAD_AUTH：local（默认）、header、jwt、none。
+	// Auth → OAA_AUTH：local（默认）、header、jwt、none。
 	Auth string
-	// HeaderSecret → OAD_HEADER_SECRET（Auth 是 header 时）。
+	// HeaderSecret → OAA_HEADER_SECRET（Auth 是 header 时）。
 	HeaderSecret string
-	// JWTSecret → OAD_JWT_SECRET（Auth 是 jwt 时）。
+	// JWTSecret → OAA_JWT_SECRET（Auth 是 jwt 时）。
 	JWTSecret string
-	// Env 是别的配置：键转成 OAD_<键大写>（"public_url" → OAD_PUBLIC_URL），已经是 OAD_ 开头的照原样。
+	// Env 是别的配置：键转成 OAA_<键大写>（"public_url" → OAA_PUBLIC_URL）；写成 OAA_ 或旧名字 OAD_ 开头的也行。
 	Env map[string]string
 
 	// Stdout、Stderr 接服务器的输出，nil 就丢掉（stderr 的末尾总会留着，起不来时放进错误信息）。
@@ -66,7 +66,7 @@ type Server struct {
 	cerr    error
 }
 
-// Start 在本机起一个 Open Agent Docs 服务器（开发、测试用），等它能用了再返回。
+// Start 在本机起一个 Open Agent Artifacts 服务器（开发、测试用），等它能用了再返回。
 //
 //	srv, err := oad.Start(ctx, oad.StartOptions{DataDir: dir, Auth: "header", HeaderSecret: "s3cret"})
 //	if err != nil { … }
@@ -86,24 +86,22 @@ func Start(ctx context.Context, opts StartOptions) (*Server, error) {
 			return nil, fmt.Errorf("oad: 找空端口失败: %w", err)
 		}
 	}
-	env := map[string]string{"OAD_HOST": "127.0.0.1"}
+	env := map[string]string{"OAA_HOST": "127.0.0.1"}
 	for k, v := range opts.Env {
 		k = strings.ToUpper(k)
-		if !strings.HasPrefix(k, "OAD_") {
-			k = "OAD_" + k
-		}
-		env[k] = v
+		k = strings.TrimPrefix(strings.TrimPrefix(k, "OAA_"), "OAD_")
+		env["OAA_"+k] = v
 	}
 	set := func(k, v string) {
 		if v != "" {
 			env[k] = v
 		}
 	}
-	set("OAD_DATA_DIR", opts.DataDir)
-	set("OAD_AUTH", opts.Auth)
-	set("OAD_HEADER_SECRET", opts.HeaderSecret)
-	set("OAD_JWT_SECRET", opts.JWTSecret)
-	env["OAD_PORT"] = strconv.Itoa(port)
+	set("OAA_DATA_DIR", opts.DataDir)
+	set("OAA_AUTH", opts.Auth)
+	set("OAA_HEADER_SECRET", opts.HeaderSecret)
+	set("OAA_JWT_SECRET", opts.JWTSecret)
+	env["OAA_PORT"] = strconv.Itoa(port)
 
 	cmd := exec.Command(bin, "serve")
 	cmd.Env = os.Environ()
@@ -229,7 +227,7 @@ func teeOrTail(w io.Writer, tail *tailBuffer) io.Writer {
 // ---------- 二进制从哪来 ----------
 
 // releaseBaseURL 是 GitHub release 的下载地址（测试时换成假的）。
-var releaseBaseURL = "https://github.com/kadaliao/open-agent-docs/releases/download"
+var releaseBaseURL = "https://github.com/kadaliao/open-agent-artifacts/releases/download"
 
 // cacheRoot 是缓存目录（测试时换掉）。
 var cacheRoot = func() (string, error) {
@@ -237,7 +235,7 @@ var cacheRoot = func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(d, "open-agent-docs"), nil
+	return filepath.Join(d, "open-agent-artifacts"), nil
 }
 
 func releaseTarget() (string, error) {
@@ -251,15 +249,15 @@ func releaseTarget() (string, error) {
 	case "linux/arm64":
 		return "aarch64-unknown-linux-gnu", nil
 	}
-	return "", fmt.Errorf("oad: 没有 %s/%s 的服务器二进制；用 Docker（ghcr.io/kadaliao/open-agent-docs）跑服务器，或者用 StartOptions.Binary / OAD_BINARY 指定自己编的", runtime.GOOS, runtime.GOARCH)
+	return "", fmt.Errorf("oad: 没有 %s/%s 的服务器二进制；用 Docker（ghcr.io/kadaliao/open-agent-artifacts）跑服务器，或者用 StartOptions.Binary / OAA_BINARY 指定自己编的", runtime.GOOS, runtime.GOARCH)
 }
 
-// resolveBinary：Binary → OAD_BINARY → 缓存 → 下载。
+// resolveBinary：Binary → OAA_BINARY（旧名字 OAD_BINARY 也认）→ 缓存 → 下载。
 func resolveBinary(ctx context.Context, opts StartOptions) (string, error) {
 	if opts.Binary != "" {
 		return opts.Binary, nil
 	}
-	if b := os.Getenv("OAD_BINARY"); b != "" {
+	if b := configEnv("BINARY"); b != "" {
 		return b, nil
 	}
 	version := strings.TrimPrefix(opts.Version, "v")
@@ -275,7 +273,7 @@ func resolveBinary(ctx context.Context, opts StartOptions) (string, error) {
 		return "", fmt.Errorf("oad: 找不到缓存目录: %w", err)
 	}
 	dir := filepath.Join(root, "v"+version)
-	bin := filepath.Join(dir, "open-agent-docs")
+	bin := filepath.Join(dir, "open-agent-artifacts")
 	if st, err := os.Stat(bin); err == nil && st.Mode().IsRegular() {
 		return bin, nil
 	}
@@ -285,9 +283,9 @@ func resolveBinary(ctx context.Context, opts StartOptions) (string, error) {
 	return bin, nil
 }
 
-// downloadBinary 下载 open-agent-docs-v<版本>-<target>.tar.gz，用同一个 release 的 SHA256SUMS 验，解出二进制放进 dir。
+// downloadBinary 下载 open-agent-artifacts-v<版本>-<target>.tar.gz，用同一个 release 的 SHA256SUMS 验，解出二进制放进 dir。
 func downloadBinary(ctx context.Context, version, target, dir string, log io.Writer) error {
-	name := fmt.Sprintf("open-agent-docs-v%s-%s.tar.gz", version, target)
+	name := fmt.Sprintf("open-agent-artifacts-v%s-%s.tar.gz", version, target)
 	base := releaseBaseURL + "/v" + version + "/"
 	if log != nil {
 		fmt.Fprintf(log, "oad: 下载服务器 %s\n", base+name)
@@ -325,7 +323,7 @@ func downloadBinary(ctx context.Context, version, target, dir string, log io.Wri
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return extractBinary(archive, filepath.Join(dir, "open-agent-docs"))
+	return extractBinary(archive, filepath.Join(dir, "open-agent-artifacts"))
 }
 
 func findSum(sums []byte, name string) (string, error) {
@@ -339,7 +337,7 @@ func findSum(sums []byte, name string) (string, error) {
 	return "", fmt.Errorf("oad: SHA256SUMS 里没有 %s", name)
 }
 
-// extractBinary 从 tar.gz 里找名字是 open-agent-docs 的文件，写到 dest（先写临时文件再改名，别的进程不会看到一半）。
+// extractBinary 从 tar.gz 里找名字是 open-agent-artifacts 的文件，写到 dest（先写临时文件再改名，别的进程不会看到一半）。
 func extractBinary(r io.Reader, dest string) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
@@ -350,15 +348,15 @@ func extractBinary(r io.Reader, dest string) error {
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return errors.New("oad: 压缩包里没有 open-agent-docs")
+			return errors.New("oad: 压缩包里没有 open-agent-artifacts")
 		}
 		if err != nil {
 			return fmt.Errorf("oad: 解压失败: %w", err)
 		}
-		if hdr.Typeflag != tar.TypeReg || path.Base(hdr.Name) != "open-agent-docs" {
+		if hdr.Typeflag != tar.TypeReg || path.Base(hdr.Name) != "open-agent-artifacts" {
 			continue
 		}
-		tmp, err := os.CreateTemp(filepath.Dir(dest), ".open-agent-docs-*")
+		tmp, err := os.CreateTemp(filepath.Dir(dest), ".open-agent-artifacts-*")
 		if err != nil {
 			return err
 		}
@@ -385,7 +383,7 @@ func httpOpen(ctx context.Context, u string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "open-agent-docs-go/"+Version)
+	req.Header.Set("User-Agent", "open-agent-artifacts-go/"+Version)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("oad: 下载 %s 失败: %w", u, err)

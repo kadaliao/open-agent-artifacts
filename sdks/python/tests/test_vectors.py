@@ -9,7 +9,7 @@ from typing import Any, Dict
 
 import pytest
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 from oad_test_helpers import VECTORS
 
 

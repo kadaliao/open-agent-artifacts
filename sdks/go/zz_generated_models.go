@@ -819,13 +819,13 @@ func (m AuditRow) MarshalJSON() ([]byte, error) {
 
 // AuthConfigBody 登录方式和站点设置。
 type AuthConfigBody struct {
-	// AllowedOrigins 允许跨源嵌入的宿主（`OAD_ALLOWED_ORIGINS`，加上 `OAD_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
+	// AllowedOrigins 允许跨源嵌入的宿主（`OAA_ALLOWED_ORIGINS`，加上 `OAA_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
 	// iframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段
 	AllowedOrigins Opt[[]string] `json:"allowed_origins"`
 	// Mode 登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）
 	Mode AuthMode `json:"mode"`
 	// NeedsAdmin 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-	// （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+	// （`open-agent-artifacts user add`，或设 `OAA_ADMIN_EMAIL` / `OAA_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
 	// 是所有者）。旧版服务器没有这个字段
 	NeedsAdmin Opt[bool]     `json:"needs_admin"`
 	Oidc       Opt[OidcInfo] `json:"oidc"`
@@ -1087,7 +1087,7 @@ type Content struct {
 	AssetsExpireAt Opt[int64]   `json:"assets_expire_at"`
 	Doc            Opt[DocNode] `json:"doc"`
 	// HTML 只读 HTML（`?format=html`）：外面包 `<div class="oad-content">`，配 `/embed/content.css` 显示。
-	// 只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAD_PUBLIC_URL` 时文件、页面链接是完整地址。
+	// 只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAA_PUBLIC_URL` 时文件、页面链接是完整地址。
 	// 调用者看得到的图片、文件地址带签名（`?exp=&sig=`），不登录也打得开，过期时间见 `assets_expire_at`
 	HTML     Opt[string] `json:"html"`
 	Markdown Opt[string] `json:"markdown"`
@@ -1841,7 +1841,7 @@ const (
 
 // Features 服务器这边配没配的功能。
 type Features struct {
-	// Sample 配了模型（`OAD_LLM_*`），`sample` 能用
+	// Sample 配了模型（`OAA_LLM_*`），`sample` 能用
 	Sample bool `json:"sample"`
 }
 
@@ -2609,9 +2609,9 @@ type Notify = any
 
 // OidcInfo 登录页的 SSO 按钮。
 type OidcInfo struct {
-	// Label 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）
+	// Label 按钮上的字（`OAA_OIDC_LABEL`，默认 `SSO`）
 	Label string `json:"label"`
-	// Only 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
+	// Only 登录页只显示 SSO（`OAA_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进
 	Only bool `json:"only"`
 }
 
@@ -3857,7 +3857,7 @@ func (m SignFileURLs) MarshalJSON() ([]byte, error) {
 
 // SignedFileURLs 签好的地址。
 type SignedFileURLs struct {
-	// ExpiresAt 签名什么时候过期（毫秒时间戳）。有效期是 `OAD_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）
+	// ExpiresAt 签名什么时候过期（毫秒时间戳）。有效期是 `OAA_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）
 	ExpiresAt int64 `json:"expires_at"`
 	// URLs 和请求的 `urls` 一一对应：原来的地址加上 `exp`、`sig`（只给 id 的是 `/api/v1/files/<id>?exp=…&sig=…`）；
 	// 不是本站的文件、不存在、调用者看不到的是 null
@@ -3875,7 +3875,7 @@ func (m SignedFileURLs) MarshalJSON() ([]byte, error) {
 // SignupBody 是接口里的一个模型（docs/openapi.json）。
 type SignupBody struct {
 	Email string `json:"email"`
-	// Invite 邀请的 token（OAD_SIGNUP=invite 时必须有），注册完直接加入那个工作区
+	// Invite 邀请的 token（OAA_SIGNUP=invite 时必须有），注册完直接加入那个工作区
 	Invite Opt[string] `json:"invite"`
 	// Name 显示的名字；不给就用邮箱 @ 前面那段
 	Name     Opt[string] `json:"name"`
@@ -4585,11 +4585,11 @@ func (m WSPatch) MarshalJSON() ([]byte, error) {
 
 // WSSettingsBody 工作区的设置。
 type WSSettingsBody struct {
-	// ContentCspDefault 服务器的默认（`OAD_CONTENT_CSP_SOURCES`）
+	// ContentCspDefault 服务器的默认（`OAA_CONTENT_CSP_SOURCES`）
 	ContentCspDefault []string `json:"content_csp_default"`
 	// ContentCspSources 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`）
 	ContentCspSources Opt[[]string] `json:"content_csp_sources"`
-	// Sample `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set`
+	// Sample `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAA_LLM_*`）；key 读不出来，只给 `api_key_set`
 	Sample SampleView `json:"sample"`
 	// TypesInstall 谁能装、卸类型
 	TypesInstall TypesInstall `json:"types_install"`

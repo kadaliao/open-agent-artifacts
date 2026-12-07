@@ -10,15 +10,15 @@ import (
 	"os"
 	"time"
 
-	oad "github.com/kadaliao/open-agent-docs/sdks/go"
+	oad "github.com/kadaliao/open-agent-artifacts/sdks/go"
 )
 
 func ExampleNewClient() {
 	ctx := context.Background()
-	// 不给选项就读环境变量 OAD_BASE_URL、OAD_TOKEN
+	// 不给选项就读环境变量 OAA_BASE_URL、OAA_TOKEN
 	client := oad.NewClient(
 		oad.WithBaseURL("https://docs.example.com"),
-		oad.WithToken(os.Getenv("OAD_TOKEN")),
+		oad.WithToken(os.Getenv("OAA_TOKEN")),
 		oad.WithLocale("zh"),
 	)
 	ws, err := client.DefaultWorkspace(ctx)
@@ -109,7 +109,7 @@ func ExampleWorkspacesService_Events() {
 
 func ExampleAgentNotificationsService_Stream() {
 	ctx := context.Background()
-	agent := oad.NewClient(oad.WithToken(os.Getenv("OAD_TOKEN"))) // Agent 的 token
+	agent := oad.NewClient(oad.WithToken(os.Getenv("OAA_TOKEN"))) // Agent 的 token
 	// 取 → 处理 → 确认。没确认的断线重连、重启以后都会再收到
 	for note, err := range agent.Agent.Notifications.Stream(ctx, oad.AgentNotificationsStreamParams{}) {
 		if err != nil {
@@ -128,8 +128,8 @@ func ExampleAgentNotificationsService_Stream() {
 
 func ExampleClient_WithUser() {
 	ctx := context.Background()
-	// 服务器 OAD_AUTH=header：宿主自己做登录，后端替当前用户调
-	admin := oad.NewClient(oad.WithBaseURL("http://127.0.0.1:8848"), oad.WithHeaderSecret(os.Getenv("OAD_HEADER_SECRET")))
+	// 服务器 OAA_AUTH=header：宿主自己做登录，后端替当前用户调
+	admin := oad.NewClient(oad.WithBaseURL("http://127.0.0.1:8848"), oad.WithHeaderSecret(os.Getenv("OAA_HEADER_SECRET")))
 	u, err := admin.WithUser("u-42", oad.UserName("王小明"), oad.UserEmail("x@example.com"))
 	if err != nil {
 		log.Fatal(err)
@@ -169,7 +169,7 @@ func ExampleVerifyWebhookAt() {
 }
 
 func ExampleWebhookHandler() {
-	http.Handle("/oad/webhook", oad.WebhookHandler(os.Getenv("OAD_WEBHOOK_SECRET"), func(ctx context.Context, n *oad.AgentNotification) error {
+	http.Handle("/oad/webhook", oad.WebhookHandler(os.Getenv("OAA_WEBHOOK_SECRET"), func(ctx context.Context, n *oad.AgentNotification) error {
 		log.Printf("%s 叫我：%s", n.Comment.Value().Body, n.Page.URL)
 		return nil // 返回错误时回 500，服务器过一会儿重发
 	}))
@@ -179,7 +179,7 @@ func ExampleStart() {
 	ctx := context.Background()
 	dir, _ := os.MkdirTemp("", "oad-data")
 	defer os.RemoveAll(dir)
-	// 二进制：StartOptions.Binary → OAD_BINARY → 缓存 → 从 GitHub release 下载（SHA256SUMS 校验）
+	// 二进制：StartOptions.Binary → OAA_BINARY → 缓存 → 从 GitHub release 下载（SHA256SUMS 校验）
 	srv, err := oad.Start(ctx, oad.StartOptions{DataDir: dir, Auth: "header", HeaderSecret: "dev-secret"})
 	if err != nil {
 		log.Fatal(err)

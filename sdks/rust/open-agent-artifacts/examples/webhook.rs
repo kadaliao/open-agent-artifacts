@@ -1,14 +1,14 @@
 //! 收 Agent 的 webhook：验签，处理，回 2xx（不回 2xx 服务器会退避重试）。
 //!
-//!     OAD_WEBHOOK_SECRET=whsec_… cargo run --example webhook
+//!     OAA_WEBHOOK_SECRET=whsec_… cargo run --example webhook
 //!
-//! 建 Agent 时 webhook 填 `http://<这台机器>:3001/oad`（本机开发时服务器要设 `OAD_WEBHOOK_ALLOW_PRIVATE=1`）。
+//! 建 Agent 时 webhook 填 `http://<这台机器>:3001/oad`（本机开发时服务器要设 `OAA_WEBHOOK_ALLOW_PRIVATE=1`）。
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 use std::sync::Arc;
 
 async fn hook(State(secret): State<Arc<String>>, headers: HeaderMap, body: Bytes) -> StatusCode {
@@ -39,8 +39,8 @@ async fn hook(State(secret): State<Arc<String>>, headers: HeaderMap, body: Bytes
 
 #[tokio::main]
 async fn main() {
-    let secret = std::env::var("OAD_WEBHOOK_SECRET")
-        .expect("设 OAD_WEBHOOK_SECRET（建 Agent 时给的 whsec_…）");
+    let secret = std::env::var("OAA_WEBHOOK_SECRET")
+        .expect("设 OAA_WEBHOOK_SECRET（建 Agent 时给的 whsec_…）");
     let app = Router::new()
         .route("/oad", post(hook))
         .with_state(Arc::new(secret));

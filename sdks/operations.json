@@ -156,8 +156,8 @@
   "skip": {
     "oidc_start": "SSO 登录：浏览器跳到身份提供方（302），不是给程序调的",
     "oidc_callback": "SSO 登录：身份提供方跳回来（302），要带着浏览器里的流程 cookie",
-    "handler": "协同编辑的 WebSocket（y-websocket 协议），只在 JS 的 @open-agent-docs/client（openPage）里有；别的语言读写正文用 pages.content",
-    "artifact_room": "房间（room 能力）的 WebSocket，只有宿主桥（@open-agent-docs/artifact-runtime 的 createHttpAdapter）用",
+    "handler": "协同编辑的 WebSocket（y-websocket 协议），只在 JS 的 @open-agent-artifacts/client（openPage）里有；别的语言读写正文用 pages.content",
+    "artifact_room": "房间（room 能力）的 WebSocket，只有宿主桥（@open-agent-artifacts/artifact-runtime 的 createHttpAdapter）用",
     "sample_artifact": "页面运行时的 sample 能力（用看页面的人的身份让服务器配置的模型写一段），只给宿主桥用"
   }
 }

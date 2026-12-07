@@ -49,9 +49,9 @@ pub struct JwtOptions {
     pub workspaces: Option<Vec<JwtWorkspace>>,
     /// 多久过期（默认 3600 秒）
     pub ttl: Duration,
-    /// `iss`（服务器设了 `OAD_JWT_ISSUER` 时要对得上）
+    /// `iss`（服务器设了 `OAA_JWT_ISSUER` 时要对得上）
     pub issuer: Option<String>,
-    /// `aud`（服务器设了 `OAD_JWT_AUDIENCE` 时要对得上）
+    /// `aud`（服务器设了 `OAA_JWT_AUDIENCE` 时要对得上）
     pub audience: Option<String>,
     /// 当成“现在”的时间（测试用；默认真的现在）
     pub now: Option<SystemTime>,
@@ -88,13 +88,13 @@ struct Claims<'a> {
     aud: Option<&'a str>,
 }
 
-/// 签一个 HS256 的 JWT，给 `OAD_AUTH=jwt OAD_JWT_SECRET=<secret>` 的服务器用（iframe 的 `#token=`、`Authorization: Bearer`）。
+/// 签一个 HS256 的 JWT，给 `OAA_AUTH=jwt OAA_JWT_SECRET=<secret>` 的服务器用（iframe 的 `#token=`、`Authorization: Bearer`）。
 ///
 /// claims：`sub`、`name`、`email`、`workspaces`、`iat`、`exp`、`iss`、`aud`（没给的不写）。只做 HS256；
 /// 要 RS256 / ES256 的用自己的 JWT 库签同样的 claims。
 ///
 /// ```
-/// use open_agent_docs::{JwtOptions, sign_jwt};
+/// use open_agent_artifacts::{JwtOptions, sign_jwt};
 /// let token = sign_jwt("jwt-secret", "u-42", &JwtOptions { name: Some("王小明".into()), ..Default::default() });
 /// assert_eq!(token.split('.').count(), 3);
 /// ```
@@ -139,7 +139,7 @@ pub struct EmbedOptions {
 /// iframe 的地址：`<base>/p/<page_id>?embed=1[&theme=][&lang=][#token=<token>]`。
 ///
 /// ```
-/// use open_agent_docs::{EmbedOptions, embed_url};
+/// use open_agent_artifacts::{EmbedOptions, embed_url};
 /// let url = embed_url("https://docs.example.com/", "p1", &EmbedOptions { theme: Some("dark".into()), ..Default::default() });
 /// assert_eq!(url, "https://docs.example.com/p/p1?embed=1&theme=dark");
 /// ```

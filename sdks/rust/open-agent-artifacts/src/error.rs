@@ -69,7 +69,7 @@ impl ApiError {
     /// 把 `details` 里的一个字段解成 `T`；没有这个字段、或者解不了时是 `None`。
     ///
     /// ```no_run
-    /// # fn f(e: &open_agent_docs::ApiError) {
+    /// # fn f(e: &open_agent_artifacts::ApiError) {
     /// let live: Option<i64> = e.detail("live_version");
     /// # }
     /// ```

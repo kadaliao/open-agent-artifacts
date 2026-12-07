@@ -99,7 +99,7 @@
     { "base_url": "http://127.0.0.1:8848/docs", "page_id": "p1", "options": { "theme": "light", "token": "t" }, "expect": "http://127.0.0.1:8848/docs/p/p1?embed=1&theme=light#token=t" }
   ],
   "jwt": {
-    "$comment": "sign_jwt 的输出要能被 OAD_AUTH=jwt OAD_JWT_SECRET=<secret> 的服务器认（场景 S9）；这里是本地能检查的部分：解开（不验签）后 claims 必须是这些（iat/exp 按 now 算）。",
+    "$comment": "sign_jwt 的输出要能被 OAA_AUTH=jwt OAA_JWT_SECRET=<secret> 的服务器认（场景 S9）；这里是本地能检查的部分：解开（不验签）后 claims 必须是这些（iat/exp 按 now 算）。",
     "secret": "jwt-secret-for-tests-0123456789abcdef",
     "now_s": 1700000000,
     "input": { "user_id": "u-42", "name": "王小明", "email": "x@example.com", "workspaces": [{ "id": "ws1", "role": "viewer" }], "ttl_s": 600, "issuer": "https://app.example.com", "audience": "oad" },

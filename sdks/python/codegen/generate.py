@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """读 docs/openapi.json 和 sdks/operations.json，生成 Python SDK 的模型和资源类。
 
-    python sdks/python/codegen/generate.py           # 写 src/open_agent_docs/_generated/
+    python sdks/python/codegen/generate.py           # 写 src/open_agent_artifacts/_generated/
     python sdks/python/codegen/generate.py --check   # 只比较：和仓库里的不一样就退出 1
 
 只用标准库，能反复跑：openapi.json 变了（加了字段、接口、事件）重新跑一遍就行，手写的运行时代码不用动。
@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parents[3]
 SPEC_PATH = ROOT / "docs" / "openapi.json"
 OPS_PATH = ROOT / "sdks" / "operations.json"
-OUT_DIR = ROOT / "sdks" / "python" / "src" / "open_agent_docs" / "_generated"
+OUT_DIR = ROOT / "sdks" / "python" / "src" / "open_agent_artifacts" / "_generated"
 
 HEADER = "# 由 codegen 生成，不要手改：python sdks/python/codegen/generate.py（来源 docs/openapi.json、sdks/operations.json）\n"
 RESOURCES_PRAGMA = "# pyright: reportPrivateUsage=false\n"

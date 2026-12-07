@@ -28,7 +28,7 @@ var TextExtensions = map[string]bool{
 	"xml": true, "yaml": true, "yml": true, "toml": true,
 }
 
-// DefaultMaxFileSize 是 PublishDir 单个文件默认的上限：100 MB，和服务器的 OAD_MAX_UPLOAD_MB 默认值一样。
+// DefaultMaxFileSize 是 PublishDir 单个文件默认的上限：100 MB，和服务器的 OAA_MAX_UPLOAD_MB 默认值一样。
 const DefaultMaxFileSize int64 = 100 << 20
 
 // FileTooLargeError：PublishDir 时有个文件太大（没发请求）。Path 是目录里的相对路径，Size、Limit 是字节。

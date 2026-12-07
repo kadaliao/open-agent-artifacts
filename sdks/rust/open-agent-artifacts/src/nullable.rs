@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// 值可以直接 `.into()`：`title: "周报".into()`。
 ///
 /// ```
-/// use open_agent_docs::{Nullable, types::PatchPage};
+/// use open_agent_artifacts::{Nullable, types::PatchPage};
 /// let p = PatchPage { icon: Nullable::Null, title: "新标题".into(), ..Default::default() };
 /// assert_eq!(serde_json::to_value(&p).unwrap(), serde_json::json!({ "icon": null, "title": "新标题" }));
 /// ```

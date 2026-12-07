@@ -1,25 +1,25 @@
 [package]
-name = "open-agent-docs"
-description = "Rust client for Open Agent Docs: docs that people and AI agents write together (REST API, SSE events, webhooks, embedding helpers)"
+name = "open-agent-artifacts"
+description = "Rust client for Open Agent Artifacts, the artifact library shared by teams and AI agents (REST API, SSE events, webhooks, embedding helpers)"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 repository.workspace = true
-homepage = "https://github.com/kadaliao/open-agent-docs"
-documentation = "https://docs.rs/open-agent-docs"
+homepage = "https://github.com/kadaliao/open-agent-artifacts"
+documentation = "https://docs.rs/open-agent-artifacts"
 readme = "../README.md"
-keywords = ["open-agent-docs", "docs", "agents", "api-client", "sdk"]
+keywords = ["open-agent-artifacts", "artifacts", "agents", "api-client", "sdk"]
 categories = ["api-bindings", "web-programming::http-client", "asynchronous"]
 
 [lib]
-name = "open_agent_docs"
+name = "open_agent_artifacts"
 
 [features]
 default = ["rustls"]
 # TLS 用 rustls（reqwest 的默认，加密库是 aws-lc-rs）；关掉 default 时自己用 http_client() 传一个配好 TLS 的 reqwest::Client
 rustls = ["reqwest/rustls"]
-# oad::start()：本机拉起一个服务器（二进制从 OAD_BINARY、缓存或 GitHub 发布页来）
+# oad::start()：本机拉起一个服务器（二进制从 OAA_BINARY、缓存或 GitHub 发布页来）
 launcher = ["dep:dirs", "dep:flate2", "dep:tar", "dep:libc", "tokio/process", "tokio/io-util", "tokio/fs", "tokio/net"]
 
 [dependencies]

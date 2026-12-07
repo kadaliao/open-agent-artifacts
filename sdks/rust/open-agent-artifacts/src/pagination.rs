@@ -30,7 +30,7 @@ pub trait Paginated: Clone + Send + Sync + Unpin + 'static {
 /// 停止条件和 JS 的 `paginate` 一样：`next_cursor` 是空的、这页没有条目、或者游标没变。出错时给出错误然后结束。
 ///
 /// ```no_run
-/// # use open_agent_docs as oad;
+/// # use open_agent_artifacts as oad;
 /// use futures_util::TryStreamExt;
 /// # async fn run(client: oad::Client, page_id: &str) -> oad::Result<()> {
 /// let mut versions = client.pages().versions().list_all(page_id).limit(50);

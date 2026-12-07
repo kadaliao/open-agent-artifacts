@@ -1,6 +1,6 @@
 // basic：建一个页面，写 Markdown，再读回来。
 //
-//	OAD_BASE_URL=http://127.0.0.1:8848 OAD_TOKEN=oad_... go run ./examples/basic
+//	OAA_BASE_URL=http://127.0.0.1:8848 OAA_TOKEN=oad_... go run ./examples/basic
 package main
 
 import (
@@ -9,14 +9,14 @@ import (
 	"log"
 	"time"
 
-	oad "github.com/kadaliao/open-agent-docs/sdks/go"
+	oad "github.com/kadaliao/open-agent-artifacts/sdks/go"
 )
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	client := oad.NewClient() // 读 OAD_BASE_URL、OAD_TOKEN
+	client := oad.NewClient() // 读 OAA_BASE_URL、OAA_TOKEN
 	ws, err := client.DefaultWorkspace(ctx)
 	if err != nil {
 		log.Fatal(err)

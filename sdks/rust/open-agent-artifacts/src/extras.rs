@@ -7,7 +7,7 @@ impl PagesApi {
     /// 建页面，再把 Markdown 写成正文（`POST /workspaces/{ws}/pages` 之后 `PUT /pages/{id}/content`）。
     ///
     /// ```no_run
-    /// # use open_agent_docs as oad;
+    /// # use open_agent_artifacts as oad;
     /// # async fn run(client: oad::Client, ws: &str) -> oad::Result<()> {
     /// use oad::types::CreatePage;
     /// let page = client

@@ -1,4 +1,4 @@
-//! 提交进仓库的 `open-agent-docs/src/generated/` 和 openapi.json、operations.json 对得上。
+//! 提交进仓库的 `open-agent-artifacts/src/generated/` 和 openapi.json、operations.json 对得上。
 #[test]
 fn generated_code_is_up_to_date() {
     let paths = codegen::Paths::default_paths();

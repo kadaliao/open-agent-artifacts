@@ -69,8 +69,8 @@ func noSleep(waits *[]time.Duration) Option {
 }
 
 func TestNewClientDefaults(t *testing.T) {
-	t.Setenv("OAD_BASE_URL", "http://env.example.com/")
-	t.Setenv("OAD_TOKEN", "oad_env")
+	t.Setenv("OAA_BASE_URL", "http://env.example.com/")
+	t.Setenv("OAA_TOKEN", "oad_env")
 	c := NewClient()
 	if c.BaseURL() != "http://env.example.com" || c.core.cfg.token != "oad_env" {
 		t.Fatalf("没读环境变量：%q %q", c.BaseURL(), c.core.cfg.token)
@@ -82,9 +82,26 @@ func TestNewClientDefaults(t *testing.T) {
 	if c.BaseURL() != "http://x" || c.core.cfg.token != "t" {
 		t.Fatal("选项没盖过环境变量")
 	}
+	t.Setenv("OAA_BASE_URL", "")
 	t.Setenv("OAD_BASE_URL", "")
 	if NewClient().BaseURL() != DefaultBaseURL {
 		t.Fatal("默认地址不对")
+	}
+}
+
+// 旧名字 OAD_BASE_URL / OAD_TOKEN 继续认；新旧都设时用新的。
+func TestNewClientOldEnvNames(t *testing.T) {
+	t.Setenv("OAA_BASE_URL", "")
+	t.Setenv("OAA_TOKEN", "")
+	t.Setenv("OAD_BASE_URL", "http://old.example.com")
+	t.Setenv("OAD_TOKEN", "oad_old")
+	if c := NewClient(); c.BaseURL() != "http://old.example.com" || c.core.cfg.token != "oad_old" {
+		t.Fatalf("没读旧名字：%q %q", c.BaseURL(), c.core.cfg.token)
+	}
+	t.Setenv("OAA_BASE_URL", "http://new.example.com")
+	t.Setenv("OAA_TOKEN", "oad_new")
+	if c := NewClient(); c.BaseURL() != "http://new.example.com" || c.core.cfg.token != "oad_new" {
+		t.Fatalf("新名字没优先：%q %q", c.BaseURL(), c.core.cfg.token)
 	}
 }
 
@@ -102,7 +119,7 @@ func TestRequestHeaders(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		"Authorization": "Bearer oad_x", "Accept-Language": "zh-CN", "X-Extra": "1",
-		"User-Agent": "open-agent-docs-go/" + Version, "Accept": "application/json",
+		"User-Agent": "open-agent-artifacts-go/" + Version, "Accept": "application/json",
 	} {
 		if got := r.Header.Get(k); got != want {
 			t.Errorf("%s = %q，应该是 %q", k, got, want)

@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// DefaultBaseURL 是没给 WithBaseURL、也没有环境变量 OAD_BASE_URL 时连的地址。
+// DefaultBaseURL 是没给 WithBaseURL、也没有环境变量 OAA_BASE_URL 时连的地址。
 const DefaultBaseURL = "http://127.0.0.1:8848"
 
 type config struct {
@@ -43,22 +43,22 @@ type config struct {
 type Option func(*config)
 
 // WithBaseURL 设服务器地址，比如 https://docs.example.com（末尾的 / 去掉，/api/v1 由 SDK 拼）。
-// 不给就读环境变量 OAD_BASE_URL，再没有就是 http://127.0.0.1:8848。
+// 不给就读环境变量 OAA_BASE_URL，再没有就是 http://127.0.0.1:8848。
 func WithBaseURL(u string) Option { return func(c *config) { c.baseURL = u } }
 
-// WithToken 设 token：Agent token（oad_…）、会话令牌或 JWT，带成 Authorization: Bearer。不给就读 OAD_TOKEN。
+// WithToken 设 token：Agent token（oad_…）、会话令牌或 JWT，带成 Authorization: Bearer。不给就读 OAA_TOKEN。
 func WithToken(t string) Option { return func(c *config) { c.token = t } }
 
-// WithHeaderSecret 设 OAD_AUTH=header 的服务器的密钥（X-OAD-Secret），配合 Client.WithUser 用。
+// WithHeaderSecret 设 OAA_AUTH=header 的服务器的密钥（X-OAD-Secret），配合 Client.WithUser 用。
 func WithHeaderSecret(s string) Option { return func(c *config) { c.headerSecret = s } }
 
-// WithJWTSecret 设 OAD_AUTH=jwt 的服务器的 HS256 共享密钥，配合 Client.WithUser 用（SDK 替用户签 JWT）。
+// WithJWTSecret 设 OAA_AUTH=jwt 的服务器的 HS256 共享密钥，配合 Client.WithUser 用（SDK 替用户签 JWT）。
 func WithJWTSecret(s string) Option { return func(c *config) { c.jwtSecret = s } }
 
-// WithJWTIssuer 设 WithUser 签的 JWT 的 iss（服务器配了 OAD_JWT_ISSUER 时要一样）。
+// WithJWTIssuer 设 WithUser 签的 JWT 的 iss（服务器配了 OAA_JWT_ISSUER 时要一样）。
 func WithJWTIssuer(iss string) Option { return func(c *config) { c.jwtIssuer = iss } }
 
-// WithJWTAudience 设 WithUser 签的 JWT 的 aud（服务器配了 OAD_JWT_AUDIENCE 时要一样）。
+// WithJWTAudience 设 WithUser 签的 JWT 的 aud（服务器配了 OAA_JWT_AUDIENCE 时要一样）。
 func WithJWTAudience(aud string) Option { return func(c *config) { c.jwtAudience = aud } }
 
 // WithJWTTTL 设 WithUser 签的 JWT 多久过期，默认 1 小时。快过期（剩不到 60 秒）时自动换新的。
@@ -102,14 +102,22 @@ type core struct {
 	ws   string
 }
 
-// NewClient 建一个客户端。没给的选项读环境变量：OAD_BASE_URL、OAD_TOKEN。
+// configEnv 读一项配置：先新名字 OAA_<name>，再旧名字 OAD_<name>（0.5.x 继续认）。
+func configEnv(name string) string {
+	if v := os.Getenv("OAA_" + name); v != "" {
+		return v
+	}
+	return os.Getenv("OAD_" + name)
+}
+
+// NewClient 建一个客户端。没给的选项读环境变量：OAA_BASE_URL、OAA_TOKEN（旧名字 OAD_* 也认）。
 //
-//	client := oad.NewClient(oad.WithBaseURL("https://docs.example.com"), oad.WithToken(os.Getenv("OAD_TOKEN")))
+//	client := oad.NewClient(oad.WithBaseURL("https://docs.example.com"), oad.WithToken(os.Getenv("OAA_TOKEN")))
 //	pages, err := client.Pages.List(ctx, ws)
 func NewClient(opts ...Option) *Client {
 	cfg := &config{
-		baseURL:     os.Getenv("OAD_BASE_URL"),
-		token:       os.Getenv("OAD_TOKEN"),
+		baseURL:     configEnv("BASE_URL"),
+		token:       configEnv("TOKEN"),
 		jwtTTL:      time.Hour,
 		timeout:     60 * time.Second,
 		maxRetries:  2,
@@ -243,7 +251,7 @@ func (c *core) url(r *request) string {
 	return u
 }
 
-func (c *core) userAgent() string { return "open-agent-docs-go/" + Version }
+func (c *core) userAgent() string { return "open-agent-artifacts-go/" + Version }
 
 // 每个请求都带的头。
 func (c *core) setHeaders(h *http.Request, r *request, accept string) error {

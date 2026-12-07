@@ -4,7 +4,7 @@
 //! 带 `Last-Event-ID` 接着收。401、403、404 不重连：给出错误然后结束。drop 掉就断开。
 //!
 //! ```no_run
-//! # use open_agent_docs as oad;
+//! # use open_agent_artifacts as oad;
 //! use futures_util::TryStreamExt;
 //! use oad::types::WorkspaceEvent;
 //!

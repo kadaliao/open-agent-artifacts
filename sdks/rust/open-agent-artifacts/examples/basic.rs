@@ -1,9 +1,9 @@
 //! 最基本的用法：建页面、写 Markdown、读回来、翻版本、收事件。
 //!
-//!     OAD_BASE_URL=http://127.0.0.1:8848 OAD_TOKEN=oad_… cargo run --example basic
+//!     OAA_BASE_URL=http://127.0.0.1:8848 OAA_TOKEN=oad_… cargo run --example basic
 use futures_util::{StreamExt, TryStreamExt};
 use oad::types::{CreatePage, PatchPage, SaveBody, WorkspaceEvent};
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 use std::time::Duration;
 
 #[tokio::main]

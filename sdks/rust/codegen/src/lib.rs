@@ -1,5 +1,5 @@
 //! 生成器：读 `docs/openapi.json`（接口、模型）和 `sdks/operations.json`（每个接口在 SDK 里叫什么），
-//! 写 `open-agent-docs/src/generated/` 下的三个文件：
+//! 写 `open-agent-artifacts/src/generated/` 下的三个文件：
 //!
 //! - `types.rs`：模型（`oad::types::*`）和工作区事件的枚举；
 //! - `resources.rs`：`client.pages().versions().list(id)` 这样的资源访问器，每个接口一个请求构造器；
@@ -29,7 +29,7 @@ impl Paths {
         Paths {
             openapi: here.join("../../../docs/openapi.json"),
             operations: here.join("../../operations.json"),
-            out_dir: here.join("../open-agent-docs/src/generated"),
+            out_dir: here.join("../open-agent-artifacts/src/generated"),
         }
     }
 }

@@ -12,18 +12,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::OnceCell;
 
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8848";
-const USER_AGENT: &str = concat!("open-agent-docs-rust/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("open-agent-artifacts-rust/", env!("CARGO_PKG_VERSION"));
 
-/// Open Agent Docs 的客户端。克隆很便宜（共享连接池和配置），可以随便传给别的任务。
+/// Open Agent Artifacts 的客户端。克隆很便宜（共享连接池和配置），可以随便传给别的任务。
 ///
 /// ```no_run
-/// # use open_agent_docs as oad;
+/// # use open_agent_artifacts as oad;
 /// # fn run() -> oad::Result<()> {
 /// let client = oad::Client::builder()
 ///     .base_url("https://docs.example.com")
 ///     .token("oad_…")
 ///     .build()?;
-/// // 或者读环境变量 OAD_BASE_URL、OAD_TOKEN
+/// // 或者读环境变量 OAA_BASE_URL、OAA_TOKEN
 /// let client = oad::Client::from_env()?;
 /// # let _ = client;
 /// # Ok(())
@@ -63,7 +63,7 @@ struct Acting {
 /// [`Client::with_user`] 代表的用户。
 ///
 /// ```
-/// # use open_agent_docs as oad;
+/// # use open_agent_artifacts as oad;
 /// let u = oad::User::new("u-42").name("王小明").email("x@example.com");
 /// # let _ = u;
 /// ```
@@ -125,8 +125,8 @@ impl fmt::Debug for Client {
     }
 }
 
-/// [`Client`] 的配置。没设的项按契约的默认值：地址读 `OAD_BASE_URL`（没有就 `http://127.0.0.1:8848`），
-/// token 读 `OAD_TOKEN`，超时 60 秒，最多重试 2 次。
+/// [`Client`] 的配置。没设的项按契约的默认值：地址读 `OAA_BASE_URL`（没有就 `http://127.0.0.1:8848`），
+/// token 读 `OAA_TOKEN`（旧名字 `OAD_*` 也认），超时 60 秒，最多重试 2 次。
 #[derive(Clone)]
 #[must_use]
 pub struct ClientBuilder {
@@ -188,13 +188,13 @@ impl ClientBuilder {
         self
     }
 
-    /// `OAD_AUTH=header` 的服务器的 `OAD_HEADER_SECRET`：配合 [`Client::with_user`] 用
+    /// `OAA_AUTH=header` 的服务器的 `OAA_HEADER_SECRET`：配合 [`Client::with_user`] 用
     pub fn header_secret(mut self, secret: impl Into<String>) -> Self {
         self.header_secret = Some(secret.into());
         self
     }
 
-    /// `OAD_AUTH=jwt` 的服务器的 `OAD_JWT_SECRET`（HS256）：配合 [`Client::with_user`] 用
+    /// `OAA_AUTH=jwt` 的服务器的 `OAA_JWT_SECRET`（HS256）：配合 [`Client::with_user`] 用
     pub fn jwt_secret(mut self, secret: impl Into<String>) -> Self {
         self.jwt_secret = Some(secret.into());
         self
@@ -255,10 +255,17 @@ impl ClientBuilder {
     }
 
     pub fn build(self) -> Result<Client> {
-        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        // 先新名字 OAA_<k>，再旧名字 OAD_<k>（0.5.x 继续认）
+        let env = |k: &str| {
+            ["OAA_", "OAD_"].iter().find_map(|p| {
+                std::env::var(format!("{p}{k}"))
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            })
+        };
         let base = self
             .base_url
-            .or_else(|| env("OAD_BASE_URL"))
+            .or_else(|| env("BASE_URL"))
             .unwrap_or_else(|| DEFAULT_BASE_URL.into());
         let base = base.trim().trim_end_matches('/').to_string();
         let base = base.strip_suffix("/api/v1").unwrap_or(&base).to_string();
@@ -286,7 +293,7 @@ impl ClientBuilder {
             inner: Arc::new(Inner {
                 http,
                 base_url: base,
-                token: self.token.or_else(|| env("OAD_TOKEN")),
+                token: self.token.or_else(|| env("TOKEN")),
                 header_secret: self.header_secret,
                 jwt_secret: self.jwt_secret,
                 jwt_issuer: self.jwt_issuer,
@@ -395,7 +402,7 @@ impl Client {
         ClientBuilder::default()
     }
 
-    /// 按环境变量建：`OAD_BASE_URL`（默认 `http://127.0.0.1:8848`）、`OAD_TOKEN`
+    /// 按环境变量建：`OAA_BASE_URL`（默认 `http://127.0.0.1:8848`）、`OAA_TOKEN`
     pub fn from_env() -> Result<Client> {
         ClientBuilder::default().build()
     }

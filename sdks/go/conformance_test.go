@@ -1,8 +1,8 @@
 package oad
 
-// 统一测试的场景 S1–S19（docs/sdk-contract.md §14）。要服务器二进制：设 OAD_BINARY，没设就跳过（S10、S11、S14 不用二进制，照常跑）。
+// 统一测试的场景 S1–S19（docs/sdk-contract.md §14）。要服务器二进制：设 OAA_BINARY，没设就跳过（S10、S11、S14 不用二进制，照常跑）。
 //
-//	OAD_BINARY=/path/to/open-agent-docs go test ./... -run Conformance
+//	OAA_BINARY=/path/to/open-agent-artifacts go test ./... -run Conformance
 
 import (
 	"bytes"
@@ -26,8 +26,8 @@ const confSecret = "conformance-header-secret"
 // startServer 起一个服务器（自己的临时数据目录），测试结束时关掉。
 func startServer(t *testing.T, opts StartOptions) *Server {
 	t.Helper()
-	if opts.Binary == "" && getenv("OAD_BINARY") == "" {
-		t.Skip("没设 OAD_BINARY，跳过要服务器的场景")
+	if opts.Binary == "" && configEnv("BINARY") == "" {
+		t.Skip("没设 OAA_BINARY，跳过要服务器的场景")
 	}
 	if opts.DataDir == "" {
 		opts.DataDir = t.TempDir()

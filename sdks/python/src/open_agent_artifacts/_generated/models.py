@@ -498,14 +498,14 @@ class AuditRow(BaseModel):
 class AuthConfigBody(BaseModel):
     """登录方式和站点设置。"""
     allowed_origins: Optional[List[str]] = None
-    """允许跨源嵌入的宿主（`OAD_ALLOWED_ORIGINS`，加上 `OAD_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
+    """允许跨源嵌入的宿主（`OAA_ALLOWED_ORIGINS`，加上 `OAA_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
     iframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段
     """
     mode: AuthMode
     """登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）"""
     needs_admin: Optional[bool] = None
     """账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-    （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+    （`open-agent-artifacts user add`，或设 `OAA_ADMIN_EMAIL` / `OAA_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
     是所有者）。旧版服务器没有这个字段
     """
     oidc: Optional[OidcInfo] = None
@@ -602,7 +602,7 @@ class Content(BaseModel):
     doc: Optional[DocNode] = None
     html: Optional[str] = None
     """只读 HTML（`?format=html`）：外面包 `<div class="oad-content">`，配 `/embed/content.css` 显示。
-    只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAD_PUBLIC_URL` 时文件、页面链接是完整地址。
+    只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAA_PUBLIC_URL` 时文件、页面链接是完整地址。
     调用者看得到的图片、文件地址带签名（`?exp=&sig=`），不登录也打得开，过期时间见 `assets_expire_at`
     """
     markdown: Optional[str] = None
@@ -873,7 +873,7 @@ class ErrorInfo(BaseModel):
 class Features(BaseModel):
     """服务器这边配没配的功能。"""
     sample: bool
-    """配了模型（`OAD_LLM_*`），`sample` 能用"""
+    """配了模型（`OAA_LLM_*`），`sample` 能用"""
 
 
 class FileInput(BaseModel):
@@ -1173,9 +1173,9 @@ class NotePage(BaseModel):
 class OidcInfo(BaseModel):
     """登录页的 SSO 按钮。"""
     label: str
-    """按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`）"""
+    """按钮上的字（`OAA_OIDC_LABEL`，默认 `SSO`）"""
     only: bool
-    """登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进"""
+    """登录页只显示 SSO（`OAA_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进"""
 
 
 class Page(BaseModel):
@@ -1612,7 +1612,7 @@ class SignFileUrls(BaseModel):
 class SignedFileUrls(BaseModel):
     """签好的地址。"""
     expires_at: int
-    """签名什么时候过期（毫秒时间戳）。有效期是 `OAD_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）"""
+    """签名什么时候过期（毫秒时间戳）。有效期是 `OAA_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）"""
     urls: List[Optional[str]]
     """和请求的 `urls` 一一对应：原来的地址加上 `exp`、`sig`（只给 id 的是 `/api/v1/files/<id>?exp=…&sig=…`）；
     不是本站的文件、不存在、调用者看不到的是 null
@@ -1622,7 +1622,7 @@ class SignedFileUrls(BaseModel):
 class SignupBody(BaseModel):
     email: str
     invite: Optional[str] = None
-    """邀请的 token（OAD_SIGNUP=invite 时必须有），注册完直接加入那个工作区"""
+    """邀请的 token（OAA_SIGNUP=invite 时必须有），注册完直接加入那个工作区"""
     name: Optional[str] = None
     """显示的名字；不给就用邮箱 @ 前面那段"""
     password: str
@@ -1910,11 +1910,11 @@ class WsPatch(BaseModel):
 class WsSettingsBody(BaseModel):
     """工作区的设置。"""
     content_csp_default: List[str]
-    """服务器的默认（`OAD_CONTENT_CSP_SOURCES`）"""
+    """服务器的默认（`OAA_CONTENT_CSP_SOURCES`）"""
     content_csp_sources: Optional[List[str]] = None
     """作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`）"""
     sample: SampleView
-    """`sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set`"""
+    """`sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAA_LLM_*`）；key 读不出来，只给 `api_key_set`"""
     types_install: TypesInstall
     """谁能装、卸类型"""
 

@@ -1,7 +1,7 @@
-"""Open Agent Docs 的 Python SDK。
+"""Open Agent Artifacts 的 Python SDK。
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 client = oad.Client(base_url="http://127.0.0.1:8848", token="oad_…")
 ws = client.default_workspace()
@@ -14,7 +14,7 @@ page = client.pages.create(ws, title="周报", markdown="# 本周\\n\\n正文")
 - verify_webhook、sign_jwt、embed_url：webhook 验签、签 JWT、嵌入地址
 - start：本地起服务器
 - publish_dir：把一个目录发布成作品（CI 用）
-- 模型（Page、Content……）都在这里，也在 open_agent_docs.types
+- 模型（Page、Content……）都在这里，也在 open_agent_artifacts.types
 """
 from ._base_client import SyncAPIClient, AsyncAPIClient
 from ._client import AsyncClient, Client

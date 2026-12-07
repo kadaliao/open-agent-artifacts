@@ -37,7 +37,7 @@ pub const TEXT_EXTENSIONS: &[&str] = &[
     "toml",
 ];
 
-/// 单个文件默认最多多大（字节）：100 MB，和服务器的 `OAD_MAX_UPLOAD_MB` 默认值一样。
+/// 单个文件默认最多多大（字节）：100 MB，和服务器的 `OAA_MAX_UPLOAD_MB` 默认值一样。
 pub const DEFAULT_MAX_FILE_SIZE: u64 = 100 * 1024 * 1024;
 
 /// [`Client::publish_dir`] 的选项，都可以不给。
@@ -186,7 +186,7 @@ impl Client {
     /// 把目录 `dir` 发布成作品：不给 `artifact_id` 新建，给了带 `base_version` 发新版本。返回发布后的作品。
     ///
     /// ```no_run
-    /// # use open_agent_docs as oad;
+    /// # use open_agent_artifacts as oad;
     /// # async fn run(client: oad::Client) -> oad::Result<()> {
     /// use oad::PublishDirOptions;
     /// let art = client.publish_dir("dist", PublishDirOptions::new().title("周报")).await?;

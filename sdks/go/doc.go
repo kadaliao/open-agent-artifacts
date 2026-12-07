@@ -1,4 +1,4 @@
-// Package oad is the Go client for Open Agent Docs: a document server that people and AI agents write in together (HTTP API under /api/v1).
+// Package oad is the Go client for Open Agent Artifacts: a document server that people and AI agents write in together (HTTP API under /api/v1).
 //
 // Standard library only. Endpoints and models are generated from docs/openapi.json (zz_generated_*.go) and named after sdks/operations.json:
 // the dotted path pages.versions.list is client.Pages.Versions.List(ctx, …) here.
@@ -7,9 +7,9 @@
 //
 //	client := oad.NewClient(
 //		oad.WithBaseURL("https://docs.example.com"),
-//		oad.WithToken(os.Getenv("OAD_TOKEN")), // an agent token, a session token or a JWT
+//		oad.WithToken(os.Getenv("OAA_TOKEN")), // an agent token, a session token or a JWT
 //	)
-//	// oad.NewClient() reads the environment variables OAD_BASE_URL and OAD_TOKEN
+//	// oad.NewClient() reads the environment variables OAA_BASE_URL and OAA_TOKEN
 //
 // # Call endpoints
 //
@@ -42,7 +42,7 @@
 //
 // # Host backends
 //
-// WithUser calls on behalf of a user logged in to your own system (server with OAD_AUTH=header or jwt); SignJWT and EmbedURL build the iframe URL;
+// WithUser calls on behalf of a user logged in to your own system (server with OAA_AUTH=header or jwt); SignJWT and EmbedURL build the iframe URL;
 // VerifyWebhook and WebhookHandler receive an agent's webhooks; Start runs a server on this machine (for development and tests).
 package oad
 

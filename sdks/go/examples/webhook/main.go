@@ -1,6 +1,6 @@
 // webhook：收 Agent 的 webhook（有人在评论里 @ 这个 Agent 时服务器 POST 过来），验签后回一条评论。
 //
-//	OAD_WEBHOOK_SECRET=whsec_... OAD_TOKEN=oad_... go run ./examples/webhook
+//	OAA_WEBHOOK_SECRET=whsec_... OAA_TOKEN=oad_... go run ./examples/webhook
 //
 // 建 Agent 时把 webhook 设成 http://<这台机器>:8080/oad/webhook。
 package main
@@ -11,15 +11,15 @@ import (
 	"net/http"
 	"os"
 
-	oad "github.com/kadaliao/open-agent-docs/sdks/go"
+	oad "github.com/kadaliao/open-agent-artifacts/sdks/go"
 )
 
 func main() {
-	secret := os.Getenv("OAD_WEBHOOK_SECRET")
+	secret := os.Getenv("OAA_WEBHOOK_SECRET")
 	if secret == "" {
-		log.Fatal("要设 OAD_WEBHOOK_SECRET（建 Agent 时给的 webhook 密钥）")
+		log.Fatal("要设 OAA_WEBHOOK_SECRET（建 Agent 时给的 webhook 密钥）")
 	}
-	agent := oad.NewClient() // OAD_BASE_URL、OAD_TOKEN（Agent 的 token）
+	agent := oad.NewClient() // OAA_BASE_URL、OAA_TOKEN（Agent 的 token）
 
 	http.Handle("/oad/webhook", oad.WebhookHandler(secret, func(ctx context.Context, n *oad.AgentNotification) error {
 		log.Printf("通知 %d：%s 在《%s》里说：%s", n.ID, n.Comment.Value().ID, n.Page.Title, n.Comment.Value().Body)

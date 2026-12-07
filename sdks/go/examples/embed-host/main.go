@@ -1,13 +1,13 @@
-// embed-host：宿主网站把 Open Agent Docs 的页面嵌进自己的页面。
+// embed-host：宿主网站把 Open Agent Artifacts 的页面嵌进自己的页面。
 //
 // 宿主自己做登录（这里用一个假的 cookie 登录代替）；登录后后端签一个 JWT，返回 iframe 地址（token 放在 # 后面）。
-// Open Agent Docs 服务器这样起：
+// Open Agent Artifacts 服务器这样起：
 //
-//	OAD_AUTH=jwt OAD_JWT_SECRET=<同一个密钥> OAD_ALLOWED_ORIGINS=http://127.0.0.1:8080 open-agent-docs serve
+//	OAA_AUTH=jwt OAA_JWT_SECRET=<同一个密钥> OAA_ALLOWED_ORIGINS=http://127.0.0.1:8080 open-agent-artifacts serve
 //
 // 然后：
 //
-//	OAD_BASE_URL=http://127.0.0.1:8848 OAD_JWT_SECRET=<同一个密钥> go run ./examples/embed-host
+//	OAA_BASE_URL=http://127.0.0.1:8848 OAA_JWT_SECRET=<同一个密钥> go run ./examples/embed-host
 //	打开 http://127.0.0.1:8080/login?user=u-42&name=王小明
 package main
 
@@ -21,7 +21,7 @@ import (
 	"os"
 	"time"
 
-	oad "github.com/kadaliao/open-agent-docs/sdks/go"
+	oad "github.com/kadaliao/open-agent-artifacts/sdks/go"
 )
 
 var page = template.Must(template.New("p").Parse(`<!doctype html>
@@ -41,10 +41,10 @@ addEventListener('message', async (e) => {
 </script>`))
 
 func main() {
-	base := os.Getenv("OAD_BASE_URL")
-	secret := os.Getenv("OAD_JWT_SECRET")
+	base := os.Getenv("OAA_BASE_URL")
+	secret := os.Getenv("OAA_JWT_SECRET")
 	if base == "" || secret == "" {
-		log.Fatal("要设 OAD_BASE_URL 和 OAD_JWT_SECRET")
+		log.Fatal("要设 OAA_BASE_URL 和 OAA_JWT_SECRET")
 	}
 	admin := oad.NewClient(oad.WithBaseURL(base), oad.WithJWTSecret(secret))
 

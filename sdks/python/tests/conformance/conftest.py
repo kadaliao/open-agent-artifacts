@@ -1,6 +1,6 @@
-"""场景测试（docs/sdk-contract.md §14）：要真的服务器二进制，OAD_BINARY 指过去；没设就跳过（S14 用本地假服务器，照常跑）。
+"""场景测试（docs/sdk-contract.md §14）：要真的服务器二进制，OAA_BINARY 指过去；没设就跳过（S14 用本地假服务器，照常跑）。
 
-    OAD_BINARY=target/debug/open-agent-docs .venv/bin/python -m pytest tests/conformance
+    OAA_BINARY=target/debug/open-agent-artifacts .venv/bin/python -m pytest tests/conformance
 """
 from __future__ import annotations
 
@@ -10,16 +10,16 @@ from typing import Iterator
 
 import pytest
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 SECRET = "conformance-header-secret"
 
 
 @pytest.fixture
 def need_binary() -> str:
-    b = os.environ.get("OAD_BINARY")
+    b = os.environ.get("OAA_BINARY") or os.environ.get("OAD_BINARY")
     if not b:
-        pytest.skip("没设 OAD_BINARY（服务器二进制的路径），场景测试跳过")
+        pytest.skip("没设 OAA_BINARY（服务器二进制的路径），场景测试跳过")
     return b
 
 

@@ -54,7 +54,7 @@ RETRY_AFTER_MAX = 60.0
 BACKOFF_INITIAL = 0.5
 BACKOFF_MAX = 8.0
 JWT_REFRESH_BEFORE = 60
-USER_AGENT = f"open-agent-docs-python/{__version__}"
+USER_AGENT = f"open-agent-artifacts-python/{__version__}"
 
 Headers = Mapping[str, str]
 Query = Mapping[str, object]
@@ -184,9 +184,9 @@ class _BaseClient:
         locale: Optional[str] = None,
         headers: Optional[Mapping[str, str]] = None,
     ) -> None:
-        url = base_url or os.environ.get("OAD_BASE_URL") or DEFAULT_BASE_URL
+        url = base_url or os.environ.get("OAA_BASE_URL") or os.environ.get("OAD_BASE_URL") or DEFAULT_BASE_URL
         self.base_url = url.rstrip("/")
-        self.token = token if token is not None else (os.environ.get("OAD_TOKEN") or None)
+        self.token = token if token is not None else (os.environ.get("OAA_TOKEN") or os.environ.get("OAD_TOKEN") or None)
         self._header_secret = header_secret
         self._jwt_secret = jwt_secret
         self._jwt_issuer = jwt_issuer
@@ -228,7 +228,7 @@ class _BaseClient:
             return "header"
         if self._jwt_secret:
             return "jwt"
-        raise ConfigurationError("with_user 要先配 header_secret（OAD_AUTH=header）或 jwt_secret（OAD_AUTH=jwt）")
+        raise ConfigurationError("with_user 要先配 header_secret（OAA_AUTH=header）或 jwt_secret（OAA_AUTH=jwt）")
 
     def with_user(
         self: _C,

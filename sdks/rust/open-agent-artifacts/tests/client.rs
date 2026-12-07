@@ -11,7 +11,7 @@ use common::{Counter, client, me_json, serve};
 use futures_util::TryStreamExt;
 use oad::Nullable;
 use oad::types::PatchPage;
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -441,7 +441,7 @@ async fn request_headers() {
     let hs = seen.0.lock().unwrap().clone();
     assert_eq!(
         h(&hs[0], "user-agent").unwrap(),
-        format!("open-agent-docs-rust/{}", oad::VERSION)
+        format!("open-agent-artifacts-rust/{}", oad::VERSION)
     );
     assert_eq!(h(&hs[0], "accept-language").as_deref(), Some("zh-CN"));
     assert_eq!(h(&hs[0], "x-trace").as_deref(), Some("abc"));

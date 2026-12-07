@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List
 
 import httpx
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 ROOT = Path(__file__).resolve().parents[3]
 VECTORS = json.loads((ROOT / "sdks" / "conformance" / "vectors.json").read_text(encoding="utf-8"))

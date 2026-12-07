@@ -9,7 +9,7 @@ from typing import Any, Dict
 import httpx
 import pytest
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 from oad_test_helpers import body, make_async_client, make_client
 
 PAGE = {"id": "p1", "workspace_id": "w1", "position": "a", "title": "周报", "created_at": 1, "updated_at": 2}
@@ -27,12 +27,24 @@ def test_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert c.base_url == "http://127.0.0.1:8848"
     assert c.token is None
     assert c.timeout == 60 and c.max_retries == 2
-    monkeypatch.setenv("OAD_BASE_URL", "https://docs.example.com/")
-    monkeypatch.setenv("OAD_TOKEN", "oad_env")
+    monkeypatch.setenv("OAA_BASE_URL", "https://docs.example.com/")
+    monkeypatch.setenv("OAA_TOKEN", "oad_env")
     c = oad.Client()
     assert c.base_url == "https://docs.example.com"
     assert c.token == "oad_env"
     assert oad.Client(token="oad_arg").token == "oad_arg"
+
+
+def test_old_env_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 旧名字 OAD_BASE_URL / OAD_TOKEN 继续认；新旧都设时用新的
+    monkeypatch.setenv("OAD_BASE_URL", "https://old.example.com")
+    monkeypatch.setenv("OAD_TOKEN", "oad_old")
+    c = oad.Client()
+    assert (c.base_url, c.token) == ("https://old.example.com", "oad_old")
+    monkeypatch.setenv("OAA_BASE_URL", "https://new.example.com")
+    monkeypatch.setenv("OAA_TOKEN", "oad_new")
+    c = oad.Client()
+    assert (c.base_url, c.token) == ("https://new.example.com", "oad_new")
 
 
 def test_headers_on_every_request() -> None:
@@ -42,7 +54,7 @@ def test_headers_on_every_request() -> None:
     req = rec.requests[0]
     assert str(req.url) == "http://oad.test/api/v1/pages/p%201%2Fx"
     assert req.headers["authorization"] == "Bearer oad_t"
-    assert req.headers["user-agent"] == f"open-agent-docs-python/{oad.__version__}"
+    assert req.headers["user-agent"] == f"open-agent-artifacts-python/{oad.__version__}"
     assert req.headers["accept-language"] == "zh-CN"
     assert req.headers["x-trace"] == "1"
 
@@ -272,7 +284,7 @@ def test_s14_retry_after_then_ok(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_retry_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps: list = []
-    import open_agent_docs._base_client as bc
+    import open_agent_artifacts._base_client as bc
 
     monkeypatch.setattr(bc.time, "sleep", lambda s: sleeps.append(s))
     # GET 遇到 503：重试到 max_retries
@@ -300,7 +312,7 @@ def test_retry_rules(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_retry_after_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
-    import open_agent_docs._base_client as bc
+    import open_agent_artifacts._base_client as bc
 
     sleeps: list = []
     monkeypatch.setattr(bc.time, "sleep", lambda s: sleeps.append(s))
@@ -382,7 +394,7 @@ def _claims(tok: str) -> Dict[str, Any]:
 
 
 def test_with_user_jwt_mode_caches(monkeypatch: pytest.MonkeyPatch) -> None:
-    import open_agent_docs._base_client as bc
+    import open_agent_artifacts._base_client as bc
 
     now = [1_700_000_000.0]
     monkeypatch.setattr(bc.time, "time", lambda: now[0])

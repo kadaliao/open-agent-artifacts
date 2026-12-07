@@ -1,8 +1,8 @@
-//! 本地启动（契约 §11，feature `launcher`）：在本机拉起一个 `open-agent-docs serve` 子进程。
+//! 本地启动（契约 §11，feature `launcher`）：在本机拉起一个 `open-agent-artifacts serve` 子进程。
 //!
-//! 二进制从哪来，按顺序：[`StartOptions::binary`] → 环境变量 `OAD_BINARY` → 缓存 → 下载
-//! （GitHub 发布页的 `open-agent-docs-v<版本>-<target>.tar.gz`，用同一个 release 的 `SHA256SUMS` 验，
-//! 解到 `<用户缓存目录>/open-agent-docs/v<版本>/`）。
+//! 二进制从哪来，按顺序：[`StartOptions::binary`] → 环境变量 `OAA_BINARY`（旧名字 `OAD_BINARY` 也认）→ 缓存 → 下载
+//! （GitHub 发布页的 `open-agent-artifacts-v<版本>-<target>.tar.gz`，用同一个 release 的 `SHA256SUMS` 验，
+//! 解到 `<用户缓存目录>/open-agent-artifacts/v<版本>/`）。
 use crate::error::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
@@ -13,15 +13,15 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-const RELEASES: &str = "https://github.com/kadaliao/open-agent-docs/releases/download";
+const RELEASES: &str = "https://github.com/kadaliao/open-agent-artifacts/releases/download";
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// [`start`] 的参数。除了 `binary`、`port`，别的都转成环境变量 `OAD_<KEY 大写>`（`data_dir` → `OAD_DATA_DIR`），
+/// [`start`] 的参数。除了 `binary`、`port`，别的都转成环境变量 `OAA_<KEY 大写>`（`data_dir` → `OAA_DATA_DIR`），
 /// 和命令行一致。
 ///
 /// ```no_run
-/// # use open_agent_docs as oad;
+/// # use open_agent_artifacts as oad;
 /// # async fn run() -> oad::Result<()> {
 /// let server = oad::start(
 ///     oad::StartOptions::new()
@@ -62,36 +62,35 @@ impl StartOptions {
         self
     }
 
-    /// 数据目录（`OAD_DATA_DIR`）
+    /// 数据目录（`OAA_DATA_DIR`）
     pub fn data_dir(self, dir: impl AsRef<Path>) -> Self {
         let d = dir.as_ref().to_string_lossy().into_owned();
         self.set("data_dir", d)
     }
 
-    /// 登录方式（`OAD_AUTH`）：`local` / `header` / `jwt` / `none`
+    /// 登录方式（`OAA_AUTH`）：`local` / `header` / `jwt` / `none`
     pub fn auth(self, mode: impl Into<String>) -> Self {
         self.set("auth", mode)
     }
 
-    /// `OAD_HEADER_SECRET`
+    /// `OAA_HEADER_SECRET`
     pub fn header_secret(self, secret: impl Into<String>) -> Self {
         self.set("header_secret", secret)
     }
 
-    /// `OAD_JWT_SECRET`
+    /// `OAA_JWT_SECRET`
     pub fn jwt_secret(self, secret: impl Into<String>) -> Self {
         self.set("jwt_secret", secret)
     }
 
-    /// 任意一项：`set("rate_limit", "0")` → `OAD_RATE_LIMIT=0`
+    /// 任意一项：`set("rate_limit", "0")` → `OAA_RATE_LIMIT=0`
     pub fn set(mut self, key: impl AsRef<str>, value: impl Into<String>) -> Self {
-        let k = format!(
-            "OAD_{}",
-            key.as_ref()
-                .trim_start_matches("OAD_")
-                .trim_start_matches("oad_")
-                .to_uppercase()
-        );
+        let k = key.as_ref().to_uppercase();
+        let k = k
+            .strip_prefix("OAA_")
+            .or_else(|| k.strip_prefix("OAD_"))
+            .unwrap_or(&k);
+        let k = format!("OAA_{k}");
         self.env.retain(|(old, _)| *old != k);
         self.env.push((k, value.into()));
         self
@@ -165,14 +164,17 @@ pub async fn start(opts: StartOptions) -> Result<Server> {
     };
     let mut cmd = Command::new(&binary);
     cmd.arg("serve")
-        .env("OAD_PORT", port.to_string())
-        .env("OAD_HOST", "127.0.0.1")
+        .env("OAA_PORT", port.to_string())
+        .env("OAA_HOST", "127.0.0.1")
+        // 外面环境里的旧名字别和上面两个打架（服务器会用新的，但会打警告）
+        .env_remove("OAD_PORT")
+        .env_remove("OAD_HOST")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(false);
     for (k, v) in &opts.env {
-        if k != "OAD_PORT" {
+        if k != "OAA_PORT" {
             cmd.env(k, v);
         }
     }
@@ -262,7 +264,7 @@ fn target() -> Result<&'static str> {
         ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
         (os, arch) => {
             return Err(Error::Launch(format!(
-                "没有 {os}/{arch} 的预编译二进制：用 Docker（ghcr.io/kadaliao/open-agent-docs），或者自己编好用 OAD_BINARY 指过去"
+                "没有 {os}/{arch} 的预编译二进制：用 Docker（ghcr.io/kadaliao/open-agent-artifacts），或者自己编好用 OAA_BINARY 指过去"
             )));
         }
     };
@@ -270,19 +272,22 @@ fn target() -> Result<&'static str> {
 }
 
 const EXE: &str = if cfg!(windows) {
-    "open-agent-docs.exe"
+    "open-agent-artifacts.exe"
 } else {
-    "open-agent-docs"
+    "open-agent-artifacts"
 };
 
 async fn find_binary() -> Result<PathBuf> {
-    if let Some(b) = std::env::var_os("OAD_BINARY").filter(|v| !v.is_empty()) {
+    if let Some(b) = ["OAA_BINARY", "OAD_BINARY"]
+        .iter()
+        .find_map(|k| std::env::var_os(k).filter(|v| !v.is_empty()))
+    {
         return Ok(PathBuf::from(b));
     }
     let version = crate::VERSION;
     let dir = dirs::cache_dir()
-        .ok_or_else(|| Error::Launch("找不到用户缓存目录；用 OAD_BINARY 指定二进制".into()))?
-        .join("open-agent-docs")
+        .ok_or_else(|| Error::Launch("找不到用户缓存目录；用 OAA_BINARY 指定二进制".into()))?
+        .join("open-agent-artifacts")
         .join(format!("v{version}"));
     let bin = dir.join(EXE);
     if bin.is_file() {
@@ -294,10 +299,13 @@ async fn find_binary() -> Result<PathBuf> {
 
 async fn download(version: &str, dir: &Path, bin: &Path) -> Result<()> {
     let target = target()?;
-    let name = format!("open-agent-docs-v{version}-{target}.tar.gz");
+    let name = format!("open-agent-artifacts-v{version}-{target}.tar.gz");
     let base = format!("{RELEASES}/v{version}");
     let http = reqwest::Client::builder()
-        .user_agent(concat!("open-agent-docs-rust/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!(
+            "open-agent-artifacts-rust/",
+            env!("CARGO_PKG_VERSION")
+        ))
         .build()
         .map_err(|e| Error::Launch(e.to_string()))?;
     let get = |url: String| {
@@ -343,7 +351,7 @@ async fn download(version: &str, dir: &Path, bin: &Path) -> Result<()> {
         .map_err(|e| Error::Launch(e.to_string()))?
 }
 
-/// 从 tar.gz 里取出 `open-agent-docs`，先写临时文件再改名（几个进程同时下载也不会读到半个文件）。
+/// 从 tar.gz 里取出 `open-agent-artifacts`，先写临时文件再改名（几个进程同时下载也不会读到半个文件）。
 fn extract(tgz: &[u8], dir: &Path, bin: &Path) -> Result<()> {
     let io = |e: std::io::Error| Error::Launch(format!("解压失败：{e}"));
     std::fs::create_dir_all(dir).map_err(io)?;

@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 import httpx
 import pytest
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 from oad_test_helpers import make_async_client, make_client
 
 

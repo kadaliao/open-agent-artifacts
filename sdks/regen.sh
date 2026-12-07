@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 if [ "${1:-}" = "--check" ]; then
   cargo test -q -p oad-server --test openapi
   node sdks/check-operations.mjs
-  pnpm --filter @open-agent-docs/client exec node scripts/gen-types.mjs --check
+  pnpm --filter @open-agent-artifacts/client exec node scripts/gen-types.mjs --check
   (cd sdks/python && python3 codegen/generate.py --check)
   (cd sdks/go && go test -count=1 -run TestGeneratedUpToDate ./...)
   (cd sdks/rust && cargo run -q -p codegen -- --check)
@@ -20,7 +20,7 @@ fi
 
 OAD_WRITE_OPENAPI=1 cargo test -q -p oad-server --test openapi
 node sdks/check-operations.mjs
-pnpm --filter @open-agent-docs/client gen:types
+pnpm --filter @open-agent-artifacts/client gen:types
 (cd sdks/python && python3 codegen/generate.py)
 (cd sdks/go && go generate ./...)
 (cd sdks/rust && cargo run -q -p codegen)

@@ -708,7 +708,7 @@ func (g *gen) resources(ops []*op) ([]byte, error) {
 	var b bytes.Buffer
 
 	// Client
-	b.WriteString("// Client 是 Open Agent Docs 的客户端，用 NewClient 建。资源是字段：client.Pages.Versions.List(ctx, …)。\n// 可以在多个 goroutine 里同时用。\ntype Client struct {\n\tcore *core\n\n")
+	b.WriteString("// Client 是 Open Agent Artifacts 的客户端，用 NewClient 建。资源是字段：client.Pages.Versions.List(ctx, …)。\n// 可以在多个 goroutine 里同时用。\ntype Client struct {\n\tcore *core\n\n")
 	for _, k := range sortedKeys(root.children) {
 		c := root.children[k]
 		fmt.Fprintf(&b, "\t// %s 是 %s.* 的接口。\n\t%s *%s\n", camel(k), k, camel(k), serviceType(c.segs))

@@ -35,7 +35,7 @@ def sign_jwt(
     audience: Optional[str] = None,
     now: Optional[float] = None,
 ) -> str:
-    """签一个 HS256 的 JWT，给 OAD_AUTH=jwt 的服务器（OAD_JWT_SECRET 是同一个密钥）。
+    """签一个 HS256 的 JWT，给 OAA_AUTH=jwt 的服务器（OAA_JWT_SECRET 是同一个密钥）。
 
     claims：sub、name、email、workspaces、iat、exp、iss、aud（没给的不写）。workspaces 是工作区 id 的数组，
     或者 [{"id": ..., "role": "viewer"}]；不给就进默认工作区。now 是“现在”（秒），测试用。

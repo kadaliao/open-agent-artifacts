@@ -1,10 +1,10 @@
 """Client 和 AsyncClient：方法一样，异步的全是 async（翻页、事件流除外，见各自的说明）。
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 client = oad.Client(base_url="https://docs.example.com", token="oad_…")
-client = oad.Client()                      # 读环境变量 OAD_BASE_URL、OAD_TOKEN
+client = oad.Client()                      # 读环境变量 OAA_BASE_URL、OAA_TOKEN（旧名字 OAD_* 也认）
 ws = client.default_workspace()
 page = client.pages.create(ws, title="周报", markdown="# 本周\\n\\n- 上线了 SDK")
 ```
@@ -25,9 +25,9 @@ class Client(SyncResources):
     """同步客户端。
 
     参数（都可以不给）：
-    - base_url：服务器地址，默认环境变量 OAD_BASE_URL，再没有就 http://127.0.0.1:8848（/api/v1 由 SDK 拼）
-    - token：Agent token、会话令牌或 JWT（Authorization: Bearer），默认环境变量 OAD_TOKEN
-    - header_secret / jwt_secret：OAD_AUTH=header / jwt 的服务器，配合 with_user 替用户调
+    - base_url：服务器地址，默认环境变量 OAA_BASE_URL，再没有就 http://127.0.0.1:8848（/api/v1 由 SDK 拼）
+    - token：Agent token、会话令牌或 JWT（Authorization: Bearer），默认环境变量 OAA_TOKEN
+    - header_secret / jwt_secret：OAA_AUTH=header / jwt 的服务器，配合 with_user 替用户调
     - jwt_issuer、jwt_audience、jwt_ttl：with_user 签 JWT 时写进去（ttl 默认 3600 秒）
     - timeout：单个请求的超时（秒，默认 60；事件流只管连接）
     - max_retries：429、502/503/504、连不上时重试几次（默认 2）

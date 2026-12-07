@@ -5,9 +5,9 @@ with oad.start(data_dir="./data", auth="header", header_secret="...") as server:
     client = oad.Client(base_url=server.url, header_secret="...")
 ```
 
-- 装了 `open-agent-docs[server]`（能 import open_agent_docs_server）就在进程里跑（Rust，自己的线程）
-- 否则跑二进制：binary= → 环境变量 OAD_BINARY → 缓存 → 从 GitHub 发布页下载（用 SHA256SUMS 验）
-- 关键字参数转成环境变量：data_dir → OAD_DATA_DIR（和命令行一样）；不给 port 挑一个空端口
+- 装了 `open-agent-artifacts[server]`（能 import open_agent_artifacts_server）就在进程里跑（Rust，自己的线程）
+- 否则跑二进制：binary= → 环境变量 OAA_BINARY（旧名字 OAD_BINARY 也认）→ 缓存 → 从 GitHub 发布页下载（用 SHA256SUMS 验）
+- 关键字参数转成环境变量：data_dir → OAA_DATA_DIR（和命令行一样）；不给 port 挑一个空端口
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from ._version import __version__
 
 __all__ = ["Server", "start", "find_binary"]
 
-RELEASES = "https://github.com/kadaliao/open-agent-docs/releases/download"
+RELEASES = "https://github.com/kadaliao/open-agent-artifacts/releases/download"
 READY_TIMEOUT = 30.0
 STOP_TIMEOUT = 10.0
 TARGETS = {
@@ -55,10 +55,15 @@ class _InProcess(Protocol):
 
 
 def env_name(k: str) -> str:
-    """data_dir → OAD_DATA_DIR，headerSecret → OAD_HEADER_SECRET；OAD_ 开头的原样（和服务器的 key_name 一样）"""
-    if k.startswith("OAD_"):
-        return k
-    out = "OAD_"
+    """data_dir → OAA_DATA_DIR，headerSecret → OAA_HEADER_SECRET；DATA_DIR、旧名字 OAD_DATA_DIR 也是 OAA_DATA_DIR
+    （和服务器的 key_name 一样）"""
+    for p in ("OAA_", "OAD_"):
+        if k.startswith(p):
+            k = k[len(p):]
+            break
+    if all(c.isupper() or c.isdigit() or c == "_" for c in k):
+        return "OAA_" + k
+    out = "OAA_"
     for i, c in enumerate(k):
         if c.isupper() and i > 0 and not out.endswith("_"):
             out += "_"
@@ -133,7 +138,7 @@ class Server:
             pass
 
     def __repr__(self) -> str:
-        return f"<open_agent_docs.Server {self.url} ({self.mode})>"
+        return f"<open_agent_artifacts.Server {self.url} ({self.mode})>"
 
 
 def _stop(p: "subprocess.Popen[bytes]") -> None:
@@ -167,26 +172,26 @@ def _target() -> str:
     t = TARGETS.get((sysname, machine))
     if t is None:
         raise OADError(
-            f"没有 {sys.platform}/{platform.machine()} 的预编译二进制：用 Docker（ghcr.io/kadaliao/open-agent-docs）"
-            "，或者自己编了用 binary= / OAD_BINARY 指过去"
+            f"没有 {sys.platform}/{platform.machine()} 的预编译二进制：用 Docker（ghcr.io/kadaliao/open-agent-artifacts）"
+            "，或者自己编了用 binary= / OAA_BINARY 指过去"
         )
     return t
 
 
 def cache_dir() -> Path:
-    """用户缓存目录（platformdirs 的规则）/open-agent-docs"""
+    """用户缓存目录（platformdirs 的规则）/open-agent-artifacts"""
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Caches"
     elif sys.platform.startswith("win"):
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
-    return base / "open-agent-docs"
+    return base / "open-agent-artifacts"
 
 
 def _download(version: str, dest: Path) -> Path:
     target = _target()
-    name = f"open-agent-docs-v{version}-{target}"
+    name = f"open-agent-artifacts-v{version}-{target}"
     url = f"{RELEASES}/v{version}/{name}.tar.gz"
     sums_url = f"{RELEASES}/v{version}/SHA256SUMS"
     with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60.0, connect=15.0)) as http:
@@ -213,35 +218,35 @@ def _download(version: str, dest: Path) -> Path:
                 if h.hexdigest() != want:
                     raise OADError(f"下载的 {name}.tar.gz 校验不对（SHA256 应该是 {want}，实际是 {h.hexdigest()}）")
                 with tarfile.open(tgz, "r:gz") as tar:
-                    member = tar.getmember(f"{name}/open-agent-docs")
+                    member = tar.getmember(f"{name}/open-agent-artifacts")
                     src = tar.extractfile(member)
                     if src is None:
-                        raise OADError(f"{name}.tar.gz 里没有 open-agent-docs")
-                    out = Path(tmp) / "open-agent-docs"
+                        raise OADError(f"{name}.tar.gz 里没有 open-agent-artifacts")
+                    out = Path(tmp) / "open-agent-artifacts"
                     with src, open(out, "wb") as f:
                         shutil.copyfileobj(src, f)
                 out.chmod(0o755)
-                final = dest / "open-agent-docs"
+                final = dest / "open-agent-artifacts"
                 os.replace(out, final)  # 原子地放进缓存：并发下载也不会拿到半个文件
                 return final
         except httpx.HTTPError as e:
-            raise OADError(f"下载 Open Agent Docs v{version} 失败：{e}（可以自己下载后用 OAD_BINARY 指过去）") from e
+            raise OADError(f"下载 Open Agent Artifacts v{version} 失败：{e}（可以自己下载后用 OAA_BINARY 指过去）") from e
 
 
 def find_binary(binary: Optional[str] = None, version: str = __version__, download: bool = True) -> Path:
-    """服务器二进制在哪：binary= → OAD_BINARY → 缓存 → 下载（download=True 时）"""
-    for p in (binary, os.environ.get("OAD_BINARY")):
+    """服务器二进制在哪：binary= → OAA_BINARY → 缓存 → 下载（download=True 时）"""
+    for p in (binary, os.environ.get("OAA_BINARY") or os.environ.get("OAD_BINARY")):
         if p:
             path = Path(p).expanduser()
             if not path.is_file():
                 raise OADError(f"服务器二进制不存在：{path}")
             return path
     dest = cache_dir() / f"v{version}"
-    cached = dest / "open-agent-docs"
+    cached = dest / "open-agent-artifacts"
     if cached.is_file():
         return cached
     if not download:
-        raise OADError(f"缓存里没有 Open Agent Docs v{version}（{cached}）")
+        raise OADError(f"缓存里没有 Open Agent Artifacts v{version}（{cached}）")
     return _download(version, dest)
 
 
@@ -274,10 +279,10 @@ def _tail(log: Path, n: int = 2000) -> str:
 
 
 def _start_binary(path: Path, env: Dict[str, str]) -> Server:
-    host = env.get("OAD_HOST") or "127.0.0.1"
-    if not env.get("OAD_PORT") or env["OAD_PORT"] == "0":
-        env["OAD_PORT"] = str(_free_port())
-    port = int(env["OAD_PORT"])
+    host = env.get("OAA_HOST") or env.get("OAD_HOST") or "127.0.0.1"
+    if not env.get("OAA_PORT") or env["OAA_PORT"] == "0":
+        env["OAA_PORT"] = str(_free_port())
+    port = int(env["OAA_PORT"])
     url_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
     if ":" in url_host:
         url_host = f"[{url_host}]"
@@ -299,11 +304,11 @@ def _start_binary(path: Path, env: Dict[str, str]) -> Server:
 
 
 def _server_module() -> Any:
-    """装了 open-agent-docs[server] 就返回 open_agent_docs_server 模块"""
+    """装了 open-agent-artifacts[server] 就返回 open_agent_artifacts_server 模块"""
     try:
         import importlib
 
-        return importlib.import_module("open_agent_docs_server")
+        return importlib.import_module("open_agent_artifacts_server")
     except ImportError:
         return None
 
@@ -311,7 +316,7 @@ def _server_module() -> Any:
 def start(*, binary: Optional[str] = None, version: Optional[str] = None, **options: Any) -> Server:
     """起一个服务器，起好了（GET /api/v1/auth/config 回 200）再返回。
 
-    关键字参数是配置项（data_dir、auth、header_secret、jwt_secret……，或者直接写 OAD_*），值转成字符串
+    关键字参数是配置项（data_dir、auth、header_secret、jwt_secret……，或者直接写 OAA_*），值转成字符串
     （列表用逗号连起来，True / False 是 1 / 0，None 不传）。binary= 指定二进制（这时不走进程内）；
     version= 下载哪个版本（默认和 SDK 一样）。
     """
@@ -323,7 +328,8 @@ def start(*, binary: Optional[str] = None, version: Optional[str] = None, **opti
             return Server(str(inner.url), int(inner.port), inner=inner)
     path = find_binary(binary, version or __version__)
     env = dict(os.environ)
-    # 不让外面的 OAD_PORT 之类串进来：没给就挑空端口
+    # 不让外面的端口（OAA_PORT，旧名字 OAD_PORT）串进来：没给就挑空端口
+    env.pop("OAA_PORT", None)
     env.pop("OAD_PORT", None)
     for k, v in opts.items():
         env[env_name(k)] = env_value(v)

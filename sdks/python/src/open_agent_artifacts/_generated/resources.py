@@ -486,7 +486,7 @@ class ArtifactsRowsResource:
         extra_body: Optional[Body] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
     ) -> RowView:
-        """新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+        """新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAA_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
 
         `POST /api/v1/artifacts/{id}/db/{collection}`
         """
@@ -1107,7 +1107,7 @@ class AuthResource:
         extra_body: Optional[Body] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
     ) -> Me:
-        """注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。
+        """注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。
 
         `POST /api/v1/auth/signup`
         """
@@ -1684,7 +1684,7 @@ class FilesResource:
         extra_query: Optional[Query] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
     ) -> Uploaded:
-        """上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
+        """上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAA_MAX_UPLOAD_MB。图片会算宽高和 blurhash，音视频算时长。
 
         `POST /api/v1/workspaces/{ws}/files`
         """
@@ -3998,7 +3998,7 @@ class AsyncArtifactsRowsResource:
         extra_body: Optional[Body] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
     ) -> RowView:
-        """新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+        """新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAA_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
 
         `POST /api/v1/artifacts/{id}/db/{collection}`
         """
@@ -4619,7 +4619,7 @@ class AsyncAuthResource:
         extra_body: Optional[Body] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
     ) -> Me:
-        """注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。
+        """注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。
 
         `POST /api/v1/auth/signup`
         """
@@ -5196,7 +5196,7 @@ class AsyncFilesResource:
         extra_query: Optional[Query] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
     ) -> Uploaded:
-        """上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
+        """上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAA_MAX_UPLOAD_MB。图片会算宽高和 blurhash，音视频算时长。
 
         `POST /api/v1/workspaces/{ws}/files`
         """

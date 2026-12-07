@@ -11,7 +11,7 @@ from typing import Iterator, List
 import httpx
 import pytest
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 SECRET = "conformance-header-secret"  # 和 conftest.py 的一样
 VECTORS = json.loads((Path(__file__).resolve().parents[4] / "sdks" / "conformance" / "vectors.json").read_text(encoding="utf-8"))
 

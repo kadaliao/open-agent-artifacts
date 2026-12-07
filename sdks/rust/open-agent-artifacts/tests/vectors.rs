@@ -2,7 +2,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac};
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use std::collections::HashMap;

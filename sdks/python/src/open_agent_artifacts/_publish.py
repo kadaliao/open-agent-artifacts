@@ -3,7 +3,7 @@
 - 跳过 `.` 开头的文件和目录（还有符号链接）；路径用 `/`，按路径排；
 - 按扩展名分：html、css、js、json、svg、md……按 UTF-8 文本发（content），别的按 base64 发（content_base64）；
   扩展名像文本、内容不是 UTF-8 的也按二进制发；
-- 单个文件超过 max_file_size（默认 100 MB，和服务器的 OAD_MAX_UPLOAD_MB 默认值一样）时，不发请求，抛 FileTooLargeError；
+- 单个文件超过 max_file_size（默认 100 MB，和服务器的 OAA_MAX_UPLOAD_MB 默认值一样）时，不发请求，抛 FileTooLargeError；
 - 不给 artifact_id 就新建（可以给 type、title、parent_id、workspace、label、capabilities）；
   给了就带 base_version 发新版本（mode 默认 replace：目录就是作品的全部），中间有人发过新版本时抛 ConflictError，
   `e.details["live_version"]` 是最新版本号；
@@ -29,7 +29,7 @@ __all__ = ["publish_dir", "publish_dir_async", "read_artifact_dir", "FileTooLarg
 TEXT_EXTENSIONS = frozenset(
     "html htm css js mjs cjs jsx ts tsx json map webmanifest txt md csv tsv svg xml yaml yml toml".split()
 )
-#: 单个文件默认最多多大（字节）：100 MB，和服务器的 OAD_MAX_UPLOAD_MB 默认值一样
+#: 单个文件默认最多多大（字节）：100 MB，和服务器的 OAA_MAX_UPLOAD_MB 默认值一样
 DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
 
 

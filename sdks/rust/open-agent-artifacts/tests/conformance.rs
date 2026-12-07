@@ -1,8 +1,8 @@
 //! 统一场景 S1–S19（docs/sdk-contract.md §14），对着真的服务器跑。
 //!
-//!     OAD_BINARY=/path/to/open-agent-docs cargo test --all-features --test conformance
+//!     OAA_BINARY=/path/to/open-agent-artifacts cargo test --all-features --test conformance
 //!
-//! 没设 `OAD_BINARY` 时要服务器的场景直接返回（打印 skip）；S10、S11、S14 不用服务器，照常跑。
+//! 没设 `OAA_BINARY` 时要服务器的场景直接返回（打印 skip）；S10、S11、S14 不用服务器，照常跑。
 //! S1 要 feature `launcher`（`--all-features`），没开时 skip。每个场景自己一个临时数据目录、一个服务器。
 mod common;
 
@@ -11,7 +11,7 @@ use oad::types::{
     Ack, CreateAgent, CreateArtifactBody, CreatePage, EditArtifactBody, FileInput, NewThread,
     PatchPage, PrincipalKind, PutContent, PutStateBody, SaveBody, TextEdit,
 };
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -22,8 +22,9 @@ use std::time::Duration;
 const SECRET: &str = "conformance-header-secret";
 
 fn binary() -> Option<PathBuf> {
-    std::env::var_os("OAD_BINARY")
-        .filter(|v| !v.is_empty())
+    ["OAA_BINARY", "OAD_BINARY"]
+        .iter()
+        .find_map(|k| std::env::var_os(k).filter(|v| !v.is_empty()))
         .map(PathBuf::from)
 }
 
@@ -32,7 +33,7 @@ macro_rules! need_binary {
         match binary() {
             Some(b) => b,
             None => {
-                eprintln!("skip {}：没设 OAD_BINARY", $name);
+                eprintln!("skip {}：没设 OAA_BINARY", $name);
                 return;
             }
         }
@@ -79,17 +80,17 @@ impl Srv {
             .port();
         let mut cmd = tokio::process::Command::new(bin);
         cmd.arg("serve")
-            .env("OAD_PORT", port.to_string())
-            .env("OAD_HOST", "127.0.0.1")
-            .env("OAD_DATA_DIR", &dir.0)
-            .env("OAD_RATE_LIMIT", "0")
+            .env("OAA_PORT", port.to_string())
+            .env("OAA_HOST", "127.0.0.1")
+            .env("OAA_DATA_DIR", &dir.0)
+            .env("OAA_RATE_LIMIT", "0")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let mut child = cmd.spawn().expect("跑不了 OAD_BINARY");
+        let mut child = cmd.spawn().expect("跑不了 OAA_BINARY");
         let url = format!("http://127.0.0.1:{port}");
         let http = oad::reqwest::Client::builder().no_proxy().build().unwrap();
         for _ in 0..300 {
@@ -114,7 +115,7 @@ impl Srv {
     async fn header(bin: &PathBuf) -> Srv {
         Srv::start(
             bin,
-            &[("OAD_AUTH", "header"), ("OAD_HEADER_SECRET", SECRET)],
+            &[("OAA_AUTH", "header"), ("OAA_HEADER_SECRET", SECRET)],
         )
         .await
     }
@@ -482,7 +483,7 @@ async fn s8_agent_notifications() {
 async fn s9_jwt() {
     let bin = need_binary!("S9");
     let secret = "conformance-jwt-secret-0123456789";
-    let s = Srv::start(&bin, &[("OAD_AUTH", "jwt"), ("OAD_JWT_SECRET", secret)]).await;
+    let s = Srv::start(&bin, &[("OAA_AUTH", "jwt"), ("OAA_JWT_SECRET", secret)]).await;
     let u = s
         .builder()
         .jwt_secret(secret)
