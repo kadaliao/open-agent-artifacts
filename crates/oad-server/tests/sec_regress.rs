@@ -2355,7 +2355,8 @@ async fn file_home_backfill_on_upgrade() {
     put_md(&s, &c, "alice", &t2, &format!("[f8]({u8})\n")).await;
     // 6) 没人引用的
     let (f7, _) = upload_ok(&s, &c, "alice", None, "f7.txt", b"f7".to_vec()).await;
-    eventually("索引记下引用", async || {
+    // 机器忙的时候 Postgres 上索引要好几秒（平时约 1 秒），多等一会
+    eventually_for("索引记下引用", Duration::from_secs(60), async || {
         let st = &s.core.storage;
         st.page_uses_file(&a1, &f1).await.unwrap()
             && st.page_uses_file(&b, &f2).await.unwrap()
@@ -3146,7 +3147,7 @@ async fn purge_deletes_blobs_outside_tree_lock() {
     let (fk, uk) = upload_ok(&s, &c, "alice", Some(&a), "kept.txt", kept.clone()).await;
     let (fg, ug) = upload_ok(&s, &c, "alice", Some(&a), "gone.txt", gone.clone()).await;
     put_md(&s, &c, "alice", &a, &format!("[k]({uk}) [g]({ug})\n")).await;
-    eventually("索引记下引用", async || {
+    eventually_for("索引记下引用", Duration::from_secs(60), async || {
         let st = &s.core.storage;
         st.page_uses_file(&a, &fk).await.unwrap() && st.page_uses_file(&a, &fg).await.unwrap()
     })
