@@ -2355,7 +2355,8 @@ async fn file_home_backfill_on_upgrade() {
     put_md(&s, &c, "alice", &t2, &format!("[f8]({u8})\n")).await;
     // 6) 没人引用的
     let (f7, _) = upload_ok(&s, &c, "alice", None, "f7.txt", b"f7".to_vec()).await;
-    eventually("索引记下引用", async || {
+    // 机器忙的时候 Postgres 上索引要好几秒（平时约 1 秒），多等一会
+    eventually_for("索引记下引用", Duration::from_secs(60), async || {
         let st = &s.core.storage;
         st.page_uses_file(&a1, &f1).await.unwrap()
             && st.page_uses_file(&b, &f2).await.unwrap()
@@ -2721,5 +2722,531 @@ async fn unreadable_files_not_adopted_by_cells_or_artifacts() {
             .0,
         404
     );
+    s.stop().await;
+}
+
+// ================= 第三轮：再次复查查出的问题（M5 安全修复第三轮） =================
+// 复查者的利用测试（/Volumes/…/sec-review/sec_review3.rs 的 X1–X3）改成了“做不到”的断言；另外是第三轮一起修的几处。
+
+/// 加一行，返回 (行, 这次改动的 seq)。
+async fn add_row_seq(s: &Server, c: &reqwest::Client, user: &str, db: &str) -> (String, i64) {
+    let (st, v) = json(
+        as_user(c.post(s.api(&format!("/databases/{db}/rows"))), user)
+            .json(&json!({ "rows": [{ "props": {} }] })),
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+    (
+        v["ids"][0].as_str().unwrap().to_string(),
+        v["seq"].as_i64().unwrap(),
+    )
+}
+
+/// 在 parent 下面建一页、写点内容，设成只有建的人自己能看。
+async fn private_page(
+    s: &Server,
+    c: &reqwest::Client,
+    user: &str,
+    parent: &str,
+    title: &str,
+) -> String {
+    let id = new_page(s, c, user, Some(parent), title).await;
+    put_md(s, c, user, &id, &format!("{title}的内容\n")).await;
+    let (st, v) = put_access(
+        s,
+        c,
+        user,
+        &id,
+        json!({ "inherit": false, "general": "none" }),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    id
+}
+
+/// 发请求，返回 (状态, 正文)。
+async fn send(r: reqwest::RequestBuilder) -> (u16, String) {
+    let res = r.send().await.unwrap();
+    let st = res.status().as_u16();
+    (st, res.text().await.unwrap_or_default())
+}
+
+/// 直接改库（造第三轮修之前留下的数据）：SQLite 是 dir/oad.db，Postgres 是 dir/pg_schema 记的 schema。
+fn raw_sql(dir: &std::path::Path, sql: &str) {
+    match std::env::var("OAD_TEST_POSTGRES_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        None => {
+            let conn = rusqlite::Connection::open(dir.join("oad.db")).unwrap();
+            conn.busy_timeout(Duration::from_secs(10)).unwrap();
+            conn.execute_batch(sql).unwrap();
+        }
+        Some(url) => {
+            let schema = std::fs::read_to_string(dir.join("pg_schema")).unwrap();
+            let sql = format!("SET search_path TO {}; {sql}", schema.trim());
+            std::thread::spawn(move || {
+                let mut c = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+                c.batch_execute(&sql).unwrap();
+            })
+            .join()
+            .unwrap();
+        }
+    }
+}
+
+/// 照第三轮修之前“删行”接口的做法删一行：只有行自己进回收站，行下面的页面还挂在它下面。
+fn legacy_trash_row(dir: &std::path::Path, row: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    raw_sql(
+        dir,
+        &format!(
+            "UPDATE db_rows SET deleted_at = {now} WHERE row_id = '{row}';
+             UPDATE pages SET deleted_at = {now}, trash_root = '{row}' WHERE id = '{row}';"
+        ),
+    );
+}
+
+// ---- 第三轮 1. 删行的几条路都走删除的流程 ----
+
+/// 复查的 X1：库的编辑者经“删行”接口（`DELETE /databases/{db}/rows`、`/rows/{row}`，网页表格删行走这里）删一行，
+/// 行下面 carol 的私密页没挪出来、也没进回收站，还挂在回收站里的行下面；到期自动清回收站时连它一起彻底删掉。
+/// 现在和删除（`DELETE /pages/{row}`）一样：不能编辑的子树挪到库的上级下面，行连同下面的其余页面一起进回收站。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rows_api_delete_takes_pages_under_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob", "carol"]).await;
+    let p = new_page(&s, &c, "alice", None, "项目").await;
+    let db = new_db(&s, &c, "alice", Some(&p), "任务", false).await;
+    let mut rows = Vec::new();
+    for i in 0..2 {
+        let row = add_row(&s, &c, "alice", &db, json!({})).await;
+        let h = private_page(&s, &c, "carol", &row, &format!("carol 的私密页 {i}")).await;
+        let o = new_page(&s, &c, "alice", Some(&row), &format!("行下面的普通页 {i}")).await;
+        rows.push((row, h, o));
+    }
+    assert_eq!(
+        get(&c, Some("bob"), &s.api(&format!("/pages/{}", rows[0].1)))
+            .await
+            .0,
+        404
+    );
+    // 一行一行删、按编号一批删
+    let (st, v) = json(as_user(
+        c.delete(s.api(&format!("/databases/{db}/rows/{}", rows[0].0))),
+        "bob",
+    ))
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = json(
+        as_user(c.delete(s.api(&format!("/databases/{db}/rows"))), "bob")
+            .json(&json!({ "ids": [rows[1].0] })),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    for (row, h, o) in &rows {
+        assert!(node_state(&s, row).await.1, "行进了回收站");
+        let (live, trashed, parent, own) = node_state(&s, h).await;
+        assert!(live && !trashed && own, "私密页还在、没进回收站");
+        assert_eq!(
+            parent.as_deref(),
+            Some(p.as_str()),
+            "挪到了库的上级下面（以前还挂在回收站里的行下面）"
+        );
+        let (live, trashed, parent, _) = node_state(&s, o).await;
+        assert!(live && trashed, "普通页跟着行进了回收站");
+        assert_eq!(parent.as_deref(), Some(row.as_str()));
+    }
+    // 回收站里是行（普通页跟着行，不单列），没有私密页
+    let t = trash_ids(&s, &c, "alice").await;
+    assert!(t.contains(&rows[0].0) && t.contains(&rows[1].0), "{t:?}");
+    assert!(!t.contains(&rows[0].2) && !t.contains(&rows[0].1), "{t:?}");
+    // 放回一行：普通页跟着回来
+    let (st, v) = json(as_user(
+        c.post(s.api(&format!("/trash/{}/restore", rows[0].0))),
+        "alice",
+    ))
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let (live, trashed, parent, _) = node_state(&s, &rows[0].2).await;
+    assert!(live && !trashed && parent.as_deref() == Some(rows[0].0.as_str()));
+    // 到期自动清回收站：另一行和它下面的普通页彻底删了，私密页还在
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    s.core.purge_expired(0).await.unwrap();
+    assert!(!node_state(&s, &rows[1].0).await.0);
+    assert!(!node_state(&s, &rows[1].2).await.0);
+    for (_, h, _) in &rows {
+        assert!(node_state(&s, h).await.0, "私密页被自动清理删掉了");
+        assert_eq!(
+            get(&c, Some("carol"), &s.api(&format!("/pages/{h}/content")))
+                .await
+                .0,
+            200
+        );
+    }
+    s.stop().await;
+}
+
+/// 复查的 X2：同上，库的编辑者“撤销加行”（`POST /databases/{db}/history/undo`）把行删掉，行下面的私密页同样没挪出来，
+/// 自动清回收站时被彻底删掉。现在撤销加行也走删除的流程；撤销这次撤销（放回行）时，跟着行进回收站的页面一起回来。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn undo_add_row_takes_pages_under_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob", "carol"]).await;
+    let db = new_db(&s, &c, "alice", None, "任务", false).await;
+    let undo = async |seq: i64| -> i64 {
+        let (st, v) = json(
+            as_user(
+                c.post(s.api(&format!("/databases/{db}/history/undo"))),
+                "bob",
+            )
+            .json(&json!({ "seq": seq })),
+        )
+        .await;
+        assert_eq!(st, 200, "{v}");
+        v["seq"].as_i64().unwrap()
+    };
+    let (ra, sa) = add_row_seq(&s, &c, "bob", &db).await;
+    let (rb, sb) = add_row_seq(&s, &c, "bob", &db).await;
+    let ha = private_page(&s, &c, "carol", &ra, "carol 的私密页 a").await;
+    let oa = new_page(&s, &c, "alice", Some(&ra), "行下面的普通页 a").await;
+    let hb = private_page(&s, &c, "carol", &rb, "carol 的私密页 b").await;
+    let ob = new_page(&s, &c, "alice", Some(&rb), "行下面的普通页 b").await;
+    undo(sa).await;
+    let redo_b = undo(sb).await;
+    for (row, h, o) in [(&ra, &ha, &oa), (&rb, &hb, &ob)] {
+        assert!(node_state(&s, row).await.1, "行进了回收站");
+        let (live, trashed, parent, own) = node_state(&s, h).await;
+        assert!(live && !trashed && own, "私密页还在、没进回收站");
+        assert_eq!(
+            parent, None,
+            "库在最外层：挪到最外层（以前还挂在回收站里的行下面）"
+        );
+        let (live, trashed, parent, _) = node_state(&s, o).await;
+        assert!(live && trashed, "普通页跟着行进了回收站");
+        assert_eq!(parent.as_deref(), Some(row.as_str()));
+    }
+    // 撤销“撤销加行”：行放回来，跟着进回收站的普通页一起回来；私密页留在挪到的地方
+    undo(redo_b).await;
+    let (live, trashed, _, _) = node_state(&s, &rb).await;
+    assert!(live && !trashed);
+    let (live, trashed, parent, _) = node_state(&s, &ob).await;
+    assert!(live && !trashed && parent.as_deref() == Some(rb.as_str()));
+    assert_eq!(node_state(&s, &hb).await.2, None);
+    // 自动清回收站：ra 和它下面的普通页没了，私密页还在
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    s.core.purge_expired(0).await.unwrap();
+    assert!(!node_state(&s, &ra).await.0);
+    assert!(!node_state(&s, &oa).await.0);
+    assert!(node_state(&s, &ha).await.0, "私密页被自动清理删掉了");
+    assert_eq!(
+        get(&c, Some("carol"), &s.api(&format!("/pages/{ha}/content")))
+            .await
+            .0,
+        200
+    );
+    s.stop().await;
+}
+
+/// 第三轮修之前留下的数据：行在回收站里、下面的页面还挂着。到期自动清回收站（`purge_expired`）、手动彻底删
+/// （`DELETE /trash/{id}`）以前连它们一起彻底删掉；现在彻底删只删回收站里的：没在回收站里的节点挪到最外层，
+/// 谁能看到不变（自己没有设置的，先把原来的有效设置复制到它身上）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_spares_live_pages_under_trashed_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    let ids = users(&s, &c, &["alice", "bob", "carol"]).await;
+    let db = new_db(&s, &c, "alice", None, "任务", false).await;
+    let row = add_row(&s, &c, "alice", &db, json!({})).await;
+    let o = new_page(&s, &c, "alice", Some(&row), "行下面的普通页").await;
+    put_md(&s, &c, "alice", &o, "普通页的内容\n").await;
+    let h = private_page(&s, &c, "carol", &row, "carol 的私密页").await;
+    let row2 = add_row(&s, &c, "alice", &db, json!({})).await;
+    let o2 = new_page(&s, &c, "alice", Some(&row2), "第二行下面的普通页").await;
+    // 库只给 bob：行下面的普通页继承它，carol 看不到
+    let (st, v) = put_access(
+        &s,
+        &c,
+        "alice",
+        &db,
+        json!({ "inherit": false, "general": "none", "grants": [{ "type": "user", "id": ids[1], "role": "editor" }] }),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let see = async |user: &str, id: &str| {
+        get(&c, Some(user), &s.api(&format!("/pages/{id}/content")))
+            .await
+            .0
+    };
+    assert_eq!(see("carol", &o).await, 404);
+    assert_eq!(see("bob", &o).await, 200);
+    legacy_trash_row(dir.path(), &row);
+    legacy_trash_row(dir.path(), &row2);
+    // 手动彻底删一行
+    let (st, body) = send(as_user(c.delete(s.api(&format!("/trash/{row2}"))), "bob")).await;
+    assert_eq!(st, 204, "{body}");
+    assert!(!node_state(&s, &row2).await.0);
+    let (live, trashed, parent, own) = node_state(&s, &o2).await;
+    assert!(live && !trashed, "没在回收站里的页面被彻底删了");
+    assert_eq!(parent, None);
+    assert!(own, "复制了原来的有效设置");
+    assert_eq!(
+        see("carol", &o2).await,
+        404,
+        "挪到最外层没有变成全工作区可见"
+    );
+    assert_eq!(see("bob", &o2).await, 200);
+    // 到期自动清
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    s.core.purge_expired(0).await.unwrap();
+    assert!(!node_state(&s, &row).await.0);
+    let (live, trashed, parent, own) = node_state(&s, &o).await;
+    assert!(live && !trashed, "没在回收站里的页面被自动清理删掉了");
+    assert_eq!(parent, None);
+    assert!(own, "复制了原来的有效设置");
+    assert_eq!(
+        see("carol", &o).await,
+        404,
+        "挪到最外层没有变成全工作区可见"
+    );
+    assert_eq!(see("bob", &o).await, 200);
+    let (live, trashed, parent, _) = node_state(&s, &h).await;
+    assert!(live && !trashed && parent.is_none());
+    assert_eq!(see("carol", &h).await, 200);
+    s.stop().await;
+}
+
+// ---- 第三轮 2. 挪出来的子树原来的上级不能用了 ----
+
+/// 复查的 X3：挂在回收站里的行下面的页面 X（bob 能编辑）里有 carol 的私密子页：bob 删 X 总是 409“页面树刚被改过，请重试”，
+/// 没有私密子页的 X2 删得掉——409 和 200 的区别告诉 bob“X 下面有我看不到的东西”，X 也永远删不掉。
+/// 现在删行时 X、X2 跟着行进了回收站，两个都是 404；第三轮修之前删的行留下的这种数据（照旧的做法造出来），
+/// 挪出来的子树原来的上级不能用了就放到最外层，两个都是 200。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn trashed_row_child_delete_is_not_an_oracle() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob", "carol"]).await;
+    let db = new_db(&s, &c, "alice", None, "任务", false).await;
+    let setup = async || {
+        let row = add_row(&s, &c, "alice", &db, json!({})).await;
+        let x = new_page(&s, &c, "alice", Some(&row), "X").await;
+        let x2 = new_page(&s, &c, "alice", Some(&row), "X2").await;
+        let h = private_page(&s, &c, "carol", &x, "carol 的私密页").await;
+        (row, x, x2, h)
+    };
+    // 1) 经删行接口删：X、X2 跟着行进了回收站
+    let (row, x, x2, h) = setup().await;
+    let (st, v) = json(as_user(
+        c.delete(s.api(&format!("/databases/{db}/rows/{row}"))),
+        "bob",
+    ))
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let a = send(as_user(c.delete(s.api(&format!("/pages/{x}"))), "bob")).await;
+    let b = send(as_user(c.delete(s.api(&format!("/pages/{x2}"))), "bob")).await;
+    assert_eq!(a.0, b.0, "有没有私密子页回的不一样：{a:?} {b:?}");
+    assert_ne!(a.0, 409, "{a:?}");
+    assert!(!a.1.contains(&h), "{a:?}");
+    let (live, trashed, parent, _) = node_state(&s, &h).await;
+    assert!(live && !trashed && parent.is_none());
+    // 2) 第三轮修之前留下的数据：行在回收站里，下面的页面还在
+    let (row, y, y2, h2) = setup().await;
+    legacy_trash_row(dir.path(), &row);
+    let a = send(as_user(c.delete(s.api(&format!("/pages/{y}"))), "bob")).await;
+    let b = send(as_user(c.delete(s.api(&format!("/pages/{y2}"))), "bob")).await;
+    assert_eq!(a.0, 200, "{a:?}");
+    assert_eq!(b.0, 200, "{b:?}");
+    assert!(!a.1.contains(&h2), "{a:?}");
+    assert!(node_state(&s, &y).await.1, "Y 进了回收站");
+    let (live, trashed, parent, own) = node_state(&s, &h2).await;
+    assert!(live && !trashed && own);
+    assert_eq!(parent, None, "原来的上级在回收站里：放到最外层");
+    s.stop().await;
+}
+
+// ---- 第三轮 3. 删行时挪出来的子树放到库的上级下面 ----
+
+/// 复查的第 3 项：删一行（`DELETE /pages/{row}`）时挪出来的子树放在库下面——不是行的页面挂在库下面，表格和侧栏都不显示。
+/// 现在放到库的上级下面（库在最外层就放到最外层）；看得到它的人收到 page.moved，侧栏里它在新的上级下面。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_row_moves_protected_pages_beside_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob", "carol"]).await;
+    let p = new_page(&s, &c, "alice", None, "项目").await;
+    let d1 = new_db(&s, &c, "alice", Some(&p), "任务", false).await;
+    let r1 = add_row(&s, &c, "alice", &d1, json!({})).await;
+    let h1 = private_page(&s, &c, "carol", &r1, "carol 的私密页 1").await;
+    let d2 = new_db(&s, &c, "alice", None, "清单", false).await;
+    let r2 = add_row(&s, &c, "alice", &d2, json!({})).await;
+    let h2 = private_page(&s, &c, "carol", &r2, "carol 的私密页 2").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut cr = sse_open(&s, &c, "carol").await;
+    for r in [&r1, &r2] {
+        let (st, v) = json(as_user(c.delete(s.api(&format!("/pages/{r}"))), "bob")).await;
+        assert_eq!(st, 200, "{v}");
+        let text = v.to_string();
+        assert!(!text.contains(&h1) && !text.contains(&h2), "{v}");
+    }
+    let (live, trashed, parent, own) = node_state(&s, &h1).await;
+    assert!(live && !trashed && own);
+    assert_eq!(parent.as_deref(), Some(p.as_str()), "库的上级（以前是库）");
+    let (live, trashed, parent, own) = node_state(&s, &h2).await;
+    assert!(live && !trashed && own);
+    assert_eq!(parent, None, "库在最外层");
+    let ev = sse_events(&mut cr, 800).await;
+    let moved = |id: &str| {
+        ev.iter()
+            .find(|(n, d)| n == "page.moved" && d["id"] == id)
+            .map(|(_, d)| d["parent_id"].clone())
+    };
+    assert_eq!(moved(&h1), Some(json!(p)), "{ev:?}");
+    assert_eq!(moved(&h2), Some(Value::Null), "{ev:?}");
+    // carol 的侧栏：在新的上级下面，不是 orphan
+    let (st, list) = json(as_user(
+        c.get(s.api(&format!("/workspaces/{}/pages", s.ws_id()))),
+        "carol",
+    ))
+    .await;
+    assert_eq!(st, 200, "{list}");
+    let list = list["pages"].as_array().unwrap();
+    let item = |id: &str| list.iter().find(|x| x["id"] == id).cloned();
+    let x1 = item(&h1).expect("carol 的列表里有私密页 1");
+    assert_eq!(x1["parent_id"], p.as_str());
+    assert_ne!(x1["orphan"], true);
+    let x2 = item(&h2).expect("carol 的列表里有私密页 2");
+    assert!(x2["parent_id"].is_null());
+    assert_ne!(x2["orphan"], true);
+    s.stop().await;
+}
+// ---- 第三轮 4. 彻底删除时放开树锁再删文件存储里的内容 ----
+
+/// 第三轮第 4 项：彻底删除时从文件存储里删内容（每份 7 次请求：原文件和 6 个缩略图）以前持着树锁做，
+/// 内容多时整个工作区的建、移、删、改访问设置都要等。现在库里删完、关掉打开着的页面就放开树锁，内容在后台删。
+/// 后台删每一份之前再查一次：这时又有人传了同样的内容（共用同一份），就不删。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_deletes_blobs_outside_tree_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice"]).await;
+    let a = new_page(&s, &c, "alice", None, "要彻底删的").await;
+    let kept = b"third round: uploaded again while purging".to_vec();
+    let gone = b"third round: nobody uses this any more".to_vec();
+    let (fk, uk) = upload_ok(&s, &c, "alice", Some(&a), "kept.txt", kept.clone()).await;
+    let (fg, ug) = upload_ok(&s, &c, "alice", Some(&a), "gone.txt", gone.clone()).await;
+    put_md(&s, &c, "alice", &a, &format!("[k]({uk}) [g]({ug})\n")).await;
+    eventually_for("索引记下引用", Duration::from_secs(60), async || {
+        let st = &s.core.storage;
+        st.page_uses_file(&a, &fk).await.unwrap() && st.page_uses_file(&a, &fg).await.unwrap()
+    })
+    .await;
+    let hash = async |f: &str| s.core.storage.file(f).await.unwrap().unwrap().blob.hash;
+    let (hk, hg) = (hash(&fk).await, hash(&fg).await);
+    let has = async |h: &str| s.core.media.blobs.get(h).await.unwrap().is_some();
+    assert!(has(&hk).await && has(&hg).await);
+    let (st, _) = json(as_user(c.delete(s.api(&format!("/pages/{a}"))), "alice")).await;
+    assert_eq!(st, 200);
+    let pause = s.core.pauses.arm(oad_core::testhook::at::BLOB_DELETE);
+    let purge = {
+        let r = as_user(c.delete(s.api(&format!("/trash/{a}"))), "alice");
+        tokio::spawn(send(r))
+    };
+    tokio::time::timeout(Duration::from_secs(5), pause.reached())
+        .await
+        .expect("走到删内容那一步");
+    // 停在删内容之前：建页面不用等（以前这时还拿着树锁）
+    let (st, v) = tokio::time::timeout(
+        Duration::from_secs(2),
+        json(
+            as_user(
+                c.post(s.api(&format!("/workspaces/{}/pages", s.ws_id()))),
+                "alice",
+            )
+            .json(&json!({ "title": "删内容的时候建的" })),
+        ),
+    )
+    .await
+    .expect("删内容的时候树锁已经放开了");
+    assert_eq!(st, 201, "{v}");
+    // 彻底删的请求已经回来了（内容在后台删）
+    let (st, body) = tokio::time::timeout(Duration::from_secs(2), purge)
+        .await
+        .expect("彻底删的请求不等删完内容")
+        .unwrap();
+    assert_eq!(st, 204, "{body}");
+    // 这时又传了一份同样的内容：共用同一份
+    let (f2, _) = upload_ok(&s, &c, "alice", None, "again.txt", kept.clone()).await;
+    assert_eq!(hash(&f2).await, hk);
+    pause.release();
+    eventually("没人用的内容删掉", async || !has(&hg).await).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(has(&hk).await, "又有人用的内容不删");
+    let (st, body) = get(&c, Some("alice"), &s.api(&format!("/files/{f2}"))).await;
+    assert_eq!(st, 200);
+    assert_eq!(body, kept);
+    s.stop().await;
+}
+// ---- 第三轮 5. 拿树锁之前先查是不是成员 ----
+
+/// 第三轮第 5 项：改访问设置、删除、放回、彻底删除以前先拿节点所在工作区的树锁、再查权限：随便拿到一个页面编号，
+/// 就能在别的工作区的锁上排队。现在拿锁之前先查是不是这个工作区的成员；不是成员和页面不存在一样是 404，完整的检查在锁里。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tree_lock_waits_only_for_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob"]).await;
+    let w2 = s.core.storage.create_workspace("别人的").await.unwrap();
+    let q = s
+        .core
+        .storage
+        .create_page(oad_core::model::NewPage {
+            workspace_id: w2.id.clone(),
+            parent_id: None,
+            place: oad_core::model::Placement::Last,
+            title: "别人的页面".into(),
+            icon: None,
+            created_by: None,
+            initial_state: vec![],
+            kind: "page".into(),
+        })
+        .await
+        .unwrap();
+    let guard = s.core.tree_lock(&w2.id).await;
+    let req = |what: &str, id: &str| -> reqwest::RequestBuilder {
+        let r = match what {
+            "改访问设置" => c
+                .put(s.api(&format!("/pages/{id}/access")))
+                .json(&json!({ "inherit": false, "general": "view" })),
+            "删除" => c.delete(s.api(&format!("/pages/{id}"))),
+            "放回" => c.post(s.api(&format!("/trash/{id}/restore"))),
+            _ => c.delete(s.api(&format!("/trash/{id}"))),
+        };
+        as_user(r, "bob")
+    };
+    for what in ["改访问设置", "删除", "放回", "彻底删除"] {
+        let mut seen = Vec::new();
+        for id in [q.id.as_str(), "nope00000000"] {
+            let (st, body) = tokio::time::timeout(Duration::from_secs(2), send(req(what, id)))
+                .await
+                .unwrap_or_else(|_| panic!("{what}：不是成员也在别的工作区的树锁上排队"));
+            seen.push((st, body.replace(id, "<id>")));
+        }
+        assert_eq!(seen[0].0, 404, "{what}：{seen:?}");
+        assert_eq!(seen[0], seen[1], "{what}：不是成员和不存在回的不一样");
+    }
+    drop(guard);
     s.stop().await;
 }

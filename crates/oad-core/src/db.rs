@@ -403,14 +403,29 @@ impl Core {
         Ok((seq, changes))
     }
 
+    /// 删行（进回收站）。和删除页面（[`Core::delete_page`]）走同一个流程（M5 安全修复第三轮）：在树锁里，
+    /// 先把行下面调用者不能编辑的子树挪到库的上级下面，再把行连同它下面的其余页面一起放进回收站。
+    /// 以前只动行自己：行下面的私密页还挂在回收站里的行下面，彻底删行（到期自动清）时被连带删掉。
     pub async fn delete_db_rows(
         &self,
         db_id: &str,
         who: &Principal,
         ids: Vec<String>,
     ) -> Result<i64> {
+        // 先查一遍（不是成员、看不到的不排队），拿到树锁以后再查一遍
         let (page, _) = self.db_for(db_id, who, true).await?;
-        let seq = self
+        let _tree = self.tree_lock(&page.workspace_id).await;
+        let (page, _) = self.db_for(db_id, who, true).await?;
+        for rid in &ids {
+            if let Some(r) = self.storage.page(rid).await?
+                && r.kind == "row"
+                && r.deleted_at.is_none()
+                && r.parent_id.as_deref() == Some(db_id)
+            {
+                self.spare_protected(&r, who).await?;
+            }
+        }
+        let (seq, gone) = self
             .storage
             .delete_db_rows(db_id, ids.clone(), &eng::person_ref(who))
             .await?;
@@ -422,6 +437,10 @@ impl Core {
         self.storage
             .set_deleted_by(ids, &eng::person_ref(who))
             .await?;
+        // 跟着行进回收站的页面：侧栏、搜索去掉（行不在侧栏里）
+        for p in gone.into_iter().filter(|p| p.kind != "row") {
+            self.events.page(crate::EventKind::Deleted, p);
+        }
         Ok(seq)
     }
 
@@ -845,35 +864,70 @@ impl Core {
         if self.storage.db_schema_op(db_id, seq).await?.is_some() {
             return self.undo_schema(db_id, who, seq).await;
         }
+        let ops = self.storage.db_op_cells(db_id, seq).await?;
+        // 加 / 删行（`*`）会改树（行和行下面的页面进出回收站）：和删除、放回一样在树锁里做，拿到锁以后再查一遍
+        // （M5 安全修复第三轮）
+        let rows = ops.iter().any(|(_, p)| p == "*");
+        let _tree = if rows {
+            Some(self.tree_lock(&page.workspace_id).await)
+        } else {
+            None
+        };
+        let (page, meta) = if rows {
+            self.db_for(db_id, who, true).await?
+        } else {
+            (page, meta)
+        };
         // 撤销格子改动等于写这些列：看不到的关联列不能撤（M5 安全修复）。加 / 删行（`*`）照旧可以
-        let cells: Vec<String> = self
-            .storage
-            .db_op_cells(db_id, seq)
-            .await?
+        let cells: Vec<String> = ops
             .into_iter()
             .map(|(_, p)| p)
             .filter(|p| p != "*")
             .collect();
         self.check_hidden_writes(&page, &meta, who, cells.iter())
             .await?;
+        // 撤销加行就是删行：先把行下面调用者不能编辑的子树挪出来（同 delete_db_rows）
+        if rows {
+            for rid in self.storage.db_op_added_rows(db_id, seq).await? {
+                if let Some(r) = self.storage.page(&rid).await?
+                    && r.kind == "row"
+                    && r.deleted_at.is_none()
+                    && r.parent_id.as_deref() == Some(db_id)
+                {
+                    self.spare_protected(&r, who).await?;
+                }
+            }
+        }
         let title_key = eng::title_key(&meta.schema)?;
-        let (new_seq, titles, back) = self
+        let undo = self
             .storage
             .undo_db_ops(db_id, seq, &title_key, &eng::person_ref(who))
             .await?;
-        for (row, t) in titles {
+        for (row, t) in undo.titles {
             self.hub.set_title(&row, t).await?;
         }
-        // 放回来的行：正文重新进搜索
-        for row in back {
-            self.search.touch_page(&row);
+        if !undo.back.is_empty()
+            && let Ok(ix) = self.access_index(&page.workspace_id).await
+        {
+            ix.note_all(&undo.back);
+        }
+        // 放回来的行和行下面的页面：正文重新进搜索；页面回到侧栏
+        for p in undo.back {
+            self.search.touch_page(&p.id);
+            if p.kind != "row" {
+                self.events.page(crate::EventKind::Created, p);
+            }
+        }
+        // 跟着行进回收站的页面：侧栏、搜索去掉
+        for p in undo.gone.into_iter().filter(|p| p.kind != "row") {
+            self.events.page(crate::EventKind::Deleted, p);
         }
         self.emit_db(
             &page.workspace_id,
             "db.changed",
-            json!({ "db_id": db_id, "seq": new_seq }),
+            json!({ "db_id": db_id, "seq": undo.seq }),
         );
-        Ok(json!({ "seq": new_seq }))
+        Ok(json!({ "seq": undo.seq }))
     }
 
     /// 公开分享里的表格（不查权限，调用方确认过在分享范围里）：按第一个视图（或给的视图）的筛选、排序、隐藏的列，

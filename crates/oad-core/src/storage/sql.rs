@@ -17,6 +17,11 @@ pub trait Engine: Send + Sync + 'static {
     where
         R: Send + 'static,
         F: FnOnce(&mut Conn) -> Result<R> + Send + 'static;
+
+    /// 单进程锁丢了（见 [`super::instance`]；只有 Postgres 会丢）。
+    fn instance_lock_lost(&self) -> bool {
+        false
+    }
 }
 
 /// 存储：引擎 + 共用的 SQL。用 [`super::sqlite::Sqlite`] 或 [`super::pg::Postgres`]。
@@ -152,6 +157,62 @@ fn ancestors(c: &mut Conn, id: &str) -> Result<Vec<String>> {
     Ok(rows)
 }
 
+/// 把 root 和它下面还没进回收站的节点放进回收站（`trash_root` 是 root，回收站里是 root 这一项），返回放进去的（从浅到深）。
+/// 删除页面、删行（删行接口、撤销加行）共用：行下面的页面跟着行（M5 安全修复第三轮：以前删行只动行自己，
+/// 下面的页面还挂在回收站里的行下面，彻底删行时被连带删掉）。
+fn trash_subtree(tx: &mut Conn, root: &str, now: i64) -> Result<Vec<Page>> {
+    let ids: Vec<String> = {
+        let mut st = tx.prepare_cached(
+            "WITH RECURSIVE sub(id, depth) AS (
+                SELECT id, 0 FROM pages WHERE id = ?1
+                UNION ALL
+                SELECT p.id, sub.depth + 1 FROM pages p JOIN sub ON p.parent_id = sub.id
+                WHERE p.deleted_at IS NULL
+             ) SELECT id FROM sub ORDER BY depth",
+        )?;
+        st.query_map(params![root], |r| r.get(0))?
+    };
+    let mut out = Vec::with_capacity(ids.len());
+    for pid in &ids {
+        let n = tx.execute(
+            "UPDATE pages SET deleted_at = ?2, trash_root = ?3 WHERE id = ?1 AND deleted_at IS NULL",
+            params![pid, now, root],
+        )?;
+        if n > 0
+            && let Some(p) = get_page(tx, pid)?
+        {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
+/// 放回 root 和跟它一起进回收站的子孙（`trash_root` 是 root 的），返回放回来的。从回收站放回、撤销删行共用。
+fn restore_subtree(tx: &mut Conn, root: &str) -> Result<Vec<Page>> {
+    let ids: Vec<String> = {
+        let mut st = tx.prepare_cached(
+            "WITH RECURSIVE sub(id) AS (
+                SELECT id FROM pages WHERE id = ?1
+                UNION ALL
+                SELECT p.id FROM pages p JOIN sub ON p.parent_id = sub.id
+                WHERE p.deleted_at IS NOT NULL AND p.trash_root = ?1
+             ) SELECT id FROM sub",
+        )?;
+        st.query_map(params![root], |r| r.get(0))?
+    };
+    let mut out = Vec::with_capacity(ids.len());
+    for pid in &ids {
+        tx.execute(
+            "UPDATE pages SET deleted_at = NULL, trash_root = NULL WHERE id = ?1",
+            params![pid],
+        )?;
+        if let Some(p) = get_page(tx, pid)? {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
 fn sql_err(e: DbError) -> Error {
     match e {
         DbError::Constraint(m) => Error::Conflict(m),
@@ -161,6 +222,10 @@ fn sql_err(e: DbError) -> Error {
 
 #[async_trait]
 impl<E: Engine> Storage for SqlStore<E> {
+    fn instance_lock_lost(&self) -> bool {
+        self.engine.instance_lock_lost()
+    }
+
     async fn create_user(&self, u: NewUser) -> Result<User> {
         self.write(move |c| {
             let user = User {
@@ -549,28 +614,7 @@ impl<E: Engine> Storage for SqlStore<E> {
                     &None,
                 )?;
             }
-            let ids: Vec<String> = {
-                let mut st = tx.prepare_cached(
-                    "WITH RECURSIVE sub(id, depth) AS (
-                        SELECT id, 0 FROM pages WHERE id = ?1
-                        UNION ALL
-                        SELECT p.id, sub.depth + 1 FROM pages p JOIN sub ON p.parent_id = sub.id
-                        WHERE p.deleted_at IS NULL
-                     ) SELECT id FROM sub ORDER BY depth",
-                )?;
-                st.query_map(params![&id], |r| r.get(0))?
-
-            };
-            let mut out = Vec::with_capacity(ids.len());
-            for pid in &ids {
-                tx.execute(
-                    "UPDATE pages SET deleted_at = ?2, trash_root = ?3 WHERE id = ?1 AND deleted_at IS NULL",
-                    params![pid, now, id],
-                )?;
-                if let Some(p) = get_page(&mut tx, pid)? {
-                    out.push(p);
-                }
-            }
+            let out = trash_subtree(&mut tx, &id, now)?;
             tx.commit()?;
             Ok(out)
         })
@@ -1472,12 +1516,18 @@ impl<E: Engine> Storage for SqlStore<E> {
         .await
     }
 
-    async fn delete_db_rows(&self, db_id: &str, ids: Vec<String>, by: &str) -> Result<i64> {
+    async fn delete_db_rows(
+        &self,
+        db_id: &str,
+        ids: Vec<String>,
+        by: &str,
+    ) -> Result<(i64, Vec<Page>)> {
         let (id, by) = (db_id.to_string(), by.to_string());
         self.write(move |c| {
             let mut tx = c.transaction()?;
             let seq = bump_seq(&mut tx, &id)?;
             let now = ids::now_ms();
+            let mut gone = Vec::new();
             for rid in ids {
                 let Some(row) = tx
                     .prepare_cached(&format!("SELECT {ROW_COLS} FROM db_rows WHERE row_id = ?1 AND db_id = ?2 AND deleted_at IS NULL"))?
@@ -1487,14 +1537,12 @@ impl<E: Engine> Storage for SqlStore<E> {
                     continue;
                 };
                 tx.execute("UPDATE db_rows SET deleted_at = ?2, seq = ?3 WHERE row_id = ?1", params![rid, now, seq])?;
-                tx.execute(
-                    "UPDATE pages SET deleted_at = ?2, trash_root = ?1 WHERE id = ?1 AND deleted_at IS NULL",
-                    params![rid, now],
-                )?;
+                // 行连同它下面的页面（M5 安全修复第三轮）
+                gone.extend(trash_subtree(&mut tx, &rid, now)?);
                 log_op(&mut tx, &At { db: &id, seq, by: &by, at: now }, &rid, "*", &Some(serde_json::Value::Object(row.props)), &None)?;
             }
             tx.commit()?;
-            Ok(seq)
+            Ok((seq, gone))
         })
         .await
     }
@@ -1951,28 +1999,8 @@ impl<E: Engine> Storage for SqlStore<E> {
                     params![id, pos],
                 )?;
             }
-            // 连同一起删的（删除时间一样的）子孙
-            let ids: Vec<String> = {
-                let mut st = tx.prepare_cached(
-                    "WITH RECURSIVE sub(id) AS (
-                        SELECT id FROM pages WHERE id = ?1
-                        UNION ALL
-                        SELECT p.id FROM pages p JOIN sub ON p.parent_id = sub.id
-                        WHERE p.deleted_at IS NOT NULL AND p.trash_root = ?1
-                     ) SELECT id FROM sub",
-                )?;
-                st.query_map(params![id], |r| r.get(0))?
-            };
-            let mut out = Vec::with_capacity(ids.len());
-            for pid in &ids {
-                tx.execute(
-                    "UPDATE pages SET deleted_at = NULL, trash_root = NULL WHERE id = ?1",
-                    params![pid],
-                )?;
-                if let Some(p) = get_page(&mut tx, pid)? {
-                    out.push(p);
-                }
-            }
+            // 连同一起删的子孙
+            let out = restore_subtree(&mut tx, &id)?;
             tx.commit()?;
             Ok(out)
         })
@@ -1988,16 +2016,32 @@ impl<E: Engine> Storage for SqlStore<E> {
             if root.deleted_at.is_none() {
                 return Err(Error::BadRequest("要先移到回收站才能彻底删除".into()));
             }
+            // 只走回收站里的节点（库的行跟着库，M5 安全修复第三轮）：以前不看 deleted_at，挂在回收站里的节点下面、
+            // 没在回收站里的页面也一起删掉
             let ids: Vec<String> = {
                 let mut st = tx.prepare_cached(
                     "WITH RECURSIVE sub(id, depth) AS (
                         SELECT id, 0 FROM pages WHERE id = ?1
                         UNION ALL
                         SELECT p.id, sub.depth + 1 FROM pages p JOIN sub ON p.parent_id = sub.id
+                        WHERE p.deleted_at IS NOT NULL OR p.kind = 'row'
                      ) SELECT id FROM sub ORDER BY depth DESC",
                 )?;
                 st.query_map(params![&id], |r| r.get(0))?
             };
+            // 下面还挂着没在回收站里的页面：不删（调用方先挪走，见 Core::purge）
+            for pid in &ids {
+                let live: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM pages WHERE parent_id = ?1 AND deleted_at IS NULL AND kind != 'row')",
+                    params![pid],
+                    |r| r.get(0),
+                )?;
+                if live {
+                    return Err(Error::Conflict(
+                        "下面还有没在回收站里的页面，先把它们挪走".into(),
+                    ));
+                }
+            }
             let mut files: Vec<String> = Vec::new();
             let mut art: Vec<String> = Vec::new();
             for pid in &ids {
@@ -2233,7 +2277,7 @@ impl<E: Engine> Storage for SqlStore<E> {
         seq: i64,
         title_key: &str,
         by: &str,
-    ) -> Result<(i64, Vec<(String, String)>, Vec<String>)> {
+    ) -> Result<DbUndo> {
         let (id, tk, by) = (db_id.to_string(), title_key.to_string(), by.to_string());
         self.write(move |c| {
             let mut tx = c.transaction()?;
@@ -2249,6 +2293,7 @@ impl<E: Engine> Storage for SqlStore<E> {
             let parse = |x: &Option<String>| x.as_ref().and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok());
             let mut titles = Vec::new();
             let mut back = Vec::new();
+            let mut gone = Vec::new();
             for (rid, prop, old, new) in ops {
                 let (old, new) = (parse(&old), parse(&new));
                 let Some(mut row) = tx
@@ -2259,24 +2304,20 @@ impl<E: Engine> Storage for SqlStore<E> {
                     continue;
                 };
                 match prop.as_str() {
-                    // 新建的行：删掉
+                    // 新建的行：删掉，连同它下面的页面（和删行一样，M5 安全修复第三轮）
                     "*" if old.is_none() => {
                         if row.deleted_at.is_none() {
                             tx.execute("UPDATE db_rows SET deleted_at = ?2, seq = ?3 WHERE row_id = ?1", params![rid, now, new_seq])?;
-                            tx.execute(
-                    "UPDATE pages SET deleted_at = ?2, trash_root = ?1 WHERE id = ?1 AND deleted_at IS NULL",
-                    params![rid, now],
-                )?;
+                            gone.extend(trash_subtree(&mut tx, &rid, now)?);
                             log_op(&mut tx, &at, &rid, "*", &Some(serde_json::Value::Object(row.props)), &None)?;
                         }
                     }
-                    // 删掉的行：放回
+                    // 删掉的行：放回，连同跟它一起进回收站的页面（和从回收站放回一样）
                     "*" => {
                         if row.deleted_at.is_some() {
                             tx.execute("UPDATE db_rows SET deleted_at = NULL, seq = ?2 WHERE row_id = ?1", params![rid, new_seq])?;
-                            tx.execute("UPDATE pages SET deleted_at = NULL, trash_root = NULL WHERE id = ?1", params![rid])?;
+                            back.extend(restore_subtree(&mut tx, &rid)?);
                             log_op(&mut tx, &at, &rid, "*", &None, &Some(serde_json::Value::Object(row.props)))?;
-                            back.push(rid.clone());
                         }
                     }
                     "@position" => {
@@ -2311,7 +2352,12 @@ impl<E: Engine> Storage for SqlStore<E> {
                 }
             }
             tx.commit()?;
-            Ok((new_seq, titles, back))
+            Ok(DbUndo {
+                seq: new_seq,
+                titles,
+                back,
+                gone,
+            })
         })
         .await
     }
@@ -2398,6 +2444,19 @@ impl<E: Engine> Storage for SqlStore<E> {
                     .query_row(params![h], |r| blob_row(r, 0))
                     .optional()?,
             )
+        })
+        .await
+    }
+
+    async fn blob_unused(&self, hash: &str) -> Result<bool> {
+        let h = hash.to_string();
+        self.read(move |c| {
+            let listed: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM blobs WHERE hash = ?1)",
+                params![&h],
+                |r| r.get(0),
+            )?;
+            Ok(!listed && !blob_in_use(c, &h)?)
         })
         .await
     }
@@ -3641,6 +3700,17 @@ impl<E: Engine> Storage for SqlStore<E> {
                 "SELECT row_id, prop FROM db_ops WHERE db_id = ?1 AND seq = ?2 ORDER BY id",
             )?
             .query_map(params![id, seq], |r| Ok((r.get(0)?, r.get(1)?)))?)
+        })
+        .await
+    }
+
+    async fn db_op_added_rows(&self, db_id: &str, seq: i64) -> Result<Vec<String>> {
+        let id = db_id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(
+                "SELECT row_id FROM db_ops WHERE db_id = ?1 AND seq = ?2 AND prop = '*' AND old IS NULL ORDER BY id",
+            )?
+            .query_map(params![id, seq], |r| r.get(0))?)
         })
         .await
     }

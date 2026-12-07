@@ -1318,9 +1318,6 @@ impl Core {
         let hash = hex(&Sha256::digest(&data));
         let mime = mime_for(&path);
         let size = data.len() as i64;
-        if self.storage.blob(&hash).await?.is_none() {
-            self.media.blobs.put(&hash, data).await?;
-        }
         let blob = BlobInfo {
             hash: hash.clone(),
             size,
@@ -1330,6 +1327,15 @@ impl Core {
             blurhash: None,
             duration_ms: None,
         };
+        if self.storage.blob(&hash).await?.is_none() {
+            // 在内容的锁里写、马上记进 blobs 表（之后的事务里照旧 INSERT OR IGNORE）：彻底删除后在后台删同样的内容时
+            // 看得到它又有人用了，不会把刚写进来的删掉（M5 安全修复第三轮）
+            let _gate = self.media.gate(&hash).await;
+            if self.storage.blob(&hash).await?.is_none() {
+                self.media.blobs.put(&hash, data).await?;
+                self.storage.put_blob(blob.clone()).await?;
+            }
+        }
         Ok((
             ArtifactFile {
                 path,

@@ -167,6 +167,65 @@ pub async fn join_default(
     Ok(role)
 }
 
+/// 默认工作区：第一个；还没有就建一个。
+pub async fn default_workspace(storage: &dyn Storage) -> Result<Workspace> {
+    match storage.workspaces().await?.into_iter().next() {
+        Some(w) => Ok(w),
+        None => storage.create_workspace(DEFAULT_WORKSPACE).await,
+    }
+}
+
+/// 建内置账号用户（带密码），加进工作区：给了 role 就是这个角色，否则按 [`join_default`]。返回用户和角色。
+/// 只用存储（不记审计，审计由调用方记 `member.joined`）：命令行 `user add` 不开 `Core`，服务器在跑时也能用。
+pub async fn add_user(
+    storage: &dyn Storage,
+    workspace_id: &str,
+    email: &str,
+    name: &str,
+    password: &str,
+    role: Option<Role>,
+) -> Result<(User, Role)> {
+    let email = email.trim();
+    if email.is_empty() || !email.contains('@') {
+        return Err(Error::BadRequest("邮箱格式不对".into()));
+    }
+    if password.len() < 8 {
+        return Err(Error::BadRequest("密码至少 8 位".into()));
+    }
+    let user = storage
+        .create_user(NewUser {
+            name: if name.is_empty() {
+                email.split('@').next().unwrap_or(email).into()
+            } else {
+                name.into()
+            },
+            email: Some(email.into()),
+            password_hash: Some(auth::hash_password(password).await?),
+            external_id: None,
+            kind: PrincipalKind::User,
+        })
+        .await
+        .map_err(|e| match e {
+            Error::Conflict(_) => Error::Conflict(format!("邮箱 {email} 已经注册过")),
+            e => e,
+        })?;
+    let role = match role {
+        Some(r) => {
+            storage.set_member(workspace_id, &user.id, r).await?;
+            r
+        }
+        None => join_default(storage, workspace_id, &user.id).await?,
+    };
+    Ok((user, role))
+}
+
+/// [`add_user`] 之后记的审计（`member.joined`，`via: admin`）。
+pub fn user_added(workspace_id: &str, user: &User, role: Role) -> audit::Entry {
+    audit::Entry::new(workspace_id, "member.joined")
+        .target("user", &user.id, Some(&user.name))
+        .detail(serde_json::json!({ "via": "admin", "role": role.as_str() }))
+}
+
 pub struct Core {
     pub storage: Arc<dyn Storage>,
     pub hub: DocHub,
@@ -208,9 +267,9 @@ pub struct Core {
     pub oidc: oidc::OidcSlot,
     /// 按工作区的树锁（M5 安全修复第二轮），见 [`Core::tree_lock`]。
     tree_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// 测试钩子（平时不挂），见 [`testhook`]。
+    /// 测试钩子（平时不挂），见 [`testhook`]。后台任务（彻底删除后删文件存储里的内容）也用，所以是 Arc。
     #[doc(hidden)]
-    pub pauses: testhook::Pauses,
+    pub pauses: Arc<testhook::Pauses>,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -252,10 +311,7 @@ impl Core {
         notify: NotifyConfig,
         media_cfg: MediaConfig,
     ) -> Result<Arc<Core>> {
-        let default_workspace = match storage.workspaces().await?.into_iter().next() {
-            Some(w) => w,
-            None => storage.create_workspace(DEFAULT_WORKSPACE).await?,
-        };
+        let default_workspace = default_workspace(storage.as_ref()).await?;
         // 访问索引：JWT 登录按 claims 改了成员角色时也要让它加代次（长连接重新判断）
         let access = Arc::new(access::AccessHub::default());
         let provider: Arc<dyn AuthProvider> = match auth {
@@ -377,45 +433,9 @@ impl Core {
         password: &str,
         role: Option<Role>,
     ) -> Result<User> {
-        let email = email.trim();
-        if email.is_empty() || !email.contains('@') {
-            return Err(Error::BadRequest("邮箱格式不对".into()));
-        }
-        if password.len() < 8 {
-            return Err(Error::BadRequest("密码至少 8 位".into()));
-        }
-        let user = self
-            .storage
-            .create_user(NewUser {
-                name: if name.is_empty() {
-                    email.split('@').next().unwrap_or(email).into()
-                } else {
-                    name.into()
-                },
-                email: Some(email.into()),
-                password_hash: Some(auth::hash_password(password).await?),
-                external_id: None,
-                kind: PrincipalKind::User,
-            })
-            .await
-            .map_err(|e| match e {
-                Error::Conflict(_) => Error::Conflict(format!("邮箱 {email} 已经注册过")),
-                e => e,
-            })?;
-        let role = match role {
-            Some(r) => {
-                self.storage
-                    .set_member(&self.default_workspace.id, &user.id, r)
-                    .await?;
-                r
-            }
-            None => join_default(&*self.storage, &self.default_workspace.id, &user.id).await?,
-        };
-        self.audit(
-            audit::Entry::new(&self.default_workspace.id, "member.joined")
-                .target("user", &user.id, Some(&user.name))
-                .detail(serde_json::json!({ "via": "admin", "role": role.as_str() })),
-        );
+        let ws = &self.default_workspace.id;
+        let (user, role) = add_user(&*self.storage, ws, email, name, password, role).await?;
+        self.audit(user_added(ws, &user, role));
         Ok(user)
     }
 
@@ -472,6 +492,26 @@ impl Core {
             Some(p) => Some(self.tree_lock(&p.workspace_id).await),
             None => None,
         })
+    }
+
+    /// 同上，先查调用者是不是节点所在工作区的成员（M5 安全修复第三轮）：不是成员不在别人的树锁上排队，
+    /// 和节点不存在一样马上报 404（报错一样，看不出这个编号在不在）。完整的检查照旧在锁里做。
+    pub(crate) async fn tree_lock_member(
+        &self,
+        id: &str,
+        who: &Principal,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let missing = || Error::NotFound(format!("页面 {id} 不存在"));
+        let p = self.storage.page(id).await?.ok_or_else(missing)?;
+        if self
+            .storage
+            .member_role(&p.workspace_id, &who.user_id)
+            .await?
+            .is_none()
+        {
+            return Err(missing());
+        }
+        Ok(self.tree_lock(&p.workspace_id).await)
     }
 
     pub async fn require(&self, workspace_id: &str, who: &Principal, write: bool) -> Result<Role> {
@@ -613,36 +653,13 @@ impl Core {
     }
 
     pub async fn delete_page(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
-        // 检查和写入在树锁里（M5 安全修复第二轮）
-        let _tree = self.tree_lock_for(id).await?;
+        // 检查和写入在树锁里（M5 安全修复第二轮）；不是成员不排队（第三轮）
+        let _tree = self.tree_lock_member(id, who).await?;
         let (page, _) = self.page_for(id, who, true).await?;
-        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪到被删节点原来的上级下面。
-        // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变。
-        // 删的是一行也一样：行下面可以建页面（第二轮）
+        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪出来，谁能看到、谁能改都不变。
+        // 删的是一行也一样：行下面可以建页面（第二轮）；行下面的挪到库的上级下面（第三轮）。
         // 已经单独进了回收站的（有自己的 trash_root）不挪、不报错，直接跳过：删除本来就不碰回收站里的（第二轮）
-        let tops: Vec<Page> = self
-            .protected_tops(&page, who)
-            .await?
-            .into_iter()
-            .filter(|h| h.deleted_at.is_none())
-            .collect();
-        if !tops.is_empty() {
-            let ix = self.access_index(&page.workspace_id).await?;
-            for h in tops {
-                // 调用者可能看不到它：出错时错误里不带它的编号
-                let moved = self
-                    .storage
-                    .move_page(&h.id, page.parent_id.clone(), Placement::Last)
-                    .await
-                    .map_err(conceal)?;
-                ix.note(&moved.id, moved.parent_id.as_deref());
-                // 看得到它的人收到 page.moved（按节点过滤），侧栏跟着变
-                self.events.page(EventKind::Moved, moved);
-            }
-            // 挪走的节点自己有设置，谁能看到、谁能改都不变：只让索引换代，不加 epoch、不给 SSE 发 resync（第二轮）。
-            // 以前发 resync，所有订阅者都收得到，删的人就知道了“这个节点下面有我看不到的东西”
-            self.access.bump(&page.workspace_id, false);
-        }
+        self.spare_protected(&page, who).await?;
         let gone = self.storage.delete_page(id).await?;
         self.storage
             .set_deleted_by(vec![id.to_string()], &dbengine::person_ref(who))

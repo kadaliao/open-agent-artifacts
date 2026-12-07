@@ -1390,9 +1390,8 @@ impl Core {
         let version = version.map(str::trim).filter(|v| !v.is_empty());
         match self.storage.delete_types(workspace_id, id, version).await? {
             TypeDelete::Done { versions, blobs } => {
-                for h in blobs {
-                    let _ = self.media.blobs.delete(&h).await;
-                }
+                // 删之前再查一次没人用（同彻底删除，M5 安全修复第三轮）
+                self.media.delete_unused(&blobs, false).await;
                 self.audit(
                     crate::audit::Entry::new(workspace_id, "type.uninstalled")
                         .by(who)

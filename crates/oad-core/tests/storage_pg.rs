@@ -1,9 +1,11 @@
 //! Postgres 存储：表结构升级和几样核心操作。要设 OAD_TEST_POSTGRES_URL 才跑（没设就跳过），
 //! 每个测试用自己的 schema，跑完删掉。
 use oad_core::model::*;
+use oad_core::storage::InstanceLock;
 use oad_core::storage::pg::Postgres;
 use oad_core::{Error, Storage};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 fn url() -> Option<String> {
     std::env::var("OAD_TEST_POSTGRES_URL")
@@ -100,9 +102,9 @@ macro_rules! need_pg {
 async fn migrate_users_pages() {
     let url = need_pg!();
     let sc = Schema::new(&url);
-    let s = sc.open().await;
-    // 再连一次：表结构不重复建
+    // 关掉再连一次：表结构不重复建（同一个 schema 只能有一个打开着：单进程锁）
     drop(sc.open().await);
+    let s = sc.open().await;
     let v = sc
         .sql(format!(
             "SELECT max(version) FROM {}.oad_migrations",
@@ -341,13 +343,17 @@ async fn databases() {
     assert_eq!(changed.len(), 1);
     let ops = s.db_ops(&db.id, None, None, 50, None).await.unwrap();
     assert_eq!(ops.len(), 6);
-    let (seq3, titles, _) = s.undo_db_ops(&db.id, 2, "t", "me").await.unwrap();
-    assert_eq!(seq3, 3);
-    assert_eq!(titles, vec![(ids[1].clone(), "r2".to_string())]);
-    let seq4 = s
+    let undo = s.undo_db_ops(&db.id, 2, "t", "me").await.unwrap();
+    assert_eq!(undo.seq, 3);
+    assert_eq!(undo.titles, vec![(ids[1].clone(), "r2".to_string())]);
+    let (seq4, gone) = s
         .delete_db_rows(&db.id, vec![ids[0].clone()], "me")
         .await
         .unwrap();
+    assert_eq!(
+        gone.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+        vec![ids[0].clone()]
+    );
     let (_, _, deleted) = s.db_rows(&db.id, Some(seq4 - 1)).await.unwrap();
     assert_eq!(deleted, vec![ids[0].clone()]);
     let v = s
@@ -794,4 +800,138 @@ async fn artifact_rows() {
             .unwrap()
             .is_none()
     );
+}
+
+/// 单进程锁（Postgres；SQLite 的在 instance_lock.rs）：同一个 schema 第二个连不上（等一会儿后报错，说清楚库和 schema，
+/// 不带地址和密码）；两个 int4 的键和写事务的一个 bigint 的键不在一个空间里；别的 schema 不受影响；一次性命令（`Shared`）
+/// 不等；关掉以后马上能再连；拿着锁的连接断了就不再写，读照常。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn instance_lock() {
+    let url = need_pg!();
+    let sc = Schema::new(&url);
+    let name = sc.name.clone();
+    let short = InstanceLock::Wait(Duration::from_millis(600));
+    let connect = |lock| {
+        let (url, name) = (url.clone(), name.clone());
+        async move { Postgres::connect_full(&url, Some(&name), 4, lock).await }
+    };
+    let s = connect(short).await.unwrap();
+
+    // 第二个：重试一会儿（这里 0.6 秒，服务器默认 30 秒）还拿不到，报错
+    let t = Instant::now();
+    let e = connect(short)
+        .await
+        .err()
+        .expect("同一个 schema 第二个应该连不上");
+    assert!(
+        t.elapsed() >= Duration::from_millis(600),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(
+        matches!(
+            &e,
+            Error::Coded {
+                code: "instance_locked",
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    let db: String = sc.sql("SELECT current_database()::text".into()).await[0].get(0);
+    let msg = e.to_string();
+    assert!(
+        msg.contains("另一个服务器进程正在用这个数据库")
+            && msg.contains(&format!("库 {db}，schema {name}"))
+            && msg.contains("一个数据库只支持一个服务器进程"),
+        "{msg}"
+    );
+    assert!(
+        !msg.contains("postgres://") && !msg.contains('@'),
+        "不带地址：{msg}"
+    );
+    let en = oad_core::i18n::translate(&[oad_core::i18n::CORE], oad_core::i18n::Lang::En, &msg);
+    assert_eq!(
+        en,
+        format!(
+            "Another server process is already using this database (database {db}, schema {name}). Only one server process per database is supported: stop the other process first"
+        )
+    );
+
+    // 键的空间：拿着单进程锁时，别的连接拿得到写事务那把（一个 bigint：hashtext(schema)），拿不到同样两个 int4 的
+    let r = sc
+        .sql(format!(
+            "SELECT pg_try_advisory_lock(hashtext('{name}')::bigint), \
+             pg_try_advisory_lock(hashtext('oad-instance'), hashtext('{name}'))"
+        ))
+        .await;
+    assert_eq!(
+        (r[0].get::<_, bool>(0), r[0].get::<_, bool>(1)),
+        (true, false)
+    );
+    // 拿着锁时照常写（每个写事务都拿那把 bigint 的）
+    let ws = s.create_workspace("w").await.unwrap();
+
+    // 别的 schema 不受影响
+    let other = Schema::new(&url);
+    let t = Instant::now();
+    let s2 = Postgres::connect_full(&url, Some(&other.name), 4, short)
+        .await
+        .unwrap();
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    s2.create_workspace("w2").await.unwrap();
+
+    // Shared：被占着不等，照样打开，读写服务器每次都从库里取的数据
+    let t = Instant::now();
+    let cli = connect(InstanceLock::Shared).await.unwrap();
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    let u = cli.create_user(new_user("c")).await.unwrap();
+    cli.set_member(&ws.id, &u.id, Role::Editor).await.unwrap();
+    assert_eq!(s.members(&ws.id).await.unwrap().len(), 1);
+    drop(cli);
+
+    // 关掉以后马上能再连（drop 时等锁放掉）
+    drop(s);
+    let s = connect(short).await.unwrap();
+
+    // 拿着锁的连接断了：几秒内发现，不再写（报 instance_lock_lost），读照常
+    sc.sql(format!(
+        "SELECT pg_terminate_backend(pid)::text FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 \
+         AND classid = (hashtext('oad-instance')::bigint & 4294967295)::oid \
+         AND objid = (hashtext('{name}')::bigint & 4294967295)::oid"
+    ))
+    .await;
+    let end = Instant::now() + Duration::from_secs(20);
+    while !s.instance_lock_lost() {
+        assert!(Instant::now() < end, "20 秒内没发现锁丢了");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let e = s.create_workspace("x").await.expect_err("锁丢了不该再写");
+    assert!(
+        matches!(
+            &e,
+            Error::Coded {
+                code: "instance_lock_lost",
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(e.to_string().contains(&format!("schema {name}")), "{e}");
+    assert_eq!(s.workspaces().await.unwrap().len(), 1, "读照常");
+    // 锁已经不在了：别的进程能拿到（这个进程不会再写）
+    let s3 = connect(short).await.unwrap();
+    drop(s3);
+    drop(s);
+    drop(s2);
+}
+
+fn new_user(name: &str) -> NewUser {
+    NewUser {
+        name: name.into(),
+        email: Some(format!("{name}@example.com")),
+        password_hash: None,
+        external_id: None,
+        kind: PrincipalKind::User,
+    }
 }

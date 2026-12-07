@@ -2,10 +2,14 @@
 //! 驱动的差别收在 [`db`] 里。
 //! 页面树的改动（建、移动、删除）要在一个事务里读同级、算位置、查环，所以做成整体的方法；
 //! 位置和查环的算法在 [`crate::position`] / [`crate::tree`]，各实现共用。
+//! 一个数据库只给一个服务器进程用：打开时拿单进程锁，见 [`instance`]。
 pub mod db;
+pub mod instance;
 pub mod pg;
 pub mod sql;
 pub mod sqlite;
+
+pub use instance::InstanceLock;
 
 use crate::Result;
 use crate::access::{AccessSnapshot, General, GrantRow, Group, GroupPatch, NodeAccessRow};
@@ -14,6 +18,12 @@ use async_trait::async_trait;
 
 #[async_trait]
 pub trait Storage: Send + Sync + 'static {
+    /// 单进程锁丢了（[`instance`]；Postgres 拿着锁的连接断了）：这时写都会失败，要重启进程。
+    /// 没有这种锁的实现（宿主自己的存储）不用管，默认 false。
+    fn instance_lock_lost(&self) -> bool {
+        false
+    }
+
     // 用户
     async fn create_user(&self, u: NewUser) -> Result<User>;
     async fn user(&self, id: &str) -> Result<Option<User>>;
@@ -169,6 +179,9 @@ pub trait Storage: Send + Sync + 'static {
     /// 记下一份内容（已有就不动）。
     async fn put_blob(&self, b: BlobInfo) -> Result<()>;
     async fn blob(&self, hash: &str) -> Result<Option<BlobInfo>>;
+    /// 这份内容没人用了：`blobs` 表里没有它（彻底删除、卸载类型时删掉了，之后没人再记进来），文件、转存图片、
+    /// 作品版本、类型也都不引用它。从文件存储里删之前再查一次用（M5 安全修复第三轮）。
+    async fn blob_unused(&self, hash: &str) -> Result<bool>;
     async fn create_file(&self, f: FileRow) -> Result<()>;
     async fn file(&self, id: &str) -> Result<Option<FileRow>>;
     /// 归属 home 的、内容和名字都一样的文件（复制时先找有没有现成的，最早的那个）。
@@ -186,6 +199,8 @@ pub trait Storage: Send + Sync + 'static {
     /// 放回来：连同一起删的子页面（删除时间一样的）；上级不在了就放到最外层。行要库还在。返回放回来的页面。
     async fn restore_page(&self, id: &str) -> Result<Vec<Page>>;
     /// 彻底删（必须在回收站里）：连子页面、正文、版本、评论、行；没有别的页面用的上传文件也删掉。
+    /// 只删回收站里的（M5 安全修复第三轮）：从它往下只走在回收站里的节点（库的行跟着库）；
+    /// 这些节点下面还有没在回收站里的页面时报 Conflict，什么都不删（调用方先把它们挪走）。
     /// 返回 (删掉的页面 id, 要从文件存储里删的 blob)。
     async fn purge_page(&self, id: &str) -> Result<(Vec<String>, Vec<String>)>;
     /// 在回收站里放了超过这个时刻的（单独删的那些）。
@@ -266,15 +281,9 @@ pub trait Storage: Send + Sync + 'static {
         before_seq: Option<i64>,
     ) -> Result<Vec<SchemaOpRow>>;
     /// 撤销第 seq 次的格子改动（新建的行删掉、删掉的放回、格子换回原来的值；之后又被改过的格子不动），记成新的一次。
-    /// 返回 (新 seq, 改了标题的行和新标题, 放回来的行)。
-    #[allow(clippy::type_complexity)]
-    async fn undo_db_ops(
-        &self,
-        db_id: &str,
-        seq: i64,
-        title_key: &str,
-        by: &str,
-    ) -> Result<(i64, Vec<(String, String)>, Vec<String>)>;
+    /// 删行、放回行都连同行下面的页面，和 [`Storage::delete_db_rows`]、[`Storage::restore_page`] 一样（M5 安全修复第三轮）。
+    async fn undo_db_ops(&self, db_id: &str, seq: i64, title_key: &str, by: &str)
+    -> Result<DbUndo>;
 
     /// 所有页面（含回收站里的，搜索索引启动时对比用）。
     async fn all_pages(&self) -> Result<Vec<Page>>;
@@ -312,8 +321,14 @@ pub trait Storage: Send + Sync + 'static {
         ops: Vec<CellOp>,
         by: &str,
     ) -> Result<(i64, Vec<CellChange>)>;
-    /// 删行（行页面进回收站）。返回 seq。
-    async fn delete_db_rows(&self, db_id: &str, ids: Vec<String>, by: &str) -> Result<i64>;
+    /// 删行：行页面连同它下面还没进回收站的页面一起进回收站（回收站里是这一行一项，和删除页面一样；M5 安全修复第三轮）。
+    /// 返回 (seq, 进了回收站的页面：每行从浅到深)。
+    async fn delete_db_rows(
+        &self,
+        db_id: &str,
+        ids: Vec<String>,
+        by: &str,
+    ) -> Result<(i64, Vec<Page>)>;
     /// 换表结构（和视图），记一条表结构改动，顺带改格子。返回 seq。
     async fn set_db_schema(&self, db_id: &str, w: SchemaWrite, by: &str) -> Result<i64>;
     async fn db_schema_op(&self, db_id: &str, seq: i64) -> Result<Option<SchemaOpRow>>;
@@ -449,6 +464,8 @@ pub trait Storage: Send + Sync + 'static {
     async fn split_trash(&self, top: &str, parent: Option<String>) -> Result<()>;
     /// 库里第 seq 次格子改动涉及的 (行, 属性)；加 / 删行的属性是 `*`。
     async fn db_op_cells(&self, db_id: &str, seq: i64) -> Result<Vec<(String, String)>>;
+    /// 库里第 seq 次改动新加的行（撤销它就是删掉这些行；M5 安全修复第三轮）。
+    async fn db_op_added_rows(&self, db_id: &str, seq: i64) -> Result<Vec<String>>;
     // M5 审计和设置
     /// 写一批审计（一个事务；编号由库给）。
     async fn add_audit(&self, rows: Vec<crate::audit::AuditRow>) -> Result<()>;
