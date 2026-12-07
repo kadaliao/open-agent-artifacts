@@ -14,6 +14,26 @@ OAA_PUBLIC_URL=https://docs.example.com OAA_COOKIE_SECURE=true \
 - `OAA_COOKIE_SECURE=true`: the sign-in cookie only travels over HTTPS.
 - Everything else: [Configuration](configuration.md).
 
+## One server process per database
+
+Run exactly one server process per database: one per data directory with SQLite, one per database schema with Postgres, and
+give each process its own data directory. Open documents, the search index and access caches live inside the process, so two
+processes on the same data would overwrite each other's work. The server enforces this:
+
+- At startup it takes a lock: a `.lock` file in the data directory with SQLite, an advisory lock on the schema (held on a
+  connection of its own) with Postgres. If another process holds it, the new one waits up to 30 seconds, long enough for an old
+  process that is still shutting down, then exits with `Another server process is already using this database (…). Only one
+  server process per database is supported: stop the other process first`.
+- So stop the old process before starting the new one when you restart or upgrade. systemd and Docker Compose already do this.
+  On Kubernetes, run one replica with the `Recreate` strategy rather than a rolling update. Several replicas on one database are
+  not supported.
+- With Postgres the lock belongs to a connection. If that connection is lost (the database restarted, the network dropped), the
+  process stops writing and `serve` exits with an error; your service manager restarts it and it takes the lock again. Each
+  tenant schema keeps one extra connection open for this. pgbouncer in transaction pooling mode can't carry the lock.
+- The admin commands `user add`, `file unowned` and `file claim` may run while the server is up (for example with
+  `docker compose exec`). They don't upgrade the database schema in that case, so run them with the same version as the server.
+- Network file systems (NFS, SMB) may not honor the lock file; keep the data directory on a local disk.
+
 ## Reverse proxy
 
 Forward every path (web app, `/api`, `/mcp`, share pages at `/s/…`). In particular:
@@ -138,6 +158,6 @@ docker run --rm -v oad-data:/data -v "$PWD":/backup alpine \
 
 Replace the binary (or image) and restart; with Docker Compose that is `docker compose pull && docker compose up -d`. Database schema upgrades run automatically at startup; back up first.
 
-When upgrading from a version before M5, the first start gives existing uploaded files a home (rules in [the API guide's "Who can read an uploaded file"](api.md)); files it can't place
+When upgrading from a version before 0.5, the first start gives existing uploaded files a home (rules in [the API guide's "Who can read an uploaded file"](api.md)); files it can't place
 can be read only by the uploader and admins. `open-agent-artifacts file unowned` lists them with the nodes that reference them; once you know where one belongs,
 run `open-agent-artifacts file claim <file id> <node id>`. Both commands use the same data directory as the server (`--data-dir` / `OAA_DATA_DIR`, or `OAA_DATABASE_URL`).

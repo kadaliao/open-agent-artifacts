@@ -14,6 +14,22 @@ OAA_PUBLIC_URL=https://docs.example.com OAA_COOKIE_SECURE=true \
 - `OAA_COOKIE_SECURE=true`：登录 cookie 只走 HTTPS。
 - 别的设置见[配置](configuration.md)。
 
+## 一个数据库只跑一个服务器进程
+
+一个数据库只能有一个服务器进程在用：SQLite 是一个数据目录一个进程，Postgres 是一个 schema 一个进程，每个进程也要有自己的数据目录。
+打开着的文档、搜索索引、访问权限的缓存都在进程里，两个进程用同一份数据会互相盖掉对方的改动。服务器自己会挡：
+
+- 启动时先拿一把锁：SQLite 是数据目录里的 `.lock` 文件，Postgres 是这个 schema 上的 advisory 锁（用一条单独的连接拿着）。
+  别的进程拿着的话，新进程最多等 30 秒（留给还没退干净的旧进程），还拿不到就报错退出：
+  `另一个服务器进程正在用这个数据库（……）。一个数据库只支持一个服务器进程：先停掉另一个进程再启动`。
+- 所以重启、升级时先停旧的再起新的。systemd、Docker Compose 本来就是这样做的；Kubernetes 上用一个副本、`Recreate` 策略，
+  不要滚动更新。多个副本连同一个库不支持。
+- 用 Postgres 时锁跟着那条连接走。连接断了（库重启、网络断了），这个进程就停止写入，`serve` 报错退出，由守护进程重启，重启后重新拿锁。
+  每个租户的 schema 为此多占一条连接。事务池模式的 pgbouncer 拿不住这把锁。
+- 管理命令 `user add`、`file unowned`、`file claim` 可以在服务器运行时跑（比如 `docker compose exec`），这时它们不升级表结构，
+  要用和服务器同一个版本的程序。
+- 网络文件系统（NFS、SMB）上的锁文件不一定管用，数据目录放在本地盘上。
+
 ## 反向代理
 
 要转发的：所有路径（网页、`/api`、`/mcp`、分享页 `/s/…`）。其中：
@@ -135,6 +151,6 @@ docker run --rm -v oad-data:/data -v "$PWD":/backup alpine \
 
 换掉二进制（或镜像）重启，用 Docker Compose 的话是 `docker compose pull && docker compose up -d`。数据库结构的升级在启动时自动做；升级前先备份。
 
-从 M5 之前的版本升级时，第一次启动会给已有的上传文件定归属（规则见 [API 的“文件的读权限”](api.md)），回填不到的只有上传的人和管理员能读：
+从 0.5 之前的版本升级时，第一次启动会给已有的上传文件定归属（规则见 [API 的“文件的读权限”](api.md)），回填不到的只有上传的人和管理员能读：
 `open-agent-artifacts file unowned` 列出它们和引用它们的节点，确认该归到哪一页以后用 `open-agent-artifacts file claim <文件编号> <节点编号>`。
 两个命令和服务器读同一个数据目录（`--data-dir` / `OAA_DATA_DIR`，或者 `OAA_DATABASE_URL`）。

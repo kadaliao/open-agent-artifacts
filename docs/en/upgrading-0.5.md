@@ -194,6 +194,9 @@ who can see what is the same as before. Some of the changes below apply right aw
   shared one budget; now each user has their own. A made-up token no longer buys a fresh budget either: requests that can't be
   identified count against their IP. Failed sign-ins have one more limit: at most 50 per IP per 15 minutes.
 - **The audit log keeps 365 days by default** (`OAA_AUDIT_DAYS`), so the database grows a little.
+- **Only one server process per database.** A second process on the same data directory or Postgres schema now refuses to start
+  after waiting 30 seconds. Stop the old process before starting the new one; on Kubernetes use the `Recreate` strategy. See
+  [Deployment · One server process per database](deployment.md#one-server-process-per-database).
 
 ### Databases
 
