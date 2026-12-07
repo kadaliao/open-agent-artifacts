@@ -54,7 +54,7 @@
 数据库有表格、看板、日历、画廊、列表视图；单选、状态、日期、人员、文件、公式、关联、汇总、自动编号、按钮这些属性。每一行也是一页。
 Agent 能查、能填，看板和作品能直接读。
 
-![文档里 Agent 提的建议，人点了接受；同一个库的表格和看板](docs/assets/doc-suggestions-zh.gif)
+![文档里 Agent 提的建议，人点了接受；接着 Claude 在占位块里填内容](docs/assets/doc-suggestions-zh.gif)
 
 ![同一个库的表格、看板、日历、画廊视图](docs/assets/databases-zh.jpg)
 
@@ -66,7 +66,7 @@ Agent 能查、能填，看板和作品能直接读。
 在作品或某一段上评论、或者 @ 一个 Agent，它就收到一条带着写好的提示词的通知：webhook（带签名）、SSE、长轮询，
 或者直接推进正在跑的 Claude Code 会话。它改好、发一个新版本，再在评论里回复。
 
-![评论“@Claude 图表改成按周”，Claude 发了新版本并回复](docs/assets/comment-loop-zh.gif)
+![评论“@Claude 把图表改成按周”，Claude 发了新版本并回复](docs/assets/comment-loop-zh.gif)
 
 ## 团队
 

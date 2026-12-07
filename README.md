@@ -60,7 +60,7 @@ document with placeholder blocks and fill them in one by one. Export Markdown, H
 Databases have table, board, calendar, gallery and list views; select, status, date, person, files, formulas, relations,
 rollups, unique ids and buttons. Every row is also a page. Agents query and fill them, and dashboards and artifacts can read them.
 
-![An agent's suggestion in a document, accepted by a person; a database as a table and a board](docs/assets/doc-suggestions.gif)
+![An agent's suggestion in a document, accepted by a person; then Claude filling in a placeholder block](docs/assets/doc-suggestions.gif)
 
 ![The same database as a table, a board, a calendar and a gallery](docs/assets/databases.jpg)
 
