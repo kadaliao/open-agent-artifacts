@@ -24,15 +24,12 @@
 中文版的场景一样，数据换成中文（工作区“示例公司”，看板“每周销售”，评论“@Claude 能加一条按周的趋势吗？”，投票页“周五去哪吃饭？”，
 幻灯片“第三季度回顾”，白板“上线计划”，表格“预算”，文档“上线清单”，库“内容日历”，页面“2027 路线图”，组“设计”）。
 
-## 不再引用的旧图
+## 怎么拍的
 
-改版前 README 用的，现在没有任何 md 文件引用。先留着，等新图拍好、README 不再需要时再删：
+上面 16 张都拍好了，用的是演示数据和真接口：人在网页里的操作用 Playwright 驱动系统 Chrome，Claude 的动作用它自己的 token 调真的 MCP / HTTP 接口，
+界面没有做假。`artifact-publish` 左半边的终端是按那次 `publish_artifact` 调用的真实参数和返回画出来的，没有开真的 Claude Code。
+拍图的脚本和演示数据不在仓库里。
 
-- `hero.jpg`、`hero-zh.jpg`
-- `agent-writes.gif`、`agent-writes-zh.gif`
-- `merge.gif`、`merge-zh.gif`
-- `comment.gif`、`comment-zh.gif`
-- `history.png`、`history-zh.png`
-- `database-views.jpg`、`database-views-zh.jpg`
-- `database-agent.gif`、`database-agent-zh.gif`
-- `agents.png`、`agents-zh.png`
+## 旧图
+
+改版前 README 用的 hero、agent-writes、merge、comment、history、database-views、database-agent、agents 这几张（各有中文版），新图拍好后已经删掉。
