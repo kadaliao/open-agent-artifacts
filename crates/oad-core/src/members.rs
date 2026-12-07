@@ -323,9 +323,11 @@ impl Core {
         role: Role,
         who: &Principal,
     ) -> Result<()> {
-        let mine = self.require_manager(workspace_id, who).await?;
-        // 角色变了节点上的角色跟着变：在树锁里做（M5 安全修复第二轮）
+        self.require_manager(workspace_id, who).await?;
+        // 角色变了节点上的角色跟着变：在树锁里做（M5 安全修复第二轮）。
+        // 锁外先查一遍（不是管理员不排队），锁里再查一遍、用锁里的角色（等锁时可能被降了，第三轮）
         let _tree = self.tree_lock(workspace_id).await;
+        let mine = self.require_manager(workspace_id, who).await?;
         let cur = self
             .storage
             .member_role(workspace_id, user_id)

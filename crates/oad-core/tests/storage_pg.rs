@@ -341,13 +341,17 @@ async fn databases() {
     assert_eq!(changed.len(), 1);
     let ops = s.db_ops(&db.id, None, None, 50, None).await.unwrap();
     assert_eq!(ops.len(), 6);
-    let (seq3, titles, _) = s.undo_db_ops(&db.id, 2, "t", "me").await.unwrap();
-    assert_eq!(seq3, 3);
-    assert_eq!(titles, vec![(ids[1].clone(), "r2".to_string())]);
-    let seq4 = s
+    let undo = s.undo_db_ops(&db.id, 2, "t", "me").await.unwrap();
+    assert_eq!(undo.seq, 3);
+    assert_eq!(undo.titles, vec![(ids[1].clone(), "r2".to_string())]);
+    let (seq4, gone) = s
         .delete_db_rows(&db.id, vec![ids[0].clone()], "me")
         .await
         .unwrap();
+    assert_eq!(
+        gone.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+        vec![ids[0].clone()]
+    );
     let (_, _, deleted) = s.db_rows(&db.id, Some(seq4 - 1)).await.unwrap();
     assert_eq!(deleted, vec![ids[0].clone()]);
     let v = s

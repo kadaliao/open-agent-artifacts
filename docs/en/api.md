@@ -131,6 +131,20 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/jso
 > 2. **Whoever has it can open it**: anyone who gets this HTML (or a signed URL) can open its images and files without signing in until they
 >    expire. Where documents must not leak, shorten the lifetime; for content meant to stay public, use a share link.
 
+## Deleting and the trash
+
+- Deleting a page (`DELETE /pages/{id}`) and deleting rows (`DELETE /databases/{db}/rows`, `DELETE /databases/{db}/rows/{row}`, which the web table uses;
+  undoing an "add row" counts too) move them to the trash together with the pages under them (rows can have pages under them). The trash shows the item you
+  deleted; restoring it brings back everything deleted with it, and so does undoing a row deletion.
+- You need edit access to the node you delete. Pages under it that you can't edit (someone made them private, or you can only view them) are not deleted
+  but moved out: under the deleted node's parent; for a row, under the database's parent (to the top level if the database is at the top level); to the top
+  level if that parent is gone (in the trash). Moved pages always have their own access settings, so who can see and edit them doesn't change; people who can
+  see them get `page.moved`. The `deleted` list in the response only contains what you can see.
+- Deleting permanently (`DELETE /trash/{id}`; the server also empties items that have been in the trash for 30 days) only removes what is in the trash: pages
+  under it that you can't edit are split out (as their own trash item if they are in the trash, or moved to the top level if not). Pages that are not in the
+  trash are never removed; they move to the top level with the same access (pages without their own settings first get a copy of the settings they had).
+  Uploaded files and artifact content that nothing uses any more are removed from file storage in the background; the request doesn't wait for that.
+
 ## Suggestions
 
 Changes agents make with `mode: "suggest"` on `edit_page` / `rewrite_page` are suggestions (see [Markdown](markdown.md#suggestions)).

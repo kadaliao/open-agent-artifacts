@@ -1255,6 +1255,10 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "The page tree just changed; please try again",
     ),
     (
+        "下面还有没在回收站里的页面，先把它们挪走",
+        "Pages under it are not in the trash; move them away first",
+    ),
+    (
         "节点 {node_id} 和文件不在同一个工作区",
         "Node {node_id} is not in the file's workspace",
     ),

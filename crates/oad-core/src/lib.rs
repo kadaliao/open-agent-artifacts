@@ -207,9 +207,9 @@ pub struct Core {
     pub oidc: oidc::OidcSlot,
     /// 按工作区的树锁（M5 安全修复第二轮），见 [`Core::tree_lock`]。
     tree_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// 测试钩子（平时不挂），见 [`testhook`]。
+    /// 测试钩子（平时不挂），见 [`testhook`]。后台任务（彻底删除后删文件存储里的内容）也用，所以是 Arc。
     #[doc(hidden)]
-    pub pauses: testhook::Pauses,
+    pub pauses: Arc<testhook::Pauses>,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -473,6 +473,26 @@ impl Core {
         })
     }
 
+    /// 同上，先查调用者是不是节点所在工作区的成员（M5 安全修复第三轮）：不是成员不在别人的树锁上排队，
+    /// 和节点不存在一样马上报 404（报错一样，看不出这个编号在不在）。完整的检查照旧在锁里做。
+    pub(crate) async fn tree_lock_member(
+        &self,
+        id: &str,
+        who: &Principal,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let missing = || Error::NotFound(format!("页面 {id} 不存在"));
+        let p = self.storage.page(id).await?.ok_or_else(missing)?;
+        if self
+            .storage
+            .member_role(&p.workspace_id, &who.user_id)
+            .await?
+            .is_none()
+        {
+            return Err(missing());
+        }
+        Ok(self.tree_lock(&p.workspace_id).await)
+    }
+
     pub async fn require(&self, workspace_id: &str, who: &Principal, write: bool) -> Result<Role> {
         let role = self.role(workspace_id, who).await?;
         if write && !role.can_write() {
@@ -612,36 +632,13 @@ impl Core {
     }
 
     pub async fn delete_page(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
-        // 检查和写入在树锁里（M5 安全修复第二轮）
-        let _tree = self.tree_lock_for(id).await?;
+        // 检查和写入在树锁里（M5 安全修复第二轮）；不是成员不排队（第三轮）
+        let _tree = self.tree_lock_member(id, who).await?;
         let (page, _) = self.page_for(id, who, true).await?;
-        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪到被删节点原来的上级下面。
-        // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变。
-        // 删的是一行也一样：行下面可以建页面（第二轮）
+        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪出来，谁能看到、谁能改都不变。
+        // 删的是一行也一样：行下面可以建页面（第二轮）；行下面的挪到库的上级下面（第三轮）。
         // 已经单独进了回收站的（有自己的 trash_root）不挪、不报错，直接跳过：删除本来就不碰回收站里的（第二轮）
-        let tops: Vec<Page> = self
-            .protected_tops(&page, who)
-            .await?
-            .into_iter()
-            .filter(|h| h.deleted_at.is_none())
-            .collect();
-        if !tops.is_empty() {
-            let ix = self.access_index(&page.workspace_id).await?;
-            for h in tops {
-                // 调用者可能看不到它：出错时错误里不带它的编号
-                let moved = self
-                    .storage
-                    .move_page(&h.id, page.parent_id.clone(), Placement::Last)
-                    .await
-                    .map_err(conceal)?;
-                ix.note(&moved.id, moved.parent_id.as_deref());
-                // 看得到它的人收到 page.moved（按节点过滤），侧栏跟着变
-                self.events.page(EventKind::Moved, moved);
-            }
-            // 挪走的节点自己有设置，谁能看到、谁能改都不变：只让索引换代，不加 epoch、不给 SSE 发 resync（第二轮）。
-            // 以前发 resync，所有订阅者都收得到，删的人就知道了“这个节点下面有我看不到的东西”
-            self.access.bump(&page.workspace_id, false);
-        }
+        self.spare_protected(&page, who).await?;
         let gone = self.storage.delete_page(id).await?;
         self.storage
             .set_deleted_by(vec![id.to_string()], &dbengine::person_ref(who))

@@ -231,8 +231,11 @@ impl Core {
     pub async fn delete_group(&self, id: &str, who: &Principal) -> Result<()> {
         let g = self.group_for(id, who).await?;
         self.require_group_admin(&g.workspace_id, who).await?;
-        // 会改有效访问（单子里给这个组的一起删）：在树锁里做（M5 安全修复第二轮）
+        // 会改有效访问（单子里给这个组的一起删）：在树锁里做（M5 安全修复第二轮）。
+        // 锁外先查一遍（不是管理员不排队），锁里再查一遍（等锁时可能被降了角色，第三轮）
         let _tree = self.tree_lock(&g.workspace_id).await;
+        let g = self.group_for(id, who).await?;
+        self.require_group_admin(&g.workspace_id, who).await?;
         if !self.storage.delete_group(id).await? {
             return Err(not_found(id));
         }
@@ -256,8 +259,10 @@ impl Core {
     ) -> Result<Group> {
         let g = self.group_for(id, who).await?;
         self.require_group_admin(&g.workspace_id, who).await?;
-        // 组员变了有效访问跟着变：在树锁里做（M5 安全修复第二轮）
+        // 组员变了有效访问跟着变：在树锁里做（M5 安全修复第二轮）。锁里再查一遍（同删组，第三轮）
         let _tree = self.tree_lock(&g.workspace_id).await;
+        let g = self.group_for(id, who).await?;
+        self.require_group_admin(&g.workspace_id, who).await?;
         if member
             && self
                 .storage

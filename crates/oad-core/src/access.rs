@@ -988,8 +988,9 @@ impl Core {
         who: &Principal,
         input: AccessInput,
     ) -> Result<AccessView> {
-        // 检查和写入在树锁里（M5 安全修复第二轮）：检查完、写之前别人移进来的节点也按写入后的设置算
-        let _tree = self.tree_lock_for(id).await?;
+        // 检查和写入在树锁里（M5 安全修复第二轮）：检查完、写之前别人移进来的节点也按写入后的设置算。
+        // 不是成员不排队（第三轮）
+        let _tree = self.tree_lock_member(id, who).await?;
         let (page, _) = self.node_for(id, who, NodeRole::Full).await?;
         if page.kind == "row" {
             return Err(Error::BadRequest(
@@ -1236,14 +1237,34 @@ impl Core {
         {
             return Ok(());
         }
+        if self.pin_access(page, Some(who), "restore").await? {
+            self.access.bump(&page.workspace_id, true);
+        }
+        Ok(())
+    }
+
+    /// 节点自己没有设置时，把它现在的有效设置（访问根的一般访问和单子）复制到它身上：之后挪到哪里，谁能看到、谁能改都不变。
+    /// 访问根是工作区的默认（一直到顶都没有设置）时不用复制。返回复制了没有。
+    /// 复制了就让索引换代（不发 resync：谁能看到什么没变），审计记 `access.changed`，detail 带 `reason`
+    /// （`restore`：放回时原来的上级不在了；`purge`：彻底删时挪走没在回收站里的节点；`delete`：删除时挪走的节点）。
+    /// `who` 是 None 时是服务器自己做的（后台清回收站）。
+    pub(crate) async fn pin_access(
+        &self,
+        page: &Page,
+        who: Option<&Principal>,
+        reason: &str,
+    ) -> Result<bool> {
         let ix = self.access_index(&page.workspace_id).await?;
         if ix.has_own(&page.id) {
-            return Ok(());
+            return Ok(false);
         }
-        let root = self.index_root(&ix, parent).await?;
+        let root = match &page.parent_id {
+            Some(p) => self.index_root(&ix, p).await?,
+            None => None,
+        };
         let set = match root.as_deref() {
             // 原来就是工作区的默认：放到最外层也一样
-            None => return Ok(()),
+            None => return Ok(false),
             Some("") => (General::None, Vec::new()),
             Some(r) => match self.storage.node_access(r).await? {
                 Some(a) => (a.general, a.grants),
@@ -1252,19 +1273,97 @@ impl Core {
         };
         let after = self.access_detail(Some((set.0, &set.1))).await;
         self.storage
-            .set_node_access(&page.id, Some(set), &who.user_id)
+            .set_node_access(&page.id, Some(set), who.map_or("", |w| w.user_id.as_str()))
             .await?;
-        self.access.bump(&page.workspace_id, true);
-        self.audit(
-            crate::audit::Entry::new(&page.workspace_id, "access.changed")
-                .by(who)
-                .page(page)
-                .detail(serde_json::json!({
-                    "before": { "inherit": true },
-                    "after": after,
-                    "reason": "restore",
-                })),
-        );
+        self.access.bump(&page.workspace_id, false);
+        let mut e = crate::audit::Entry::new(&page.workspace_id, "access.changed");
+        if let Some(w) = who {
+            e = e.by(w);
+        }
+        self.audit(e.page(page).detail(serde_json::json!({
+            "before": { "inherit": true },
+            "after": after,
+            "reason": reason,
+        })));
+        Ok(true)
+    }
+
+    /// 挪到 dest 下（放最后），谁能看到、谁能改都不变：自己没有设置、挪过去访问根会变的，先复制现在的有效设置
+    /// （[`Core::pin_access`]）。持树锁时调。
+    pub(crate) async fn move_keeping_access(
+        &self,
+        page: &Page,
+        dest: Option<&str>,
+        who: Option<&Principal>,
+        reason: &str,
+    ) -> Result<Page> {
+        if self.access_would_change(page, dest).await? {
+            self.pin_access(page, who, reason).await?;
+        }
+        self.storage
+            .move_page(&page.id, dest.map(str::to_string), Placement::Last)
+            .await
+    }
+
+    /// 删除 page 时挪出来的子树放到哪里（M5 安全修复第三轮）：
+    /// - 被删节点原来的上级；删的是一行就放到库的上级下面（以前放在库下面：不是行的页面挂在库下面，表格、侧栏都不显示），
+    ///   库在最外层就放到最外层；
+    /// - 这个上级不能用了（不在、在回收站里、不在这个工作区）就放到最外层。挪出来的子树最上面的节点都有自己的设置，
+    ///   放到哪里谁能看到都不变。以前照样往里挪，`move_page` 一直报错，删除总是 409“请重试”，
+    ///   而没有这种子树的节点删得掉，两者的差别告诉调用者“下面有你看不到的东西”。
+    pub(crate) async fn spare_dest(&self, page: &Page) -> Result<Option<String>> {
+        let mut dest = page.parent_id.clone();
+        if page.kind == "row"
+            && let Some(db) = &dest
+        {
+            dest = self.storage.page(db).await?.and_then(|d| d.parent_id);
+        }
+        let Some(d) = dest else {
+            return Ok(None);
+        };
+        Ok(match self.storage.page(&d).await? {
+            Some(p) if p.deleted_at.is_none() && p.workspace_id == page.workspace_id => Some(d),
+            _ => None,
+        })
+    }
+
+    /// 删除 page（进回收站）之前：子树里调用者不能编辑的部分（[`Core::protected_tops`]，已经单独进了回收站的不算）
+    /// 挪到 [`Core::spare_dest`] 下，其余的才跟着进回收站。删除页面、删行（删行接口、撤销加行）都走这里（第三轮：
+    /// 以前删行接口、撤销加行不挪，行下面的私密页挂在回收站里的行下面，彻底删行时被连带删掉）。持树锁时调。
+    pub(crate) async fn spare_protected(&self, page: &Page, who: &Principal) -> Result<()> {
+        let tops: Vec<Page> = self
+            .protected_tops(page, who)
+            .await?
+            .into_iter()
+            .filter(|h| h.deleted_at.is_none())
+            .collect();
+        if tops.is_empty() {
+            return Ok(());
+        }
+        let dest = self.spare_dest(page).await?;
+        let ix = self.access_index(&page.workspace_id).await?;
+        for h in tops {
+            // 这些节点一定有自己的设置：它的上级调用者能编辑、它不能，两者的访问根不同（第三轮：放到最外层也靠这一条）。
+            // 万一没有（不该发生），先复制它现在的有效设置再挪，谁能看到照样不变
+            debug_assert!(ix.has_own(&h.id), "挪出来的子树 {} 没有自己的设置", h.id);
+            if !ix.has_own(&h.id) {
+                tracing::error!(
+                    "删除时挪出来的子树 {} 没有自己的设置，先复制有效设置再挪",
+                    h.id
+                );
+            }
+            // 调用者可能看不到它：出错时错误里不带它的编号
+            let moved = self
+                .move_keeping_access(&h, dest.as_deref(), Some(who), "delete")
+                .await
+                .map_err(crate::conceal)?;
+            ix.note(&moved.id, moved.parent_id.as_deref());
+            // 看得到它的人收到 page.moved（按节点过滤），侧栏跟着变
+            self.events.page(crate::EventKind::Moved, moved);
+        }
+        // 挪走的节点自己有设置，谁能看到、谁能改都不变：只让索引换代，不加 epoch、不给 SSE 发 resync（第二轮）。
+        // 以前发 resync，所有订阅者都收得到，删的人就知道了“这个节点下面有我看不到的东西”
+        self.access.bump(&page.workspace_id, false);
         Ok(())
     }
 

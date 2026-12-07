@@ -21,7 +21,13 @@ pub struct Media {
     pub blobs: Arc<dyn BlobStore>,
     fetcher: Fetcher,
     pub max_upload: usize,
+    /// 同一份内容的“写进来”（查 `blobs` 表、写文件存储、记进 `blobs` 表）和“删掉”（再查一次没人用、删文件存储）互斥，
+    /// 按哈希分到这几把锁上（M5 安全修复第三轮）：彻底删除放开树锁以后在后台删内容，删之前又有人传了同样的内容时不会删掉它。
+    gates: Vec<tokio::sync::Mutex<()>>,
 }
+
+/// [`Media::gates`] 分几把。
+const GATES: usize = 64;
 
 /// 上传接口的返回。
 #[derive(serde::Serialize, Clone, Debug, utoipa::ToSchema)]
@@ -363,7 +369,18 @@ impl Media {
             blobs,
             fetcher,
             max_upload,
+            gates: (0..GATES).map(|_| tokio::sync::Mutex::new(())).collect(),
         }
+    }
+
+    /// 这份内容的锁（见 [`Media::gates`]）：写进文件存储、记进 `blobs` 表时拿着，删之前再查一次时也拿着。
+    pub(crate) async fn gate(&self, hash: &str) -> tokio::sync::MutexGuard<'_, ()> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        hash.hash(&mut h);
+        self.gates[(h.finish() as usize) % self.gates.len()]
+            .lock()
+            .await
     }
 
     /// 存一份内容（已经有了只记信息），返回它的信息。
@@ -378,9 +395,39 @@ impl Media {
         if let Some(b) = self.storage.blob(&info.hash).await? {
             return Ok(b);
         }
+        // 写文件存储和记进 blobs 表在内容的锁里：后台删同样的内容时（彻底删除之后）要么先删完、要么看到它又有人用了
+        let _gate = self.gate(&info.hash).await;
+        if let Some(b) = self.storage.blob(&info.hash).await? {
+            return Ok(b);
+        }
         self.blobs.put(&info.hash, data).await?;
         self.storage.put_blob(info.clone()).await?;
         Ok(info)
+    }
+
+    /// 从文件存储里删掉这些内容（`thumbs`：连同缩略图，每份 1 + 6 次请求）。每份删之前拿着它的锁再查一次：
+    /// 又有人用了（`blobs` 表里又有了，或者文件、转存图片、作品、类型引用它）就不删（M5 安全修复第三轮）。
+    /// 彻底删除（放开树锁以后）、卸载类型用。出错只记日志（内容留在存储里，不影响别的）。
+    pub async fn delete_unused(&self, hashes: &[String], thumbs: bool) {
+        for h in hashes {
+            let _gate = self.gate(h).await;
+            match self.storage.blob_unused(h).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    tracing::warn!("删内容 {h} 之前查有没有人用失败，先不删：{e}");
+                    continue;
+                }
+            }
+            if let Err(e) = self.blobs.delete(h).await {
+                tracing::warn!("从文件存储里删内容 {h} 失败：{e}");
+            }
+            if thumbs {
+                for w in THUMB_WIDTHS {
+                    let _ = self.blobs.delete(&format!("{h}.w{w}.webp")).await;
+                }
+            }
+        }
     }
 
     /// 上传：记成工作区里的一个文件。调用方先查好权限（包括 `home`：上传的人要看得到它）。
