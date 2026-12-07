@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use oad_core::{AuthConfig, Principal, PrincipalKind};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const SECRET: &str = "header-secret";
 
@@ -434,8 +435,9 @@ async fn search_finds_visible_behind_many_hidden() {
                 .collect::<Vec<_>>()
         }
     };
-    // 等索引跟上（alice 是管理员，看得到全部：一页 10 条全是机密的）
-    eventually("索引跟上", async || {
+    // 等索引跟上（alice 是管理员，看得到全部：一页 10 条全是机密的）。索引 2100 页在 Postgres 上、机器忙的时候
+    // 5 秒不够（0c777d7 上失败过一次），这两处等到 60 秒
+    eventually_for("索引跟上", Duration::from_secs(60), async || {
         let n = s
             .core
             .search_index(&ws, &alice, "季度", None, 100, true)
@@ -445,12 +447,16 @@ async fn search_finds_visible_behind_many_hidden() {
         n == 100
     })
     .await;
-    eventually("看得到的页面进了索引", async || {
-        s.core
-            .search_index(&ws, &alice, "这一季度的安排", None, 10, true)
-            .await
-            .is_ok_and(|v| v.iter().any(|r| r.page_id == open))
-    })
+    eventually_for(
+        "看得到的页面进了索引",
+        Duration::from_secs(60),
+        async || {
+            s.core
+                .search_index(&ws, &alice, "这一季度的安排", None, 10, true)
+                .await
+                .is_ok_and(|v| v.iter().any(|r| r.page_id == open))
+        },
+    )
     .await;
     assert!(
         !search("alice").await.contains(&open),

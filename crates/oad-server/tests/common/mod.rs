@@ -234,14 +234,22 @@ pub async fn page_with(s: &Server, c: &reqwest::Client, title: &str, md: &str) -
 }
 
 /// 等条件成立，最多 5 秒。
-pub async fn eventually(what: &str, mut f: impl AsyncFnMut() -> bool) {
-    for _ in 0..500 {
+pub async fn eventually(what: &str, f: impl AsyncFnMut() -> bool) {
+    eventually_for(what, Duration::from_secs(5), f).await
+}
+
+/// 等条件成立，最多 `timeout`（要做很多事的测试用，比如等索引跟上几千个页面；机器忙的时候 5 秒不够）。
+pub async fn eventually_for(what: &str, timeout: Duration, mut f: impl AsyncFnMut() -> bool) {
+    let end = tokio::time::Instant::now() + timeout;
+    loop {
         if f().await {
             return;
         }
+        if tokio::time::Instant::now() >= end {
+            panic!("等不到（{timeout:?}）：{what}");
+        }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("等不到：{what}");
 }
 
 #[derive(Default)]
