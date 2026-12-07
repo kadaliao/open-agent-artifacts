@@ -135,13 +135,35 @@ async fn rate_limit_headers() {
     assert!(r.headers().contains_key("retry-after"));
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["error"]["code"], "too_many_requests");
-    // 别的调用者（不同的 token）不受影响
+    // 编出来的 token 认不出：还是按这个调用者算（不登录模式下就是本机用户），照样 429（M5 安全修复）
     let r = c
         .get(s.api("/me"))
         .bearer_auth("someone-else")
         .send()
         .await
         .unwrap();
-    assert_ne!(r.status().as_u16(), 429);
+    assert_eq!(r.status().as_u16(), 429);
+    // 别的调用者（认得出的 agent token）不受影响
+    let me = s
+        .core
+        .authenticate(&oad_core::AuthRequest {
+            headers: &axum::http::HeaderMap::new(),
+            query_token: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, token, _) = s
+        .core
+        .create_agent(&s.ws_id(), &me, "限流", None, oad_core::Scope::Read, None)
+        .await
+        .unwrap();
+    let r = c
+        .get(s.api("/me"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
     s.stop().await;
 }

@@ -63,7 +63,9 @@ database history, trash, agent notifications, the inbox. Other lists (pages, mem
 
 ## Rate limits
 
-Each caller (by token / session, otherwise by IP) gets `OAD_RATE_LIMIT` requests per minute (default 1200, `0` = unlimited). Every response carries:
+Each caller gets `OAD_RATE_LIMIT` requests per minute (default 1200, `0` = unlimited). A recognized sign-in (a valid session or token) is counted per
+account, a file URL with a valid signature per file, and everything else (not signed in, an unknown token, a bad signature) per IP, so making up a
+new token for every request doesn't get you a fresh allowance. Every response carries:
 
 | Header | Meaning |
 | --- | --- |
@@ -71,7 +73,8 @@ Each caller (by token / session, otherwise by IP) gets `OAD_RATE_LIMIT` requests
 | `RateLimit-Remaining` | Requests left this minute |
 | `RateLimit-Reset` | Seconds until reset |
 
-Over the limit you get 429 `too_many_requests` with `Retry-After` (seconds). Failed sign-ins have their own limit (10 failures per IP + email per 15 minutes).
+Over the limit you get 429 `too_many_requests` with `Retry-After` (seconds). Failed sign-ins have their own limit: 10 failures per IP + email per 15 minutes, and 50 per IP across
+all emails; once over, even the right password is refused until the window passes.
 
 ## Who can read an uploaded file
 

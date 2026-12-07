@@ -98,6 +98,8 @@ pub struct AppState {
     pub core: Arc<Core>,
     pub config: Arc<ServerConfig>,
     login_limit: Arc<limit::LoginLimiter>,
+    /// 只按 IP 的登录失败计数（不管邮箱）
+    login_ip_limit: Arc<limit::LoginLimiter>,
     rate: Arc<limit::RateLimiter>,
     /// 作品的 room（内存里，见 [`room`]）
     rooms: Arc<room::Rooms>,
@@ -113,6 +115,10 @@ impl AppState {
                 config.login_max_failures,
                 config.login_window,
             )),
+            login_ip_limit: Arc::new(limit::LoginLimiter::new(
+                config.login_ip_max_failures,
+                config.login_window,
+            )),
             config: Arc::new(config),
             rooms: Arc::default(),
         };
@@ -120,6 +126,39 @@ impl AppState {
         types::watch_types_dir(&s);
         s
     }
+}
+
+/// 限流的桶（M5 安全修复：以前带什么 token / cookie 都拿来当桶键，每次换一个编出来的就是新的额度）：
+/// - 认得出的登录（会话、token、宿主转发的用户头验过）按这个人算；认出来的人放进 extensions，后面的处理不用再认一次；
+/// - 带有效签名的文件地址（`?exp=&sig=`，图片、文件，不带登录）按文件算：一个公司的人共用一个出口 IP，打开图多的页面不会互相挤掉额度；
+/// - 别的（没登录、token 不对、签名不对或过期）一律按 IP。
+async fn rate_bucket(s: &AppState, parts: &mut axum::http::request::Parts) -> String {
+    if let Ok(Some(p)) = api::authenticate(s, parts).await {
+        let key = format!("p:{}", p.user_id);
+        parts.extensions.insert(api::Authed(p));
+        return key;
+    }
+    if let Some(subject) = signed_subject(s, parts) {
+        return format!("sig:{subject}");
+    }
+    format!("ip:{}", client_ip::of(&parts.extensions))
+}
+
+/// 签名有效的文件、图片地址签的是什么（文件 id 或媒体 hash）；不是、签名不对或过期了是 None。
+fn signed_subject(s: &AppState, parts: &axum::http::request::Parts) -> Option<String> {
+    let q = parts.uri.query()?;
+    let param = |name: &str| {
+        q.split('&')
+            .find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='))
+    };
+    let (exp, sig) = (param("exp")?, param("sig")?);
+    // 在 /api/v1 里面，路径不带前缀
+    let subject = oad_core::signed::subject_of(&format!("/api/v1{}", parts.uri.path()))?;
+    s.core
+        .signer
+        .verify(subject.key(), exp, sig, oad_core::signed::now_secs())
+        .ok()?;
+    Some(subject.key().to_string())
 }
 
 /// 全部路由：`/api/v1/...`、`/mcp`（MCP，Agent token）和网页。登录限流按 IP 算，要用
@@ -217,26 +256,9 @@ async fn rate_limit(
     if !s.rate.enabled() {
         return next.run(req).await;
     }
-    let h = req.headers();
-    let token = h
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-        .or_else(|| {
-            h.get(header::COOKIE)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string)
-        });
-    // 签名地址（`?sig=`，图片、文件，不带登录）：按签名算，不按 IP（一个公司的人共用一个出口 IP，打开图多的页面会互相挤掉额度）
-    let sig = req
-        .uri()
-        .query()
-        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("sig=")))
-        .map(|s| format!("sig:{s}"));
-    let key = match token.or(sig) {
-        Some(t) => oad_core::ids::hash_token(&t),
-        None => client_ip::of(req.extensions()),
-    };
+    let (mut parts, body) = req.into_parts();
+    let key = rate_bucket(&s, &mut parts).await;
+    let req = axum::extract::Request::from_parts(parts, body);
     let q = s.rate.hit(&key);
     let mut res = if q.ok {
         next.run(req).await

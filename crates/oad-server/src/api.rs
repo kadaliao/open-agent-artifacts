@@ -118,12 +118,20 @@ pub fn query_token(query: Option<&str>) -> Option<&str> {
 }
 
 pub async fn authenticate(state: &AppState, parts: &Parts) -> ApiResult<Option<Principal>> {
+    // 限流那一层已经认过了
+    if let Some(Authed(p)) = parts.extensions.get::<Authed>() {
+        return Ok(Some(p.clone()));
+    }
     let req = AuthRequest {
         headers: &parts.headers,
         query_token: query_token(parts.uri.query()),
     };
     Ok(state.core.authenticate(&req).await?)
 }
+
+/// 限流那一层认出来的调用者（只有服务器自己放，请求带不进来）。
+#[derive(Clone)]
+pub(crate) struct Authed(pub Principal);
 
 /// 登录了的调用者。
 pub struct Auth(pub Principal);
@@ -256,7 +264,14 @@ pub(crate) async fn login(
 ) -> ApiResult<Response> {
     let ip = crate::client_ip::of(&parts.extensions);
     let key = format!("{ip}|{}", b.email.trim().to_lowercase());
-    if let Some(wait) = s.login_limit.check(&key) {
+    // 两道：同一个 IP + 邮箱；同一个 IP 换着邮箱试（M5 安全修复）。超了不再验密码
+    let wait = s
+        .login_limit
+        .check(&key)
+        .into_iter()
+        .chain(s.login_ip_limit.check(&ip))
+        .max();
+    if let Some(wait) = wait {
         let mut res = ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_requests",
@@ -278,6 +293,8 @@ pub(crate) async fn login(
         Err(e) => {
             if matches!(e, oad_core::Error::Unauthorized(_)) {
                 s.login_limit.fail(&key);
+                // 只按 IP 的计数成功了也不清：不然用一个自己的账号隔几次登一下就能接着试别人的
+                s.login_ip_limit.fail(&ip);
                 s.core
                     .audit_login_failed(Some(&b.email), "password", "bad_credentials");
             }
