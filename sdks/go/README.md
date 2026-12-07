@@ -37,7 +37,7 @@ Initialisms follow Go style: `ID`, `URL`, `CSV`, `HTML` (`Databases.ImportCSV`, 
 - Path parameters are positional; query parameters and body fields go into the last argument, `XxxParams` (named after the dotted path: `PagesVersionsListParams`). When everything is optional, pass the zero value `oad.XxxParams{}`; operations without parameters have no such argument.
 - Query parameters are plain types; zero values are not sent (`Limit: 2`).
 - Results are parsed models (`*oad.Page`); 204 returns just `error`; single-field wrappers like `pages.list` return the array; `pages.share.get` returns `nil, nil` when not shared; downloads return an `io.ReadCloser` (close it).
-- Uploads: `client.Files.Upload(ctx, ws, "a.txt", r)`, `client.Databases.ImportCSV(ctx, ws, r, oad.DatabasesImportCSVParams{Title: "Table"})`.
+- Uploads: `client.Files.Upload(ctx, ws, "a.txt", r, oad.FilesUploadParams{PageID: page})` (`PageID` is the node the file belongs to; zero value = only you and admins can read it until you put it in a page), `client.Databases.ImportCSV(ctx, ws, r, oad.DatabasesImportCSVParams{Title: "Table"})`.
 - Bodies that are not objects (database views) use a `Body` field sent as the whole JSON body.
 
 ## Optional fields: `Opt[T]`

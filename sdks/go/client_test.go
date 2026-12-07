@@ -222,7 +222,7 @@ func TestRetryReplaysBody(t *testing.T) {
 	})
 	var waits []time.Duration
 	c := NewClient(WithBaseURL(f.URL), noSleep(&waits))
-	up, err := c.Files.Upload(context.Background(), "ws", "中 文.txt", strings.NewReader("hello"))
+	up, err := c.Files.Upload(context.Background(), "ws", "中 文.txt", strings.NewReader("hello"), FilesUploadParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestRetryReplaysBody(t *testing.T) {
 
 	// 不能 Seek 的 reader：不重发
 	n.Store(0)
-	_, err = c.Files.Upload(context.Background(), "ws", "a", io.MultiReader(strings.NewReader("x")))
+	_, err = c.Files.Upload(context.Background(), "ws", "a", io.MultiReader(strings.NewReader("x")), FilesUploadParams{})
 	if !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("err = %v", err)
 	}

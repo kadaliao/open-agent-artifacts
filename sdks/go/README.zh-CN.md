@@ -37,7 +37,7 @@ godoc 里每个主要功能都有 `Example`。
 - 路径参数是位置参数；查询参数和请求体字段放进最后一个参数 `XxxParams`（名字是点路径拼起来：`PagesVersionsListParams`）。全是可选的可以传零值 `oad.XxxParams{}`；没有参数的接口没有这个参数。
 - 查询参数是普通类型，零值不发（`Limit: 2`）。
 - 返回解析好的模型（`*oad.Page`）；204 只返回 `error`；`pages.list` 这类只包一层的直接返回数组；`pages.share.get` 没分享时返回 `nil, nil`；下载返回 `io.ReadCloser`（用完 `Close`）。
-- 上传：`client.Files.Upload(ctx, ws, "a.txt", r)`、`client.Databases.ImportCSV(ctx, ws, r, oad.DatabasesImportCSVParams{Title: "表"})`。
+- 上传：`client.Files.Upload(ctx, ws, "a.txt", r, oad.FilesUploadParams{PageID: page})`（`PageID` 是文件归属的节点；零值时在写进页面之前只有你和管理员能读）、`client.Databases.ImportCSV(ctx, ws, r, oad.DatabasesImportCSVParams{Title: "表"})`。
 - 请求体不是对象的（库的视图）用 `Body` 字段，整个当 JSON 发。
 
 ## 可选字段：`Opt[T]`

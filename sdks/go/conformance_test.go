@@ -410,7 +410,7 @@ func TestConformanceS15Files(t *testing.T) {
 	_, u := headerUser(t, "u15")
 	ctx := ctxT(t)
 	ws := must(u.DefaultWorkspace(ctx))
-	up := must(u.Files.Upload(ctx, ws, "a.txt", bytes.NewReader([]byte("hello"))))
+	up := must(u.Files.Upload(ctx, ws, "a.txt", bytes.NewReader([]byte("hello")), FilesUploadParams{}))
 	rc := must(u.Files.Download(ctx, up.ID, FilesDownloadParams{}))
 	defer rc.Close()
 	got := must(io.ReadAll(rc))
