@@ -100,7 +100,7 @@ read it, and sharing that page publicly doesn't expose it.
   the earliest-created one that is not in the trash and that the uploader created or edited (for a database row: wrote that cell or created
   the row). References other people wrote into their own pages don't count. Files with no such node (no references, only other people's
   pages, or only trashed pages) can be read only by the uploader and admins; once an admin knows where one belongs, run
-  `open-agent-docs file unowned` on the server to list them and `open-agent-docs file claim <file id> <node id>` to home it.
+  `open-agent-artifacts file unowned` on the server to list them and `open-agent-artifacts file claim <file id> <node id>` to home it.
 
 ## Signed file URLs
 

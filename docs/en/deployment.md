@@ -139,5 +139,5 @@ docker run --rm -v oad-data:/data -v "$PWD":/backup alpine \
 Replace the binary (or image) and restart; with Docker Compose that is `docker compose pull && docker compose up -d`. Database schema upgrades run automatically at startup; back up first.
 
 When upgrading from a version before M5, the first start gives existing uploaded files a home (rules in [the API guide's "Who can read an uploaded file"](api.md)); files it can't place
-can be read only by the uploader and admins. `open-agent-docs file unowned` lists them with the nodes that reference them; once you know where one belongs,
-run `open-agent-docs file claim <file id> <node id>`. Both commands use the same data directory as the server (`--data-dir` / `OAD_DATA_DIR`, or `OAD_DATABASE_URL`).
+can be read only by the uploader and admins. `open-agent-artifacts file unowned` lists them with the nodes that reference them; once you know where one belongs,
+run `open-agent-artifacts file claim <file id> <node id>`. Both commands use the same data directory as the server (`--data-dir` / `OAA_DATA_DIR`, or `OAA_DATABASE_URL`).

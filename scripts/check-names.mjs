@@ -54,6 +54,12 @@ const ALLOW = [
 
   // —— 兼容：旧名字继续认 ——
   {
+    path: 'docs/*/configuration.md',
+    line: /旧名字继续认|Old names still work|^> `OAD_DATABASE_URL`, \.\.\.\)|`OAD_BIN`/,
+    what: 'env',
+    why: '配置说明开头讲旧名字照样认；只在测试里用的变量（OAD_BIN、e2e 的 OAD_PORT）不改名',
+  },
+  {
     path: '.github/workflows/npm.yml',
     line: /@open-agent-docs\//,
     what: 'product',

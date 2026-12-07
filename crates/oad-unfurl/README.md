@@ -128,7 +128,7 @@ YouTube 跳过 oEmbed → 网页 meta（2.2 s，多了描述和发布时间）�
 - 不读系统代理环境变量（`no_proxy()`），只认 `OAA_FETCH_PROXY`，免得 `HTTPS_PROXY` 让检查失效。
 - `OAA_FETCH_ALLOW_CIDRS` 可以放行个别网段。开发机上 Clash 默认的 fake-ip 段是 `198.18.0.0/15`，会被当成内网全拦掉，
   这时设 `OAA_FETCH_ALLOW_CIDRS=198.18.0.0/15`。这台机器的 mihomo 用的是 `28.0.0.0/8`，不需要设。
-- User-Agent：`Mozilla/5.0 (compatible; OpenAgentDocs-Unfurl/0.1; link preview bot)`。带“bot”字样反而有好处：x.com 等网站对机器人 UA 给完整的 OG。
+- User-Agent：`Mozilla/5.0 (compatible; OpenAgentArtifacts-Unfurl/0.1; link preview bot)`。带“bot”字样反而有好处：x.com 等网站对机器人 UA 给完整的 OG。
 
 **字符集**：HTTP 头 → BOM → 前 4 KB 里的 `<meta charset>` / `http-equiv` → UTF-8。GB2312、GBK 都按 encoding_rs 的 GBK 解。
 
