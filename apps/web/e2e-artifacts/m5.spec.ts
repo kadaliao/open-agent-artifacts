@@ -503,4 +503,33 @@ document.head.appendChild(s)
     await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     await o.close()
   })
+  test('9. 编辑者把受限页面下的子页拖到最外层：被拒，侧栏提示要完全权限，子页还在原处', async () => {
+    // 安娜的受限上级（只给奥托编辑），下面一个没有自己设置的子页：奥托对子页是编辑者，不是完全权限
+    const parent = await newPage(anna, '受限上级', '只给奥托编辑\n')
+    const acc = await anna.put(`/api/v1/pages/${parent}/access`, {
+      data: { inherit: false, general: 'none', grants: [{ type: 'user', id: ids.otto, role: 'editor' }] },
+    })
+    expect(acc.status(), await acc.text()).toBe(200)
+    const made = await anna.post(`/api/v1/workspaces/${ws}/pages`, { data: { title: '受限子页', parent_id: parent } })
+    expect(made.status(), await made.text()).toBe(201)
+    const child = ((await made.json()) as { id: string }).id
+    const top = await newPage(otto, '奥托的顶层页', '在最外层\n')
+
+    const p = await ottoCtx.newPage()
+    await p.goto(`/p/${top}`)
+    await expect(treeRow(p, parent)).toBeVisible()
+    // 展开受限上级，把子页拖到“奥托的顶层页”前面（最外层）
+    await treeRow(p, parent).locator('.tree-chevron').click()
+    await expect(treeRow(p, child)).toBeVisible()
+    await treeRow(p, child).dragTo(treeRow(p, top), { targetPosition: { x: 30, y: 2 } })
+    const toast = p.locator('.side-toast')
+    await expect(toast).toBeVisible()
+    await expect(toast).toContainText('完全权限')
+    await shot(p, 'move-rejected')
+    // 服务器上没动；侧栏里子页还在受限上级下面
+    const got = (await (await otto.get(`/api/v1/pages/${child}`)).json()) as { parent_id: string | null }
+    expect(got.parent_id).toBe(parent)
+    await expect(treeRow(p, child)).toBeVisible()
+    await p.close()
+  })
 })

@@ -660,3 +660,100 @@ HTTP（新加的都进 OpenAPI）：
 - `db_history`、按钮（`press_button`）的返回里有没有带出看不到的库的关联标题，这次没逐个查。
 - 新建关联指向不存在的库从“接受”改成 400，用到这个行为的脚本要改。
 - 分享对话框：管理员连着改两下时，第二次可能把服务器自动加进去的那条（管理员自己）去掉。管理员本来就不受单子限制，所以没处理。
+
+### 安全修复
+
+独立安全审查查出的问题。审查者的利用办法都写成了反向测试，大部分在 `crates/oad-server/tests/sec_regress.rs`，修之前失败、修之后通过（每个问题对应哪些测试，见各条）。
+
+**1. 上传文件谁能读：按归属节点（高）**
+
+- 以前按 `file_refs`（哪些页面引用了这个文件）判断：往自己的页面里写进别人私密文件的地址，就能读到它；再公开分享，匿名也能下载。
+- 现在每个文件有归属节点 `files.home_id`（页面、库、行、作品）：
+  - 读：上传者、工作区管理员、看得到归属节点的人。`file_refs` 只管垃圾回收，不再决定谁能读。
+  - 上传时可以带 `?page_id=`（要看得到这个节点，看不到的和不存在一样，404），归属就是它。
+  - 不带的，归属先空着，这时只有上传者和管理员能读。上传者（或管理员）经 HTTP、MCP 把它写进哪个节点（正文、库的文件格子、作品的文件），就归到哪里（“认领”）。别人写进去不认领。搜索索引记引用时也不认领。
+  - 公开分享只给归属在分享范围里的文件（行算它所在的库）。
+- 迁移 013（SQLite、Postgres 各一份，都能重跑）：加列和索引；已有的文件，归属回填成引用它的节点里创建最早的那个，没有引用的留空。
+- **复制文件**（用户定的）：写入的人把归属在别处的文件 F 放进节点 N 时，如果他此刻能读 F，服务器给 N 复制一份 F′（同一份内容，新的一行，归属 N），内容里的引用改成 F′；读不了就不复制、不改写（N 的读者照样读不到 F）。同一个文件复制到同一个节点，复用已有的那份。
+  - 网页编辑器：粘贴、拖放进来的本站文件（图片、文件卡片、指向 `/api/v1/files/<id>` 的链接），先按原地址插进去，再调 `POST /api/v1/files/{id}/copy`（`{ page_id }`，SDK 的 `files.copy`，JS 是 `copyFile`），回来以后按块编号找到那一块、把地址换掉（不进撤销历史）。复制失败（读不了 404、写不了 403、断网）就保持原地址，不打断粘贴。库的行详情里粘贴，复制到这一行。
+  - HTTP、MCP 写正文（整篇、按块改、插入），库的文件格子（新建行、改行），导入，从类型新建：服务器自动复制并改写。库的格子复制到**库**（行跟着库的访问设置）。
+  - 作品：新建、发新版本、改文件时，文本文件（HTML、CSS、JS、JSON、Markdown 之类）里的 `/api/v1/files/<id>`、`__oaa/files/<id>` 同样处理；复制品归属这个作品。作品的 `__oaa/files/<id>` 只出归属是这个作品的文件。
+  - 代码里没有“复制页面”“页面模板”这两个功能，所以没有对应的复制路径。
+- 已知代价：现在只剩“直接把地址发给别人”这一种情况别人打不开——地址指向的文件归属原来的节点，对方看不到那个节点就是 404。放进对方看得到的地方（粘贴、拖放、HTTP / MCP 写入）都会复制一份。网页编辑器里手打一个文件地址不会复制（编辑器走协同同步，不经过服务器的写入接口）。
+- 测试：`file_ref_injection_does_not_grant_read`、`file_home_on_upload_and_write`、`file_copy_on_paste_and_write`、`migration_013_backfills_file_home`；编辑器的 `test/file-copy.test.ts`（认哪些地址、粘贴后换地址、失败保持原样、不是粘贴不复制）；`m5.spec.ts` 第 8 条（安娜从“仅指定的人”页面复制图片贴到全工作区可见的页面，奥托看得到，内容里是新编号，原文件奥托仍然读不到）。
+- SDK：上传接口多了可选的 `page_id`。Python（关键字参数）、Rust（builder）、JS（`upload(ws, file, { pageId })`）都兼容；Go 按生成器的惯例多了一个参数 `oad.FilesUploadParams`（可以传零值），**调用 `Files.Upload` 的 Go 代码要改**，Go 的测试和 README 跟着改了。
+- 改了的旧测试：`access_matrix` 给复制接口加了请求体；Go SDK 的 `client_test.go`、`conformance_test.go` 给 `Files.Upload` 加了参数；`docs_m3` 的 `export_md_html_docx`、`m3.spec.ts` 第 5 条比较导入前后的内容时把文件编号换成占位（导入会复制，编号变了；另外查新编号和原来的都不一样）。
+
+**2. 导出 Word 带出看不到的图片（中）**
+
+- `docx_assets` 对每张本站图片按上面的规则查读权限，读不了的不放进 Word（图片那一处空着）。Markdown、HTML 导出只写地址、不带文件内容，打开地址时照样按归属检查。
+- 测试：`docx_export_skips_unreadable_images`。
+
+**3. 移动、放回改变有效访问（中）**
+
+- 自己没有访问设置、换了访问根的移动（移过去以后能看到它的人会变），要这一页的完全权限，否则 403 `access_would_change`（中英文各一句）。自己有设置的节点照旧只要目标处的编辑权限（访问不变）。
+- 侧栏拖动失败时显示服务器给的话（`.side-toast`，6 秒后消失，点一下关掉），树重新加载回原样。
+- 从回收站放回、原来的上级不在了要放到最外层时：先把它原来的有效设置（访问根的一般访问和单子）复制到它自己身上，再放回来；记 `access.changed`，detail 带 `reason: "restore"`。
+- 测试：`editor_cannot_declassify_by_move_or_restore`；`m5.spec.ts` 第 9 条（奥托是受限上级的编辑者，把子页拖到最外层被拒，侧栏提示“要有这一页的完全权限”，服务器上没动）。
+
+**4. 删除、彻底删除带走看不到的节点（中）**
+
+- 删除：子树里调用者看不到的部分，取最顶上的节点挪到被删节点原来的上级下面（这些节点一定有自己的设置，挪了访问不变），其余照常进回收站。
+- 彻底删除：回收站里的子树有调用者看不到的节点时，把它们拆出来，各自在回收站里单独成一项（`Storage::split_trash`）；没在回收站里的挪到最外层。
+- 返回（删除的 `deleted`、放回的列表）只列调用者看得到的编号。
+- 测试：`delete_and_purge_spare_hidden_nodes`。
+
+**5. 公开分享页上的提及显示范围外的标题（低）**
+
+- 不在分享范围里的页面，提及显示“页面”（英文 “Page”），不给标题。链接卡片、反向链接、库的关联、面包屑都查过：关联已经是“无权查看”，面包屑只到分享的根，反向链接不出，链接卡片按同样的规则不给标题。
+- 测试：`share_mention_hides_out_of_scope_titles`。
+
+**6. 没证实、但一起修了的**
+
+1. 撤销（`undo_db`）：撤销前对这一步改到的列做 `check_hidden_writes`，看不到的关联列不能借撤销来改（403）。
+2. 库的历史（`db_history`）：看不到的关联列不给原值，`old` / `new` 写成 `{ "hidden": true }`（原来是 null 的还是 null），这一条带 `hidden: true`。
+   - 测试（1、2）：`undo_and_history_respect_hidden_relations`。
+3. 请求限流的桶：
+   - 认得出的登录（会话、token、宿主转发的用户头，验过的）按这个人算，认出来的人放进 extensions，后面不用再认一次；带有效签名（验过签、没过期）的文件地址按文件算；别的（没登录、token 不对、签名不对）一律按 IP。以前带什么 token / cookie 都拿来当桶键，每次换一个编出来的就是新的额度。
+   - 登录限流在“IP + 邮箱 15 分钟 10 次”之外，加了“同一个 IP 15 分钟 50 次”（`ServerConfig::login_ip_max_failures`）。超了不再验密码。这个计数登录成功也不清，不然用自己的账号隔几次登一下就能接着试。
+   - 测试：`rate_limit_keys_only_verified_callers`、`login_limit_per_ip_across_emails`。改了的旧测试：`openapi.rs` 的 `rate_limit_headers`（不登录模式下编出来的 token 认不出，还是本机用户的额度，照样 429；换成真的 agent token 才是别的调用者）。
+   - **行为变化**：`header` 模式下各个用户分开算（以前宿主转发的请求都按宿主的 IP 算一个桶）。
+4. WebSocket：
+   - 同步、room 都改成先订阅 `access_watch`，再查一次权限，再进服务。升级前那次检查到订阅之间收回的权限也看得到。
+   - `AccessIndex::note` / `note_all` 只补索引里没有的节点，不改已有的：从库里读到的上级可能比索引旧（读完以后别人移走了它）。同一代的索引里已有的上级就是对的：换上级（移动、放回到别处、彻底删时拆出来）都会换代，换代后从库里重建。
+   - 测试：`access.rs` 的 `revoke_while_connecting_is_not_missed`（连上的同时收回，要么被拒要么很快被关；是竞态，修之前不一定每次都失败）；`oad-core` 的单元测试 `missing_and_noted`（改了：同一代里不改已有的上级，新的一代才是新的）。
+5. 对外地址：对端不是 `OAD_TRUSTED_PROXIES` 里的代理（或者不知道对端）时，最外层的中间件拿掉 `X-Forwarded-Host`、`X-Forwarded-Proto`，拼导出的绝对链接、OIDC 回调、作品内容地址时就只用 Host。Origin 检查照旧比客户端带来的 `X-Forwarded-Host`（浏览器加不了这个头，只会多放行同源请求），放在 extensions 里给它用。测试：`public_base_ignores_untrusted_forwarded_headers`。
+6. 作品内容票据：看的人是登录用户时，每次请求都按访问索引查一次（作品还在、是作品、他还看得到），不缓存。收回权限以后，已经签发的票据马上打不开内容。公开分享的票据照旧缓存一小会儿。测试：`content_ticket_rechecks_access`。
+7. OIDC 按邮箱关联已有账号：只有配了 `OAD_OIDC_ALLOWED_DOMAINS`（登录时已经查过邮箱在里面）或者设了 `OAD_OIDC_TRUST_EMAIL=1` 时，才按已验证的邮箱关联；否则回 `account_conflict`，也不另建一个同邮箱的账号。配了 OIDC、没配允许的域名、注册又没关时，启动日志打一行警告。写进了 `docs/{zh,en}/configuration.md`（新加了 SSO 一节，列全 `OAD_OIDC_*`）。测试：`oidc.rs` 的 `email_link_needs_trust`。改了的旧测试：`login_mapping_and_cookies` 要测按邮箱关联，配置里打开了 `trust_email`。
+   - **行为变化**：没配允许域名的部署，原来能凭同邮箱登进已有账号，现在要设 `OAD_OIDC_TRUST_EMAIL=1`。
+
+**7. 彻底删除时有子页正被打开着，`DELETE /trash/{id}` 一直不返回（一直以来就有）**
+
+- 复现：上级、子页、孙页，子页打开着、有还没存的改动；删上级，再彻底删：请求一直不返回，关机也卡住（`purge_with_open_child_returns` 修之前在 10 秒超时处失败）。
+- 根因：`Core::purge` 只先关了它自己，然后 `purge_page` 把整棵子树的行删掉，最后才逐个 `hub.unload` 子页。关子页时 actor 要存好再退出（切版本、存增量、压缩），写的是已经删掉的页面，外键报错，存储错误按“库忙”处理，退避重试、没有上限；`unload` 等存盘任务的回话，一直等不到。
+- 改法：
+  - 先关、再删：彻底删之前，把打开着的、在这棵子树里的页面（它自己、子页、库的行）用新的 `Hub::discard` 关掉，没存的不要了，存盘任务里排着的也不再写；删完以后对删掉的编号再 `discard` 一遍（中间又被打开的）。
+  - 存盘时“页面已经不在库里了”算最终结果：存储报错后先看页面还在不在，不在就放弃。
+  - 别的存储错误最多试 30 次（退避 50 毫秒起、翻倍、最多 5 秒一次，大约两分钟），之后记错误日志放弃。
+- 测试：`purge_with_open_child_returns`；`oad-core` 的 `persist_retries_until_it_lands`（改了：`retry` 多了存储和停止标记两个参数，加了“页面不在了只试一次”“丢弃了不再试”两种情况）、新加的 `persist_retry_is_capped`（测试里上限是 5 次）。
+
+**验收**
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| Rust 全量（SQLite） | `cargo test --workspace --no-fail-fast -- --test-threads=4` | 395 过，18 个默认不跑 |
+| Rust 全量（Postgres） | 同上，加 `OAD_TEST_POSTGRES_URL` | 395 过 |
+| clippy、格式 | `cargo clippy --workspace --tests`、`cargo fmt --all --check` | 没有警告 |
+| JS | web、editor、client 的单元测试和类型检查 | 网页 91、编辑器 65（新加 4 个）、client 76 过；类型检查过 |
+| 网页 mock e2e | `playwright test -c playwright.mock.config.ts` | 41 过 |
+| 真服务器 e2e | `playwright test -c playwright.artifacts.config.ts`（`OAD_PORT=19801`） | 53 个（`m5.spec.ts` 新加第 8、9 条）连跑两遍全过 |
+| SDK | `sdks/regen.sh --check`；`sdks/conformance/run.sh` | 最新；Python 29、Go、Rust 18、JS 19 个场景全过 |
+| 修之前 | 把新测试放到 `100b85a` 的代码上跑（旧代码里没有的函数、字段做了替身） | `sec_regress.rs` 14 个全失败；`email_link_needs_trust`、改过的 `rate_limit_headers`、`missing_and_noted` 失败；竞态测试 `revoke_while_connecting_is_not_missed` 照样通过（见 6.4） |
+
+**还剩的风险**
+
+- 限流：带着 token 的请求要先认一次人才知道放进哪个桶，编出来的 token 每次都要查一次库（按哈希查，有索引），然后才按 IP 被挡住。
+- 不登录模式（`none`）里谁都是本机用户，所有请求一个桶。
+- 复制文件：同一份内容在多个节点下各有一行（共用一个 blob，所有行都没了才删内容）。彻底删一个节点时，没有别处引用的文件跟着删；归属它、别处还有引用的文件归属清空，之后只有上传者和管理员能读。已经发出去的原地址照旧按原来的归属判断。
+- 对外地址：嵌入到宿主自己的 axum 程序里、又没有 `ConnectInfo` 时，`X-Forwarded-*` 一律不信，要配 `OAD_PUBLIC_URL`。
+- 竞态测试（WebSocket）修之前不一定失败。
