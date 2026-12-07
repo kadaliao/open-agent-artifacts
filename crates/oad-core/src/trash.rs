@@ -99,9 +99,13 @@ impl Core {
 
     /// 放回来，返回放回来的页面（第一个是它自己）。侧栏发 page.created，行发 db.changed。
     pub async fn restore_trash(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
+        // 检查（上级在不在、复制原来的设置）和放回在同一个树锁里（M5 安全修复第二轮）：
+        // 以前检查完、放回前上级被删了，就放到了最外层、没有任何设置
+        let _tree = self.tree_lock_for(id).await?;
         let root = self.trashed(id, who).await?;
         // 上级不在了要放到最外层：先把原来的有效设置复制到它身上，放回来不会让更多人看到
         self.keep_access_on_restore(&root, who).await?;
+        self.pauses.at(crate::testhook::at::RESTORE_WRITE).await;
         let back = self.storage.restore_page(id).await?;
         // 上级不在了会放到最外层：树变了
         if back.first().is_some_and(|p| p.parent_id != root.parent_id) {
@@ -151,6 +155,7 @@ impl Core {
 
     /// 彻底删。看不到的子树不删（M5 安全修复）：拆出来，在回收站里单独成一项（还在回收站里的），或者挪到最外层（没删的）。
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
+        let _tree = self.tree_lock_for(id).await?;
         let p = self.trashed(id, who).await?;
         if p.kind != "row" {
             let tops = self.hidden_tops(&p, who).await?;
@@ -218,6 +223,7 @@ impl Core {
         let ids = self.storage.trash_before(before).await?;
         let mut n = 0;
         for id in ids {
+            let _tree = self.tree_lock_for(&id).await?;
             if let Some(p) = self.storage.page(&id).await?
                 && p.deleted_at.is_some()
             {

@@ -252,8 +252,11 @@ impl Core {
         data: &[u8],
         lang: crate::i18n::Lang,
     ) -> Result<DbInfo> {
-        self.check_place(workspace_id, who, parent_id.as_deref())
-            .await?;
+        // 先查一遍（建库时在树锁里再查）
+        drop(
+            self.check_place(workspace_id, who, parent_id.as_deref())
+                .await?,
+        );
         let (header, rows) = parse_csv(data)?;
         let names = column_names(&header);
         let tcol = title_column(&names);

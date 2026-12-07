@@ -333,8 +333,11 @@ impl Core {
         data: Vec<u8>,
         filename: Option<&str>,
     ) -> Result<Page> {
-        self.check_place(workspace_id, who, parent_id.as_deref())
-            .await?;
+        // 先查一遍（建页面时在树锁里再查）
+        drop(
+            self.check_place(workspace_id, who, parent_id.as_deref())
+                .await?,
+        );
         if data.len() > MAX_IMPORT {
             return Err(Error::coded(
                 413,

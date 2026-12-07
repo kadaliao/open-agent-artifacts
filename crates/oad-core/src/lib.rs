@@ -39,6 +39,8 @@ pub mod signed;
 pub mod ssrf;
 pub mod storage;
 pub mod suggestions;
+#[doc(hidden)]
+pub mod testhook;
 pub mod transfer;
 pub mod trash;
 pub mod tree;
@@ -192,6 +194,11 @@ pub struct Core {
     pub wsettings: wsettings::WsSettings,
     /// M5：OIDC 登录（没配是空的），见 [`oidc`]。
     pub oidc: oidc::OidcSlot,
+    /// 按工作区的树锁（M5 安全修复第二轮），见 [`Core::tree_lock`]。
+    tree_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// 测试钩子（平时不挂），见 [`testhook`]。
+    #[doc(hidden)]
+    pub pauses: testhook::Pauses,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -335,6 +342,8 @@ impl Core {
             audit_log: audit::AuditLog::start(storage_for_audit),
             wsettings: Default::default(),
             oidc: Default::default(),
+            tree_locks: Default::default(),
+            pauses: Default::default(),
         });
         notes.attach(&core);
         tokio::spawn(notes.run(Box::pin(core.on_shutdown())));
@@ -430,6 +439,32 @@ impl Core {
             .ok_or_else(|| Error::Forbidden("不是这个工作区的成员".into()))
     }
 
+    /// 一个工作区的树锁（M5 安全修复第二轮）。会改树结构（建、移动、删除、放回、彻底删除）或者访问设置（`set_access`、
+    /// 组和组员、成员的角色）的操作，检查和写入都在持锁时做：同一个工作区里一次只做一个，检查时看到的就是写入时的样子。
+    /// 这些操作很少，串行不影响性能。HTTP 和 MCP 都经过 Core 的这些方法，所以都走这把锁。
+    /// 不可重入：持锁时不要再调会拿这把锁的公开方法。
+    pub async fn tree_lock(&self, workspace_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let m = self
+            .tree_locks
+            .lock()
+            .unwrap()
+            .entry(workspace_id.to_string())
+            .or_default()
+            .clone();
+        m.lock_owned().await
+    }
+
+    /// 节点所在工作区的树锁。节点不存在时不锁（调用方接着做自己的检查，照常报不存在）。
+    pub(crate) async fn tree_lock_for(
+        &self,
+        id: &str,
+    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>> {
+        Ok(match self.storage.page(id).await? {
+            Some(p) => Some(self.tree_lock(&p.workspace_id).await),
+            None => None,
+        })
+    }
+
     pub async fn require(&self, workspace_id: &str, who: &Principal, write: bool) -> Result<Role> {
         let role = self.role(workspace_id, who).await?;
         if write && !role.can_write() {
@@ -481,7 +516,8 @@ impl Core {
         title: Option<String>,
         icon: Option<String>,
     ) -> Result<Page> {
-        self.check_place(workspace_id, who, parent_id.as_deref())
+        let _tree = self
+            .check_place(workspace_id, who, parent_id.as_deref())
             .await?;
         let title = title.unwrap_or_default();
         // 正文的初始状态：标题写进 Y.Text "title"，和 pages.title 一致
@@ -516,6 +552,9 @@ impl Core {
             self.events.page(EventKind::Updated, page.clone());
         }
         if patch.parent_id.is_some() || patch.after.is_some() {
+            // 移动：检查和写入在树锁里（M5 安全修复第二轮），拿到锁以后重新读一遍
+            let _tree = self.tree_lock(&page.workspace_id).await;
+            page = self.page_for(id, who, true).await?.0;
             let parent = patch.parent_id.unwrap_or_else(|| page.parent_id.clone());
             let place = match patch.after {
                 None => Placement::Last,
@@ -525,7 +564,7 @@ impl Core {
             // 换了上级：新上级要 editor（顶层看工作区角色），原来的上级也要 editor
             let reparent = parent != page.parent_id;
             if reparent {
-                self.check_place(&page.workspace_id, who, parent.as_deref())
+                self.check_place_in(&page.workspace_id, who, parent.as_deref())
                     .await?;
                 if let Some(old) = &page.parent_id {
                     self.node_for(old, who, access::NodeRole::Editor)
@@ -565,6 +604,8 @@ impl Core {
     }
 
     pub async fn delete_page(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
+        // 检查和写入在树锁里（M5 安全修复第二轮）
+        let _tree = self.tree_lock_for(id).await?;
         let (page, _) = self.page_for(id, who, true).await?;
         // 看不到的子树不删（M5 安全修复）：挪到被删节点原来的上级下面。它们自己有访问设置（看不到才会这样），挪了谁能看到也不变
         if page.kind != "row" {

@@ -793,7 +793,24 @@ impl Core {
 
     /// 在 parent 下建节点（None = 顶层）：顶层看工作区角色（要能写），parent 下要 parent 的 editor。
     /// 看不到的上级和不存在的一样报（“父页面 … 不存在”）。
+    ///
+    /// 检查前先拿工作区的树锁（M5 安全修复第二轮），返回锁：调用方拿着它写库，检查和写入之间树不会变。
+    /// 只想先查一遍、写之前再查的调用方直接 `drop` 掉。
     pub(crate) async fn check_place(
+        &self,
+        ws: &str,
+        who: &Principal,
+        parent: Option<&str>,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        // 不是成员：和以前一样 403（先查，不给随便写的工作区编号建锁）
+        self.role(ws, who).await?;
+        let tree = self.tree_lock(ws).await;
+        self.check_place_in(ws, who, parent).await?;
+        Ok(tree)
+    }
+
+    /// 同上，调用方已经拿着树锁。
+    pub(crate) async fn check_place_in(
         &self,
         ws: &str,
         who: &Principal,
@@ -968,6 +985,8 @@ impl Core {
         who: &Principal,
         input: AccessInput,
     ) -> Result<AccessView> {
+        // 检查和写入在树锁里（M5 安全修复第二轮）：检查完、写之前别人移进来的节点也按写入后的设置算
+        let _tree = self.tree_lock_for(id).await?;
         let (page, _) = self.node_for(id, who, NodeRole::Full).await?;
         if page.kind == "row" {
             return Err(Error::BadRequest(
@@ -1025,6 +1044,7 @@ impl Core {
             Some((g, grants)) => self.access_detail(Some((*g, grants))).await,
             None => self.access_detail(None).await,
         };
+        self.pauses.at(crate::testhook::at::ACCESS_WRITE).await;
         self.storage.set_node_access(id, set, &who.user_id).await?;
         self.access.bump(&ws, true);
         // 审计：变更前后的设置（HTTP 和 MCP 都走这里）；没变不记
