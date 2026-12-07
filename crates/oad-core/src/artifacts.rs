@@ -2193,6 +2193,16 @@ impl Core {
     }
 
     async fn ticket_still_valid(&self, t: &TicketInfo) -> bool {
+        // 登录的人：每次都按访问索引查一次（M5 安全修复：以前只看作品还在不在，还缓存一会儿；收回权限以后票据 12 小时内照样能用）
+        if let Viewer::User(uid) = &t.viewer {
+            return match self.user_can_view_artifact(&t.artifact_id, uid).await {
+                Ok(ok) => ok,
+                Err(e) => {
+                    tracing::warn!(artifact = %t.artifact_id, "查票据的权限失败：{e}");
+                    false
+                }
+            };
+        }
         let key = (t.artifact_id.clone(), t.viewer.code());
         let ttl = self.artifacts.limits().check_cache;
         if let Some((at, ok)) = self.artifacts.checks.lock().unwrap().get(&key)
@@ -2209,6 +2219,21 @@ impl Core {
         ok
     }
 
+    /// 这个人现在还能不能看这个作品（在回收站里、不是作品、看不到、不再是成员都是不能）。
+    async fn user_can_view_artifact(&self, id: &str, uid: &str) -> Result<bool> {
+        let Some(page) = self.storage.page(id).await? else {
+            return Ok(false);
+        };
+        if page.deleted_at.is_some() || page.kind != KIND {
+            return Ok(false);
+        }
+        let Some(user) = self.storage.user(uid).await? else {
+            return Ok(false);
+        };
+        let who = Principal::from(&user);
+        Ok(self.resolve_on(&page, &who).await?.role.can_view())
+    }
+
     async fn check_viewer(&self, t: &TicketInfo) -> Result<bool> {
         let Some(page) = self.storage.page(&t.artifact_id).await? else {
             return Ok(false);
@@ -2217,7 +2242,7 @@ impl Core {
             return Ok(false);
         }
         match &t.viewer {
-            Viewer::User(_) => Ok(true),
+            Viewer::User(uid) => self.user_can_view_artifact(&page.id, uid).await,
             Viewer::Share(sid) => {
                 let Some(share) = self.storage.share(sid).await? else {
                     return Ok(false);
