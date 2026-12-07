@@ -80,6 +80,7 @@ pub static SERVER: Table = &[
     ("无标题", "Untitled"),
     ("{n} 行", "{n} rows"),
     ("（没有分享的页面）", "(Page not shared)"),
+    ("页面", "Page"),
     ("播放", "Play"),
     // 作品的 room
     (

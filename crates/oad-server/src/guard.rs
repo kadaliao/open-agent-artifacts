@@ -189,14 +189,21 @@ pub async fn check(State(s): State<AppState>, req: Request, next: Next) -> Respo
         let auth = authority_of(&o);
         // 反向代理改了 Host 时用 X-Forwarded-Host 比；浏览器跨源请求加不了这个头
         let same = auth == host.to_ascii_lowercase()
-            || header_str(headers, "x-forwarded-host").is_some_and(|f| {
-                auth == f
-                    .split(',')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_ascii_lowercase()
-            });
+            || header_str(headers, "x-forwarded-host")
+                .or_else(|| {
+                    // 对端不是信得过的代理时这个头被拿掉了（见 client_ip::resolve），比 Origin 时照旧用
+                    req.extensions()
+                        .get::<crate::client_ip::UntrustedForwardedHost>()
+                        .and_then(|h| h.0.to_str().ok())
+                })
+                .is_some_and(|f| {
+                    auth == f
+                        .split(',')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase()
+                });
         let local_dev = LOOPBACK.contains(&host_name.as_str())
             && LOOPBACK.contains(&self::host_name(auth).as_str());
         let listed = allowed_origins(cfg).contains(&o);

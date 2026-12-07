@@ -1255,6 +1255,10 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
         "You can't move it out: you can't edit its current parent",
     ),
     (
+        "移过去以后能看到这一页的人会变，要有这一页的完全权限才能这样移",
+        "Moving it there would change who can see this page; you need full access to this page to move it there",
+    ),
+    (
         "行跟着所在的数据库，不能单独设访问权限",
         "A row follows its database; it can't have its own access settings",
     ),

@@ -363,7 +363,12 @@ test.describe.serial('M3 类型验收', () => {
     const back = await imp.json()
     expect(back.title).toBe('导出测试')
     const md2 = await (await admin.get(`/api/v1/pages/${back.id}/export?format=md`)).text()
-    expect(md2).toBe(md1)
+    // 导入时引用的文件复制一份归到新页面（M5 安全修复），编号换了；别的一样
+    const fileIds = (m: string) => [...m.matchAll(/\/api\/v1\/files\/([A-Za-z0-9]{12})(?![A-Za-z0-9])/g)].map((x) => x[1])
+    const noIds = (m: string) => m.replace(/(\/api\/v1\/files\/)[A-Za-z0-9]{12}(?![A-Za-z0-9])/g, '$1<文件>')
+    expect(noIds(md2)).toBe(noIds(md1))
+    expect(fileIds(md2).length).toBe(fileIds(md1).length)
+    expect(fileIds(md2).some((f) => fileIds(md1).includes(f))).toBe(false)
 
     // 网页上导出 Word
     const page = await adminCtx.newPage()

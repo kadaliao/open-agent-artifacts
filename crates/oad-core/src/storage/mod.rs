@@ -171,6 +171,8 @@ pub trait Storage: Send + Sync + 'static {
     async fn blob(&self, hash: &str) -> Result<Option<BlobInfo>>;
     async fn create_file(&self, f: FileRow) -> Result<()>;
     async fn file(&self, id: &str) -> Result<Option<FileRow>>;
+    /// 归属 home 的、内容和名字都一样的文件（复制时先找有没有现成的，最早的那个）。
+    async fn file_copy_in(&self, home: &str, hash: &str, name: &str) -> Result<Option<FileRow>>;
     /// 转存的外部图片：记下来源。
     async fn put_media(&self, hash: &str, source_url: &str) -> Result<()>;
     /// 这个网址转存过的图片。
@@ -422,8 +424,23 @@ pub trait Storage: Send + Sync + 'static {
     async fn group_members(&self, id: &str) -> Result<Vec<User>>;
     /// 加进组（true）或移出（false）；返回有没有变。
     async fn set_group_member(&self, group_id: &str, user_id: &str, member: bool) -> Result<bool>;
-    /// 引用这个上传文件的节点（file_refs）。
+    /// 引用这个上传文件的节点（file_refs）。只给垃圾回收、排查用：读权限看文件的归属节点（`FileRow::home_id`）。
     async fn file_pages(&self, file_id: &str) -> Result<Vec<String>>;
+    // M5 安全修复
+    /// 认领还没有归属的上传文件，归到 node：只改这个工作区里、`home_id` 还是空的；给了 `uploader` 时只改他传的。
+    async fn claim_files(
+        &self,
+        workspace_id: &str,
+        node: &str,
+        files: Vec<String>,
+        uploader: Option<String>,
+    ) -> Result<()>;
+    /// 节点的整棵子树（含自己、含回收站里的，不含行），从浅到深。
+    async fn subtree(&self, id: &str) -> Result<Vec<Page>>;
+    /// 回收站里的 top（和它下面跟它同一次删的）从原来那一项里拆出来，单独成一项，挂到 parent 下（放最后）。
+    async fn split_trash(&self, top: &str, parent: Option<String>) -> Result<()>;
+    /// 库里第 seq 次格子改动涉及的 (行, 属性)；加 / 删行的属性是 `*`。
+    async fn db_op_cells(&self, db_id: &str, seq: i64) -> Result<Vec<(String, String)>>;
     // M5 审计和设置
     /// 写一批审计（一个事务；编号由库给）。
     async fn add_audit(&self, rows: Vec<crate::audit::AuditRow>) -> Result<()>;

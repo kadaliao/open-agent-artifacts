@@ -1349,6 +1349,23 @@ button.me:hover {
   box-shadow: var(--oad-shadow);
   animation: oad-pop 0.14s ease-out;
 }
+/* 侧栏里移动失败的提示（服务器给的原因） */
+.side-toast {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 12px;
+  z-index: 30;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--oad-fg);
+  color: var(--oad-bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: var(--oad-shadow);
+  animation: oad-pop 0.14s ease-out;
+  cursor: default;
+}
 .drawer-mask {
   display: none;
 }

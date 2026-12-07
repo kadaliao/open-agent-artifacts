@@ -989,6 +989,55 @@ async fn revoke_closes_sync_and_room() {
     s.stop().await;
 }
 
+/// 4b. 连上的同时收回权限（M5 安全修复）：同步和 room 都是先订阅权限变化、再查一次权限、再进服务，
+/// 升级前那次检查之后收回的也看得到——连接要么被拒，要么很快被关，不会留着。
+/// （竞态：修之前不一定每次都失败；修之后每次都要过。）
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn revoke_while_connecting_is_not_missed() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    let ws = s.ws_id();
+    let ids = users(&s, &c, &["alice", "bob"]).await;
+    let bob = ids[1].clone();
+    let grant = json!({ "inherit": false, "general": "none", "grants": [{ "type": "user", "id": bob, "role": "editor" }] });
+    let revoked = json!({ "inherit": false, "general": "none", "grants": [] });
+    for i in 0..8 {
+        let page = new_page(&s, &c, "alice", None, &format!("竞态 {i}")).await;
+        let (st, _) = put_access(&s, &c, "alice", &page, grant.clone()).await;
+        assert_eq!(st, 200);
+        let url = s.ws(&page);
+        let (mut w, (st, _)) = tokio::join!(
+            ws_connect(&url, "bob"),
+            put_access(&s, &c, "alice", &page, revoked.clone())
+        );
+        assert_eq!(st, 200);
+        closed_with(&mut w, Duration::from_secs(3)).await;
+    }
+    for i in 0..4 {
+        let (st, a) = json(
+            as_user(c.post(s.api(&format!("/workspaces/{ws}/artifacts"))), "alice").json(&json!({
+                "title": format!("白板 {i}"),
+                "files": [{ "path": "index.html", "content": "<!DOCTYPE html><html><body>x</body></html>" }],
+                "capabilities": { "room": {} }
+            })),
+        )
+        .await;
+        assert_eq!(st, 201, "{a}");
+        let art = a["id"].as_str().unwrap().to_string();
+        let (st, _) = put_access(&s, &c, "alice", &art, grant.clone()).await;
+        assert_eq!(st, 200);
+        let url = format!("ws://{}/api/v1/artifacts/{art}/room", s.addr);
+        let (mut r, (st, _)) = tokio::join!(
+            ws_connect(&url, "bob"),
+            put_access(&s, &c, "alice", &art, revoked.clone())
+        );
+        assert_eq!(st, 200);
+        closed_with(&mut r, Duration::from_secs(3)).await;
+    }
+    s.stop().await;
+}
+
 /// 上传一个文件，返回 (id, url)。
 async fn upload(s: &Server, c: &reqwest::Client, user: &str, name: &str) -> (String, String) {
     let form = reqwest::multipart::Form::new().part(

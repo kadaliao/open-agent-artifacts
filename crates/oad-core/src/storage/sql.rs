@@ -75,6 +75,31 @@ fn user_row(r: &Row) -> RowResult<User> {
     })
 }
 
+/// 读文件记录（连同内容信息）的 SELECT，后面接 WHERE。
+fn file_select() -> String {
+    format!(
+        "SELECT f.id, f.workspace_id, f.name, f.created_by, f.created_at, f.home_id, {} FROM files f
+         JOIN blobs b ON b.hash = f.hash",
+        BLOB_COLS
+            .split(", ")
+            .map(|x| format!("b.{x}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn file_row(r: &Row) -> RowResult<FileRow> {
+    Ok(FileRow {
+        id: r.get(0)?,
+        workspace_id: r.get(1)?,
+        name: r.get(2)?,
+        created_by: r.get(3)?,
+        created_at: r.get(4)?,
+        home_id: r.get(5)?,
+        blob: blob_row(r, 6)?,
+    })
+}
+
 fn get_page(c: &mut Conn, id: &str) -> Result<Option<Page>> {
     Ok(c.query_row(
         &format!("SELECT {PAGE_COLS} FROM pages WHERE id = ?1"),
@@ -1987,6 +2012,11 @@ impl<E: Engine> Storage for SqlStore<E> {
             }
             for pid in &ids {
                 tx.execute("DELETE FROM pages WHERE id = ?1", params![pid])?;
+                // 归属节点没了：别处还在用的文件回到“没有归属”（只有上传者和管理员能读）
+                tx.execute(
+                    "UPDATE files SET home_id = NULL WHERE home_id = ?1",
+                    params![pid],
+                )?;
             }
             // 没有别的页面用的文件、没有别的文件和图片用的内容
             files.sort();
@@ -2375,8 +2405,8 @@ impl<E: Engine> Storage for SqlStore<E> {
     async fn create_file(&self, f: FileRow) -> Result<()> {
         self.write(move |c| {
             c.execute(
-                "INSERT INTO files (id, workspace_id, hash, name, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![f.id, f.workspace_id, f.blob.hash, f.name, f.created_by, f.created_at],
+                "INSERT INTO files (id, workspace_id, hash, name, created_by, created_at, home_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![f.id, f.workspace_id, f.blob.hash, f.name, f.created_by, f.created_at, f.home_id],
             )?;
             Ok(())
         })
@@ -2386,25 +2416,23 @@ impl<E: Engine> Storage for SqlStore<E> {
     async fn file(&self, id: &str) -> Result<Option<FileRow>> {
         let id = id.to_string();
         self.read(move |c| {
+            Ok(
+                c.prepare_cached(&format!("{} WHERE f.id = ?1", file_select()))?
+                    .query_row(params![id], file_row)
+                    .optional()?,
+            )
+        })
+        .await
+    }
+
+    async fn file_copy_in(&self, home: &str, hash: &str, name: &str) -> Result<Option<FileRow>> {
+        let (home, hash, name) = (home.to_string(), hash.to_string(), name.to_string());
+        self.read(move |c| {
             Ok(c.prepare_cached(&format!(
-                "SELECT f.id, f.workspace_id, f.name, f.created_by, f.created_at, {} FROM files f
-                 JOIN blobs b ON b.hash = f.hash WHERE f.id = ?1",
-                BLOB_COLS
-                    .split(", ")
-                    .map(|x| format!("b.{x}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "{} WHERE f.home_id = ?1 AND f.hash = ?2 AND f.name = ?3 ORDER BY f.created_at, f.id LIMIT 1",
+                file_select()
             ))?
-            .query_row(params![id], |r| {
-                Ok(FileRow {
-                    id: r.get(0)?,
-                    workspace_id: r.get(1)?,
-                    name: r.get(2)?,
-                    created_by: r.get(3)?,
-                    created_at: r.get(4)?,
-                    blob: blob_row(r, 5)?,
-                })
-            })
+            .query_row(params![home, hash, name], file_row)
             .optional()?)
         })
         .await
@@ -3419,6 +3447,110 @@ impl<E: Engine> Storage for SqlStore<E> {
                 )?
             };
             Ok(n > 0)
+        })
+        .await
+    }
+
+    async fn claim_files(
+        &self,
+        workspace_id: &str,
+        node: &str,
+        files: Vec<String>,
+        uploader: Option<String>,
+    ) -> Result<()> {
+        let (ws, node) = (workspace_id.to_string(), node.to_string());
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            for f in &files {
+                match &uploader {
+                    Some(u) => tx.execute(
+                        "UPDATE files SET home_id = ?2 WHERE id = ?1 AND home_id IS NULL AND workspace_id = ?3 AND created_by = ?4",
+                        params![f, node, ws, u],
+                    )?,
+                    None => tx.execute(
+                        "UPDATE files SET home_id = ?2 WHERE id = ?1 AND home_id IS NULL AND workspace_id = ?3",
+                        params![f, node, ws],
+                    )?,
+                };
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn subtree(&self, id: &str) -> Result<Vec<Page>> {
+        let id = id.to_string();
+        self.read(move |c| {
+            let mut st = c.prepare_cached(&format!(
+                "WITH RECURSIVE sub(id, depth) AS (
+                    SELECT id, 0 FROM pages WHERE id = ?1
+                    UNION ALL
+                    SELECT p.id, sub.depth + 1 FROM pages p JOIN sub ON p.parent_id = sub.id
+                    WHERE p.kind <> 'row'
+                 ) SELECT {} FROM sub JOIN pages p ON p.id = sub.id ORDER BY sub.depth, p.position, p.id",
+                PAGE_COLS
+                    .split(", ")
+                    .map(|x| format!("p.{x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))?;
+            Ok(st.query_map(params![id], page_row)?)
+        })
+        .await
+    }
+
+    async fn split_trash(&self, top: &str, parent: Option<String>) -> Result<()> {
+        let top = top.to_string();
+        self.write(move |c| {
+            let mut tx = c.transaction()?;
+            let p = get_page(&mut tx, &top)?
+                .ok_or_else(|| Error::NotFound(format!("页面 {top} 不存在")))?;
+            if p.deleted_at.is_none() {
+                return Err(Error::BadRequest("这个页面不在回收站里".into()));
+            }
+            let from: Option<String> = tx.query_row(
+                "SELECT trash_root FROM pages WHERE id = ?1",
+                params![&top],
+                |r| r.get(0),
+            )?;
+            let ids: Vec<String> = {
+                let mut st = tx.prepare_cached(
+                    "WITH RECURSIVE sub(id) AS (
+                        SELECT id FROM pages WHERE id = ?1
+                        UNION ALL
+                        SELECT p.id FROM pages p JOIN sub ON p.parent_id = sub.id
+                     ) SELECT id FROM sub",
+                )?;
+                st.query_map(params![&top], |r| r.get(0))?
+            };
+            if let Some(from) = &from {
+                for id in &ids {
+                    tx.execute(
+                        "UPDATE pages SET trash_root = ?2 WHERE id = ?1 AND trash_root = ?3",
+                        params![id, &top, from],
+                    )?;
+                }
+            }
+            let sib = siblings(&mut tx, &p.workspace_id, parent.as_deref(), &top)?;
+            let pos = tree::position_for(&sib, &Placement::Last)?;
+            tx.execute(
+                "UPDATE pages SET parent_id = ?2, position = ?3, trash_root = ?1 WHERE id = ?1",
+                params![&top, parent, pos],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn db_op_cells(&self, db_id: &str, seq: i64) -> Result<Vec<(String, String)>> {
+        let id = db_id.to_string();
+        self.read(move |c| {
+            Ok(c.prepare_cached(
+                "SELECT row_id, prop FROM db_ops WHERE db_id = ?1 AND seq = ?2 ORDER BY id",
+            )?
+            .query_map(params![id, seq], |r| Ok((r.get(0)?, r.get(1)?)))?)
         })
         .await
     }

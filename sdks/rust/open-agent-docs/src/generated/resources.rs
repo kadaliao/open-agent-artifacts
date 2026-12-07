@@ -3592,17 +3592,27 @@ pub struct FilesApi {
 pub struct FilesUploadRequest {
     client: Client,
     ws: String,
+    page_id: Option<String>,
     filename: String,
     data: bytes::Bytes,
 }
 
 impl FilesUploadRequest {
+    /// 归属节点（页面、库、行、作品）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里（查询参数 `page_id`）
+    pub fn page_id(mut self, v: impl Into<String>) -> Self {
+        self.page_id = Some(v.into());
+        self
+    }
+
     fn spec(&self) -> Result<Spec> {
         #[allow(unused_mut)]
         let mut spec = Spec::new(
             reqwest::Method::POST,
             format!("/workspaces/{}/files", enc(&self.ws)),
         );
+        if let Some(v) = &self.page_id {
+            spec.query("page_id", v.to_string());
+        }
         spec.header("x-filename", enc(&self.filename));
         spec.raw("application/octet-stream", self.data.clone());
         Ok(spec)
@@ -3861,6 +3871,40 @@ impl IntoFuture for FilesSignRequest {
     }
 }
 
+/// `files.copy` 的请求：把一个上传文件复制到某个节点（编辑器粘贴、拖进来别处的图片和文件时调）：新文件和原来的共用同一份内容，归属是这个节点（能看到这个节点的人能读）。要能读原来的文件、能写这个节点。原来的归属已经是它就原样返回；没有归属、是自己传的就直接归过去。同一个节点里已经有内容和名字都一样的文件时返回那一个。读不了的文件、看不到的节点是 404，能看不能写是 403。
+///
+/// `POST /api/v1/files/{id}/copy`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct FilesCopyRequest {
+    client: Client,
+    id: String,
+    body: CopyFile,
+}
+
+impl FilesCopyRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(
+            reqwest::Method::POST,
+            format!("/files/{}/copy", enc(&self.id)),
+        );
+        spec.json(&self.body)?;
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for FilesCopyRequest {
+    type Output = Result<Uploaded>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
 impl FilesApi {
     /// 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
     ///
@@ -3874,6 +3918,7 @@ impl FilesApi {
         FilesUploadRequest {
             client: self.client.clone(),
             ws: ws.into(),
+            page_id: None,
             filename: filename.into(),
             data: data.into(),
         }
@@ -3932,6 +3977,17 @@ impl FilesApi {
     pub fn sign(&self, body: SignFileUrls) -> FilesSignRequest {
         FilesSignRequest {
             client: self.client.clone(),
+            body,
+        }
+    }
+
+    /// 把一个上传文件复制到某个节点（编辑器粘贴、拖进来别处的图片和文件时调）：新文件和原来的共用同一份内容，归属是这个节点（能看到这个节点的人能读）。要能读原来的文件、能写这个节点。原来的归属已经是它就原样返回；没有归属、是自己传的就直接归过去。同一个节点里已经有内容和名字都一样的文件时返回那一个。读不了的文件、看不到的节点是 404，能看不能写是 403。
+    ///
+    /// `POST /api/v1/files/{id}/copy`
+    pub fn copy(&self, id: impl Into<String>, body: CopyFile) -> FilesCopyRequest {
+        FilesCopyRequest {
+            client: self.client.clone(),
+            id: id.into(),
             body,
         }
     }

@@ -25,6 +25,11 @@ pub const KIND: &str = "artifact";
 pub const INDEX: &str = "index.html";
 /// 保留给运行时、资源的路径前缀。
 pub const RESERVED: &str = "__oaa/";
+
+/// 存好的文件：清单、要记的内容、文本文件里引用的上传文件。
+type Stored = (BTreeMap<String, ArtifactFile>, Vec<BlobInfo>, Vec<String>);
+/// 发布时处理引用的上传文件：(工作区, 作品（新建时还没有）, 谁发布的)。
+type Placing<'a> = Option<(&'a str, Option<&'a str>, &'a Principal)>;
 /// 能力（M1 的五个，M2 加了 db、room、databases、agent、sample，M3 加了 content）。
 pub const CAPABILITIES: &[&str] = &[
     "user",
@@ -1336,11 +1341,8 @@ impl Core {
         ))
     }
 
-    /// 输入的文件 → 解码、校验路径、存内容。同一路径给两次报错。
-    async fn store_inputs(
-        &self,
-        files: Vec<FileInput>,
-    ) -> Result<(BTreeMap<String, ArtifactFile>, Vec<BlobInfo>)> {
+    /// 输入的文件 → 解码、校验路径、存内容。同一路径给两次报错。第三项：文本文件里引用的上传文件（发布以后认领用）。
+    async fn store_inputs(&self, files: Vec<FileInput>, place: Placing<'_>) -> Result<Stored> {
         let mut decoded = Vec::with_capacity(files.len());
         for f in files {
             check_path(&f.path)?;
@@ -1358,17 +1360,18 @@ impl Core {
             };
             decoded.push((f.path, data));
         }
-        self.store_raw(decoded).await
+        self.store_raw(decoded, place).await
     }
 
-    async fn store_raw(
-        &self,
-        files: Vec<(String, Vec<u8>)>,
-    ) -> Result<(BTreeMap<String, ArtifactFile>, Vec<BlobInfo>)> {
+    async fn store_raw(&self, files: Vec<(String, Vec<u8>)>, place: Placing<'_>) -> Result<Stored> {
         let lim = self.artifacts.limits();
         if files.len() > lim.max_files {
             return Err(too_large(format!("一个版本最多 {} 个文件", lim.max_files)));
         }
+        let (files, refs) = match place {
+            Some((ws, node, who)) => self.place_text_files(ws, node, who, files).await?,
+            None => (files, Vec::new()),
+        };
         let mut out = BTreeMap::new();
         let mut blobs = Vec::with_capacity(files.len());
         for (path, data) in files {
@@ -1380,7 +1383,57 @@ impl Core {
             out.insert(path, f);
             blobs.push(b);
         }
-        Ok((out, blobs))
+        Ok((out, blobs, refs))
+    }
+
+    /// 发布前：文本文件里引用的上传文件（`__oaa/files/<id>`、`/api/v1/files/<id>`），归属别处、发布的人能读的复制一份
+    /// 归到作品（新建时作品还没有：先不归属，建好以后认领），引用改成复制出来的。返回改写后的文件和所有引用的文件。
+    async fn place_text_files(
+        &self,
+        ws: &str,
+        node: Option<&str>,
+        who: &Principal,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>)> {
+        let mut refs: Vec<String> = Vec::new();
+        for (path, data) in &files {
+            if !is_text_mime(&mime_for(path)) {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(data) else {
+                continue;
+            };
+            for id in crate::media::file_ids_in_text(text) {
+                if !refs.contains(&id) {
+                    refs.push(id);
+                }
+            }
+        }
+        let map = self.place_files(ws, node, who, &refs).await?;
+        if map.is_empty() {
+            return Ok((files, refs));
+        }
+        // 认领看改写以后的（新建作品时复制出来的还没有归属，建好以后归过去）
+        let refs = refs
+            .into_iter()
+            .map(|r| map.get(&r).cloned().unwrap_or(r))
+            .collect();
+        let files = files
+            .into_iter()
+            .map(|(path, data)| {
+                if !is_text_mime(&mime_for(&path)) {
+                    return (path, data);
+                }
+                match String::from_utf8(data) {
+                    Ok(t) => {
+                        let t = crate::media::rewrite_file_ids(&t, &map);
+                        (path, t.into_bytes())
+                    }
+                    Err(e) => (path, e.into_bytes()),
+                }
+            })
+            .collect();
+        Ok((files, refs))
     }
 
     /// 整个版本的检查：自由作品要有 index.html，类型作品要有主内容文件；文件数、合计大小不超。
@@ -1454,9 +1507,8 @@ impl Core {
     async fn with_template(
         &self,
         pkg: &TypePackage,
-        given: BTreeMap<String, ArtifactFile>,
-        mut blobs: Vec<BlobInfo>,
-    ) -> Result<(BTreeMap<String, ArtifactFile>, Vec<BlobInfo>)> {
+        (given, mut blobs, refs): Stored,
+    ) -> Result<Stored> {
         let mut files = BTreeMap::new();
         for (path, f) in pkg.template() {
             if given.contains_key(&path) {
@@ -1471,11 +1523,17 @@ impl Core {
             blobs.push(b);
         }
         files.extend(given);
-        Ok((files, blobs))
+        Ok((files, blobs, refs))
     }
 
-    /// 发了新版本：通知、搜索。
-    async fn after_publish(&self, page: &Page, ver: &ArtifactVersion, who: &Principal) {
+    /// 发了新版本：通知、搜索；这一版文本文件里引用的、发布的人自己传的还没有归属的文件归到作品。
+    async fn after_publish(
+        &self,
+        page: &Page,
+        ver: &ArtifactVersion,
+        who: &Principal,
+        refs: Vec<String>,
+    ) {
         self.events.emit(Event {
             workspace_id: page.workspace_id.clone(),
             name: "artifact.version",
@@ -1488,6 +1546,12 @@ impl Core {
         });
         if let Ok(Some(p)) = self.storage.page(&page.id).await {
             self.events.page(EventKind::Updated, p);
+        }
+        if let Err(e) = self
+            .claim_files(&page.workspace_id, &page.id, who, refs)
+            .await
+        {
+            tracing::warn!(page = %page.id, "认领作品里引用的文件失败：{e}");
         }
     }
 
@@ -1512,15 +1576,16 @@ impl Core {
             self.check_caps_for(workspace_id, who, pkg.as_deref(), &own)
                 .await?;
         }
-        let (files, blobs) = match &pkg {
-            None => self.store_inputs(a.files).await?,
+        let place = Some((workspace_id, None, who));
+        let stored = match &pkg {
+            None => self.store_inputs(a.files, place).await?,
             Some(p) => {
                 for f in &a.files {
                     check_path(&f.path)?;
                     crate::types::check_own_path(p, &f.path)?;
                 }
-                let (given, blobs) = self.store_inputs(a.files).await?;
-                self.with_template(p, given, blobs).await?
+                let given = self.store_inputs(a.files, place).await?;
+                self.with_template(p, given).await?
             }
         };
         self.create_from(
@@ -1533,8 +1598,7 @@ impl Core {
                 caps,
                 label: a.label,
             },
-            files,
-            blobs,
+            stored,
             pkg.as_deref(),
         )
         .await
@@ -1545,8 +1609,7 @@ impl Core {
         workspace_id: &str,
         who: &Principal,
         m: NewMeta,
-        files: BTreeMap<String, ArtifactFile>,
-        blobs: Vec<BlobInfo>,
+        (files, blobs, refs): Stored,
         pkg: Option<&TypePackage>,
     ) -> Result<ArtifactView> {
         self.check_manifest(&files, pkg)?;
@@ -1601,7 +1664,7 @@ impl Core {
             .await?;
         self.access.note_page(&page);
         self.events.page(EventKind::Created, page.clone());
-        self.after_publish(&page, &ver, who).await;
+        self.after_publish(&page, &ver, who, refs).await;
         Ok(self.artifact_view(&page, &row, &ver).await)
     }
 
@@ -1639,8 +1702,9 @@ impl Core {
             };
             vec![(path, data)]
         };
-        let (files, blobs) = match &pkg {
-            None => self.store_raw(files).await?,
+        let place = Some((workspace_id, None, who));
+        let stored = match &pkg {
+            None => self.store_raw(files, place).await?,
             Some(p) => {
                 let root = &p.meta.content.root;
                 let files: Vec<(String, Vec<u8>)> = if files
@@ -1658,8 +1722,8 @@ impl Core {
                     check_path(path)?;
                     crate::types::check_own_path(p, path)?;
                 }
-                let (given, blobs) = self.store_raw(files).await?;
-                self.with_template(p, given, blobs).await?
+                let given = self.store_raw(files, place).await?;
+                self.with_template(p, given).await?
             }
         };
         self.create_from(
@@ -1670,8 +1734,7 @@ impl Core {
                 parent_id,
                 ..Default::default()
             },
-            files,
-            blobs,
+            stored,
             pkg.as_deref(),
         )
         .await
@@ -1756,7 +1819,9 @@ impl Core {
                 return Err(Error::NotFound(format!("作品里没有文件 {r}")));
             }
         }
-        let (new, blobs) = self.store_inputs(p.files).await?;
+        let (new, blobs, refs) = self
+            .store_inputs(p.files, Some((&page.workspace_id, Some(id), who)))
+            .await?;
         let index_written = pkg
             .as_ref()
             .is_some_and(|pk| new.contains_key(&pk.meta.content.index));
@@ -1786,7 +1851,7 @@ impl Core {
                 },
             )
             .await?;
-        self.after_publish(&page, &ver, who).await;
+        self.after_publish(&page, &ver, who, refs).await;
         let page = self.storage.page(id).await?.unwrap_or(page);
         Ok(self.artifact_view(&page, &row, &ver).await)
     }
@@ -1825,7 +1890,16 @@ impl Core {
         let text = String::from_utf8(data)
             .map_err(|_| Error::BadRequest(format!("文件 {path} 不是文本，只能整个替换")))?;
         let out = apply_edits(&text, edits)?;
-        let (nf, blob) = self.store_file(path.to_string(), out.into_bytes()).await?;
+        let (mut placed, refs) = self
+            .place_text_files(
+                &page.workspace_id,
+                Some(id),
+                who,
+                vec![(path.to_string(), out.into_bytes())],
+            )
+            .await?;
+        let out = placed.pop().map(|(_, d)| d).unwrap_or_default();
+        let (nf, blob) = self.store_file(path.to_string(), out).await?;
         let mut files: BTreeMap<String, ArtifactFile> = live
             .files
             .into_iter()
@@ -1853,7 +1927,7 @@ impl Core {
                 },
             )
             .await?;
-        self.after_publish(&page, &ver, who).await;
+        self.after_publish(&page, &ver, who, refs).await;
         let page = self.storage.page(id).await?.unwrap_or(page);
         Ok(self.artifact_view(&page, &row, &ver).await)
     }
@@ -1892,7 +1966,7 @@ impl Core {
                 },
             )
             .await?;
-        self.after_publish(&page, &ver, who).await;
+        self.after_publish(&page, &ver, who, Vec::new()).await;
         let page = self.storage.page(id).await?.unwrap_or(page);
         Ok(self.artifact_view(&page, &row, &ver).await)
     }
@@ -2119,6 +2193,16 @@ impl Core {
     }
 
     async fn ticket_still_valid(&self, t: &TicketInfo) -> bool {
+        // 登录的人：每次都按访问索引查一次（M5 安全修复：以前只看作品还在不在，还缓存一会儿；收回权限以后票据 12 小时内照样能用）
+        if let Viewer::User(uid) = &t.viewer {
+            return match self.user_can_view_artifact(&t.artifact_id, uid).await {
+                Ok(ok) => ok,
+                Err(e) => {
+                    tracing::warn!(artifact = %t.artifact_id, "查票据的权限失败：{e}");
+                    false
+                }
+            };
+        }
         let key = (t.artifact_id.clone(), t.viewer.code());
         let ttl = self.artifacts.limits().check_cache;
         if let Some((at, ok)) = self.artifacts.checks.lock().unwrap().get(&key)
@@ -2135,6 +2219,21 @@ impl Core {
         ok
     }
 
+    /// 这个人现在还能不能看这个作品（在回收站里、不是作品、看不到、不再是成员都是不能）。
+    async fn user_can_view_artifact(&self, id: &str, uid: &str) -> Result<bool> {
+        let Some(page) = self.storage.page(id).await? else {
+            return Ok(false);
+        };
+        if page.deleted_at.is_some() || page.kind != KIND {
+            return Ok(false);
+        }
+        let Some(user) = self.storage.user(uid).await? else {
+            return Ok(false);
+        };
+        let who = Principal::from(&user);
+        Ok(self.resolve_on(&page, &who).await?.role.can_view())
+    }
+
     async fn check_viewer(&self, t: &TicketInfo) -> Result<bool> {
         let Some(page) = self.storage.page(&t.artifact_id).await? else {
             return Ok(false);
@@ -2143,7 +2242,7 @@ impl Core {
             return Ok(false);
         }
         match &t.viewer {
-            Viewer::User(_) => Ok(true),
+            Viewer::User(uid) => self.user_can_view_artifact(&page.id, uid).await,
             Viewer::Share(sid) => {
                 let Some(share) = self.storage.share(sid).await? else {
                     return Ok(false);
@@ -2353,7 +2452,7 @@ impl Core {
         }
         let up = self
             .media
-            .upload(&page.workspace_id, who, name, data)
+            .upload(&page.workspace_id, who, name, data, Some(id))
             .await?;
         self.storage.add_file_refs(id, vec![up.id.clone()]).await?;
         Ok(AssetView {
@@ -2365,15 +2464,12 @@ impl Core {
         })
     }
 
-    /// 作品上传过的资源（file_refs 里有）：文件信息。
+    /// 作品上传过的资源（归属是这个作品的文件）：文件信息。
     pub async fn artifact_asset(&self, artifact_id: &str, file_id: &str) -> Result<FileRow> {
-        if !self.storage.page_uses_file(artifact_id, file_id).await? {
-            return Err(Error::NotFound(format!("文件 {file_id} 不存在")));
+        match self.storage.file(file_id).await? {
+            Some(f) if f.home_id.as_deref() == Some(artifact_id) => Ok(f),
+            _ => Err(Error::NotFound(format!("文件 {file_id} 不存在"))),
         }
-        self.storage
-            .file(file_id)
-            .await?
-            .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))
     }
 }
 

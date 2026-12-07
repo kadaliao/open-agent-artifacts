@@ -435,7 +435,10 @@ async fn login_mapping_and_cookies() {
         (Value::Null, json!(true))
     );
     // 只能和本地登录一起用：在 jwt / header 模式下配不上（见 core 的 set_oidc）
-    s.core.set_oidc(Some(config(&m))).unwrap();
+    // 下面要测按邮箱关联已有账号：没配允许的域名时要明说信提供方的邮箱（M5 安全修复，默认的情况见 email_link_needs_trust）
+    let mut c = config(&m);
+    c.trust_email = true;
+    s.core.set_oidc(Some(c)).unwrap();
     let (_, cfg) = json(http().get(s.api("/auth/config"))).await;
     assert_eq!(cfg["oidc"], json!({ "label": "公司 SSO", "only": false }));
     assert_eq!(
@@ -880,6 +883,75 @@ fn flow_state(s: &Server, cookie: &str) -> String {
     oad_core::oidc::Flow::open(&s.core.signer, cookie, now())
         .unwrap()
         .state
+}
+
+/// 按已验证的邮箱关联已有账号（M5 安全修复）：默认不关联（account_conflict，也不另建一个）；配了允许的域名、
+/// 或者 `trust_email` 时才关联。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn email_link_needs_trust() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path(), AuthConfig::Local, fast_hub()).await;
+    let m = start_mock().await;
+    s.core
+        .ensure_admin("admin@corp.example", "admin-password")
+        .await
+        .unwrap();
+    let carol = s
+        .core
+        .add_user("carol@corp.example", "Carol", "carol-password", None)
+        .await
+        .unwrap();
+    let users_before = sql(dir.path(), "SELECT cast(count(*) AS text) FROM users");
+
+    // 默认（没配域名、没开 trust_email）：同邮箱的人来自提供方 → account_conflict，不登进 carol，也不新建
+    s.core.set_oidc(Some(config(&m))).unwrap();
+    m.set_claims(json!({ "sub": "evil-1", "email": "carol@corp.example", "email_verified": true }));
+    let (to, t) = sso(&s, "/p/x").await;
+    assert_eq!(
+        (to.as_str(), t),
+        ("/login?error=account_conflict&next=/p/x", None)
+    );
+    assert_eq!(
+        sql(dir.path(), "SELECT cast(count(*) AS text) FROM users"),
+        users_before
+    );
+    assert_eq!(
+        sql(
+            dir.path(),
+            &format!(
+                "SELECT coalesce(external_id, '') FROM users WHERE id = '{}'",
+                carol.id
+            )
+        ),
+        [""]
+    );
+    // 别的邮箱照常新建
+    m.set_claims(json!({ "sub": "new-1", "email": "new@corp.example", "email_verified": true }));
+    assert!(sso(&s, "/").await.1.is_some());
+
+    // 配了允许的域名（邮箱在里面）：关联
+    let mut c = config(&m);
+    c.allowed_domains = vec!["corp.example".into()];
+    s.core.set_oidc(Some(c)).unwrap();
+    m.set_claims(
+        json!({ "sub": "carol-1", "email": "carol@corp.example", "email_verified": true }),
+    );
+    let (_, t) = sso(&s, "/").await;
+    assert_eq!(me(&s, &t.unwrap()).await["user"]["id"], carol.id);
+
+    // 只开 trust_email：关联
+    let dave = s
+        .core
+        .add_user("dave@other.example", "Dave", "dave-password", None)
+        .await
+        .unwrap();
+    let mut c = config(&m);
+    c.trust_email = true;
+    s.core.set_oidc(Some(c)).unwrap();
+    m.set_claims(json!({ "sub": "dave-1", "email": "dave@other.example", "email_verified": true }));
+    let (_, t) = sso(&s, "/").await;
+    assert_eq!(me(&s, &t.unwrap()).await["user"]["id"], dave.id);
+    s.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

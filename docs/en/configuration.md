@@ -21,7 +21,7 @@ An empty value counts as unset. The tables list every `OAD_*` variable the code 
 | `OAD_ALLOWED_ORIGINS` | `--allowed-origins` | none | Origins allowed cross-origin (when embedding from another domain), comma-separated, e.g. `https://app.example.com`. The same list (plus `OAD_PUBLIC_URL`'s origin) drives three things: the Origin check on writes and WebSocket handshakes, CORS on `/api/v1` (pages on other domains calling the API and event streams directly), and which hosts an embedded iframe accepts `oad:token` from. See "Request origin" below |
 | `OAD_SIGNED_URL_TTL` | | `86400` | Lifetime in seconds of signed file URLs (`?exp=&sig=`: images in `format=html`, `POST /files/sign`). Rounded up to a step (1/24 of the lifetime, at most an hour). See the note below |
 | `OAD_RATE_LIMIT` | | `1200` | Requests per minute per token / session (per IP without one; per signature for signed URLs fetched without sign-in); `0` for no limit |
-| `OAD_TRUSTED_PROXIES` | | none | Trusted reverse proxies: comma-separated IPs or CIDRs (e.g. `127.0.0.1,10.0.0.0/8,::1`). When the connection comes from one of them, `X-Forwarded-For` is walked right to left, skipping trusted proxies, and the first address that is not a proxy is taken as the client IP (used by the audit log, the failed-login limit and the per-IP request limit). Unset means trust nobody: only the TCP peer address is used and any `X-Forwarded-For` the client sends is ignored, so it cannot be spoofed |
+| `OAD_TRUSTED_PROXIES` | | none | Trusted reverse proxies: comma-separated IPs or CIDRs (e.g. `127.0.0.1,10.0.0.0/8,::1`). When the connection comes from one of them, `X-Forwarded-For` is walked right to left, skipping trusted proxies, and the first address that is not a proxy is taken as the client IP (used by the audit log, the failed-login limit and the per-IP request limit). Unset means trust nobody: only the TCP peer address is used and any `X-Forwarded-For` the client sends is ignored, so it cannot be spoofed. `X-Forwarded-Host` and `X-Forwarded-Proto` (used to build the public address in exports and sign-in callbacks, and in the Origin check) are also honored only when the connection comes from a trusted proxy; otherwise the server treats them as absent. With `OAD_PUBLIC_URL` set, the public address always comes from it |
 | `OAD_MAX_UPLOAD_MB` | | `100` | Upload size limit (MB) |
 | `OAD_TZ` | | system | Server time zone, IANA name such as `Europe/Berlin`. Used for "today", relative dates and time display in databases; falls back to the system zone if unknown |
 
@@ -91,6 +91,26 @@ Log level uses the standard `RUST_LOG` (default `info`), e.g. `RUST_LOG=warn` or
 | `OAD_JWT_JWKS_URL` | | none | `jwt` mode: JWKS URL (RS256 / RS384 / RS512, ES256 / ES384, EdDSA). Cached by kid for 10 minutes; an unknown kid triggers a refetch (at most every 30 seconds) |
 | `OAD_JWT_ISSUER`, `OAD_JWT_AUDIENCE` | | none | `jwt` mode: check `iss` / `aud` when set |
 | `OAD_JWT_LEEWAY` | | `60` | `jwt` mode: allowed clock skew for expiry (seconds) |
+
+### SSO (OIDC)
+
+In `local` mode you can also connect an OIDC provider (Okta, Azure AD, Keycloak, Google Workspace...); the sign-in page gets an extra button. It's on when both `OAD_OIDC_ISSUER` and `OAD_OIDC_CLIENT_ID` are set.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `OAD_OIDC_ISSUER` | none | Issuer URL; discovery is `{issuer}/.well-known/openid-configuration` |
+| `OAD_OIDC_CLIENT_ID`, `OAD_OIDC_CLIENT_SECRET` | none | Client ID; without a secret it's a public client (PKCE only). The callback URL is `<OAD_PUBLIC_URL>/api/v1/auth/oidc/callback` |
+| `OAD_OIDC_SCOPES` | `openid email profile` | Scopes to request |
+| `OAD_OIDC_LABEL` | `SSO` | Text on the sign-in button |
+| `OAD_OIDC_ALLOWED_DOMAINS` | none (any) | Comma-separated email domains (e.g. `example.com`): people whose (provider-verified) email isn't in them can't sign in |
+| `OAD_OIDC_TRUST_EMAIL` | off | `1` / `true`: when the provider-verified email matches an existing account, sign in as that account (and link the two on first sign-in). By default this only happens when `OAD_OIDC_ALLOWED_DOMAINS` is set and the email is in one of those domains; otherwise an email that matches an existing account is refused (`account_conflict`), so registering the same email at the provider isn't enough to get into someone else's account. Turn it on only if the provider's emails are trustworthy (your own company directory) |
+| `OAD_OIDC_DEFAULT_ROLE` | `editor` | Role in the default workspace on first sign-in: `admin`, `editor`, `viewer`; `none` to wait for an invitation |
+| `OAD_OIDC_GROUPS_CLAIM` | none | Name of the groups claim (e.g. `groups`): on every sign-in, workspace groups that have an SSO group name are synced from it |
+| `OAD_OIDC_ONLY` | off | Show only the SSO button on the sign-in page (the password sign-in API still works) |
+
+> [!WARNING]
+> With OIDC configured, no `OAD_OIDC_ALLOWED_DOMAINS`, and sign-up not turned off (`OAD_SIGNUP` isn't `off`), anyone who can sign in at the provider gets a
+> new account on first sign-in; the server logs a warning at startup. A company directory usually has its domains set; a public provider (such as Google) must.
 
 ## Notifications and fetching other sites
 

@@ -592,7 +592,8 @@ function FilesEditor({ p, row, anchor, onDone }: EditProps) {
   const [busy, setBusy] = useState(0)
   const [link, setLink] = useState('')
   const set = (v: { url: string; name?: string }[]) => store.setCells([{ row_id: row.id, key: p.key, value: v }])
-  const up = useMemo(() => (f: File, prog: (x: number) => void) => store.client.upload(ws, f, prog), [ws, store])
+  // 归到这一行（看得到这个库的人能读）
+  const up = useMemo(() => (f: File, prog: (x: number) => void) => store.client.upload(ws, f, { onProgress: prog, pageId: row.id }), [ws, store, row.id])
   return (
     <Popover anchor={anchor} onClose={() => onDone('none')} width={300} className="oad-db-opt-pop">
       <div className="oad-db-opt-list">

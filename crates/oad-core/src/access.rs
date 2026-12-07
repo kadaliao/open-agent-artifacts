@@ -299,27 +299,31 @@ impl AccessIndex {
         self.generation
     }
 
-    /// 记下（或改正）一个节点的上级。
+    /// 记下一个不在索引里的节点的上级（快照里没有的行、建索引以后新建的节点）。已经有的不改（M5 安全修复）：
+    /// 调用方从库里读到的上级可能比索引旧（读完以后别人移走了它），写回去就会按旧的上级算权限。
+    /// 同一代的索引里已经有的上级就是对的：换上级（移动、放回到别处、彻底删时拆出来）都会换代，换代后从库里重建。
     pub fn note(&self, id: &str, parent: Option<&str>) {
-        {
-            let p = self.parents.read().unwrap();
-            if p.get(id).is_some_and(|x| x.as_deref() == parent) {
-                return;
-            }
+        if self.parents.read().unwrap().contains_key(id) {
+            return;
         }
         self.parents
             .write()
             .unwrap()
-            .insert(id.to_string(), parent.map(str::to_string));
+            .entry(id.to_string())
+            .or_insert_with(|| parent.map(str::to_string));
     }
 
-    /// 一批页面（列页面时）。
+    /// 一批页面（列页面时）。和 [`AccessIndex::note`] 一样只补没有的。
     pub fn note_all(&self, pages: &[Page]) {
+        {
+            let p = self.parents.read().unwrap();
+            if pages.iter().all(|x| p.contains_key(&x.id)) {
+                return;
+            }
+        }
         let mut p = self.parents.write().unwrap();
         for x in pages {
-            if p.get(&x.id).is_none_or(|y| *y != x.parent_id) {
-                p.insert(x.id.clone(), x.parent_id.clone());
-            }
+            p.entry(x.id.clone()).or_insert_with(|| x.parent_id.clone());
         }
     }
 
@@ -1150,6 +1154,124 @@ impl Core {
         Ok(out)
     }
 
+    /// 节点的访问根（不认识的上级从库里补）。算不出来（有环、不在这个工作区）当作最严的（`Some("")`）。
+    pub(crate) async fn index_root(&self, ix: &AccessIndex, node: &str) -> Result<Option<String>> {
+        for _ in 0..MAX_DEPTH {
+            match ix.root_of(node) {
+                Ok(r) => return Ok(r),
+                Err(missing) => match self.storage.page(&missing).await? {
+                    Some(p) if p.workspace_id == ix.workspace_id => {
+                        ix.note(&p.id, p.parent_id.as_deref())
+                    }
+                    _ => return Ok(Some(String::new())),
+                },
+            }
+        }
+        Ok(Some(String::new()))
+    }
+
+    /// 移到 new_parent 下会不会改变节点的有效访问（M5 安全修复）：节点自己没有设置、访问根换了。
+    /// 算不出来的当作会变（宁可多拒）。
+    pub(crate) async fn access_would_change(
+        &self,
+        page: &Page,
+        new_parent: Option<&str>,
+    ) -> Result<bool> {
+        if page.parent_id.as_deref() == new_parent {
+            return Ok(false);
+        }
+        let ix = self.access_index(&page.workspace_id).await?;
+        if ix.has_own(&page.id) {
+            return Ok(false);
+        }
+        let a = match &page.parent_id {
+            Some(p) => self.index_root(&ix, p).await?,
+            None => None,
+        };
+        let b = match new_parent {
+            Some(p) => self.index_root(&ix, p).await?,
+            None => None,
+        };
+        let unknown = |x: &Option<String>| x.as_deref() == Some("");
+        Ok(a != b || unknown(&a) || unknown(&b))
+    }
+
+    /// 放回来时上级不在了、要放到最外层（M5 安全修复）：节点自己没有设置的，先把它原来的有效设置（访问根的一般访问和单子）
+    /// 复制到它自己身上，放回来以后谁能看到它不变。审计记 `access.changed`，`reason: "restore"`。
+    pub(crate) async fn keep_access_on_restore(&self, page: &Page, who: &Principal) -> Result<()> {
+        let Some(parent) = &page.parent_id else {
+            return Ok(());
+        };
+        if page.kind == "row" {
+            return Ok(());
+        }
+        if self
+            .storage
+            .page(parent)
+            .await?
+            .is_some_and(|p| p.deleted_at.is_none())
+        {
+            return Ok(());
+        }
+        let ix = self.access_index(&page.workspace_id).await?;
+        if ix.has_own(&page.id) {
+            return Ok(());
+        }
+        let root = self.index_root(&ix, parent).await?;
+        let set = match root.as_deref() {
+            // 原来就是工作区的默认：放到最外层也一样
+            None => return Ok(()),
+            Some("") => (General::None, Vec::new()),
+            Some(r) => match self.storage.node_access(r).await? {
+                Some(a) => (a.general, a.grants),
+                None => (General::None, Vec::new()),
+            },
+        };
+        let after = self.access_detail(Some((set.0, &set.1))).await;
+        self.storage
+            .set_node_access(&page.id, Some(set), &who.user_id)
+            .await?;
+        self.access.bump(&page.workspace_id, true);
+        self.audit(
+            crate::audit::Entry::new(&page.workspace_id, "access.changed")
+                .by(who)
+                .page(page)
+                .detail(serde_json::json!({
+                    "before": { "inherit": true },
+                    "after": after,
+                    "reason": "restore",
+                })),
+        );
+        Ok(())
+    }
+
+    /// 节点子树里调用者看不到的、最上面的那些（不含节点自己，不含行）：删除、彻底删除不碰它们（M5 安全修复）。
+    pub(crate) async fn hidden_tops(&self, page: &Page, who: &Principal) -> Result<Vec<Page>> {
+        let ix = self.access_index(&page.workspace_id).await?;
+        if !ix.has_settings() {
+            return Ok(Vec::new());
+        }
+        let filter = self.node_filter(&page.workspace_id, who).await?;
+        let mut hidden: HashSet<String> = HashSet::new();
+        let mut tops = Vec::new();
+        // 从浅到深：上级先算
+        for n in self.storage.subtree(&page.id).await? {
+            if n.id == page.id {
+                continue;
+            }
+            ix.note(&n.id, n.parent_id.as_deref());
+            if n.parent_id.as_ref().is_some_and(|p| hidden.contains(p)) {
+                hidden.insert(n.id.clone());
+                continue;
+            }
+            if !filter.can_see(self, &n.id).await? {
+                hidden.insert(n.id.clone());
+                tops.push(n);
+            }
+        }
+        Ok(tops)
+    }
+
     /// 节点在树里移动了（parent 变了）：之前算（移动前的索引），跨了访问根就算“谁能看到什么变了”。
     pub(crate) async fn moving(&self, page: &Page, new_parent: Option<&str>) -> Result<bool> {
         if page.parent_id.as_deref() == new_parent {
@@ -1192,8 +1314,10 @@ impl Core {
         Ok(self.index_resolve(&ix, &s, node).await?.role.can_view())
     }
 
-    /// 能不能读这个上传文件（§1.2）：上传者、工作区管理员，或者能看到某个引用它的节点（file_refs）。
-    /// 还没被任何节点引用的只有上传者和管理员能读；例外是成员的头像（同一个工作区的成员都能看）。
+    /// 能不能读这个上传文件（§1.2，M5 安全修复改成按归属）：上传者、工作区管理员、能看到归属节点（`home_id`）的人。
+    /// 还没有归属的只有上传者和管理员能读；例外是成员的头像（同一个工作区的成员都能看）。
+    /// 正文里引用了它（file_refs）不算：引用是索引器从正文里抽的，不知道是谁写的，往自己的页面里写别人私密文件的
+    /// 地址不能让人多看到什么。
     pub async fn can_read_file(&self, f: &FileRow, who: &Principal) -> Result<bool> {
         let Some(s) = self.subject(&f.workspace_id, who).await? else {
             return Ok(false);
@@ -1201,9 +1325,9 @@ impl Core {
         if s.is_admin() || f.created_by.as_deref() == Some(who.user_id.as_str()) {
             return Ok(true);
         }
-        let ix = self.access_index(&f.workspace_id).await?;
-        for p in self.storage.file_pages(&f.id).await? {
-            if self.index_resolve(&ix, &s, &p).await?.role.can_view() {
+        if let Some(home) = &f.home_id {
+            let ix = self.access_index(&f.workspace_id).await?;
+            if self.index_resolve(&ix, &s, home).await?.role.can_view() {
                 return Ok(true);
             }
         }
@@ -1226,6 +1350,23 @@ impl Core {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// 写内容时认领文件（M5 安全修复）：HTTP 或 MCP 往 node 里写了引用这些文件的内容，写的人是上传者（或者管理员）时，
+    /// 还没有归属的就归到 node。已经有归属的不动；索引器不调这个（它不知道内容是谁写的）。
+    pub(crate) async fn claim_files(
+        &self,
+        ws: &str,
+        node: &str,
+        who: &Principal,
+        files: Vec<String>,
+    ) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let admin = self.subject(ws, who).await?.is_some_and(|s| s.is_admin());
+        let uploader = (!admin).then(|| who.user_id.clone());
+        self.storage.claim_files(ws, node, files, uploader).await
     }
 
     /// 以前库里“文件”格子用的上传文件没记 file_refs（只记了正文里的）：补记一次（行 → 文件），之后由搜索索引跟着记。
@@ -1377,6 +1518,11 @@ pub(crate) fn hidden_text(lang: crate::i18n::Lang) -> String {
 
 /// 行的格子里用到的本站上传文件（文件、网址之类的格子里的地址）。
 pub fn row_files(r: &DbRow) -> Vec<String> {
+    props_files(&r.props)
+}
+
+/// 一组格子里用到的本站上传文件。
+pub fn props_files(props: &serde_json::Map<String, Value>) -> Vec<String> {
     fn walk(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::String(s) => {
@@ -1392,7 +1538,7 @@ pub fn row_files(r: &DbRow) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    for v in r.props.values() {
+    for v in props.values() {
         walk(v, &mut out);
     }
     out
@@ -1543,8 +1689,15 @@ mod tests {
         assert_eq!(ix.resolve(&s, "new"), Err("new".to_string()));
         ix.note("new", Some("c"));
         assert_eq!(ix.resolve(&s, "new").unwrap().role, NodeRole::None);
-        // 移到别处
+        // 同一代里不改（M5 安全修复）：读到的可能是移动之前的旧上级。移动会换代，新的一代从库里重建
         ix.note("new", Some("e"));
+        assert_eq!(ix.resolve(&s, "new").unwrap().role, NodeRole::None);
+        // 快照里有的也一样
+        ix.note("c", Some("e"));
+        assert_eq!(ix.resolve(&s, "c").unwrap().role, NodeRole::None);
+        let mut sn = snap();
+        sn.nodes.push(("new".into(), Some("e".into())));
+        let ix = AccessIndex::build("w", 2, sn);
         assert_eq!(ix.resolve(&s, "new").unwrap().role, NodeRole::Full);
     }
 }

@@ -49,6 +49,9 @@ pub struct OidcConfig {
     pub label: String,
     /// 邮箱域名要在里面（小写）；空 = 不限
     pub allowed_domains: Vec<String>,
+    /// 提供方验证过的邮箱和已有账号一样时，直接当作这个账号（`OAD_OIDC_TRUST_EMAIL`）。不开时只在配了
+    /// `allowed_domains`（邮箱在里面才登得进来）时这样做，别的情况回 account_conflict（M5 安全修复）
+    pub trust_email: bool,
     /// 第一次登录时加进默认工作区的角色；None = 不自动加入，等邀请
     pub default_role: Option<Role>,
     /// 组的 claim 名（如 `groups`）；None = 不同步
@@ -66,6 +69,7 @@ impl OidcConfig {
             scopes: "openid email profile".into(),
             label: "SSO".into(),
             allowed_domains: Vec::new(),
+            trust_email: false,
             default_role: Some(Role::Editor),
             groups_claim: None,
             only: false,
@@ -627,8 +631,10 @@ impl Core {
         let email = claims.email.clone();
         o.check_domain(&claims)
             .map_err(|f| fail(f, email.as_deref()))?;
+        // 按邮箱关联已有账号：配了允许的域名（上面查过邮箱在里面）或者明说信提供方的邮箱才行
+        let link_by_email = o.config().trust_email || !o.config().allowed_domains.is_empty();
         let (user, created) = self
-            .oidc_user(&d.issuer, &claims)
+            .oidc_user(&d.issuer, &claims, link_by_email)
             .await
             .map_err(|f| fail(f, email.as_deref()))?;
         if created {
@@ -656,10 +662,13 @@ impl Core {
     }
 
     /// id_token → 用户：先按外部编号，再按已验证的邮箱，最后新建。返回 (用户, 是不是新建的)。
+    /// 已验证的邮箱和已有账号一样、`link_by_email` 又是 false：回 account_conflict（M5 安全修复）——
+    /// 谁都能在公共的提供方注册一个同样的邮箱，不能凭这个登进别人的账号；也不另建一个同邮箱的账号。
     async fn oidc_user(
         &self,
         issuer: &str,
         c: &IdClaims,
+        link_by_email: bool,
     ) -> std::result::Result<(User, bool), Failure> {
         let internal = |e: Error| {
             tracing::error!("OIDC 登录读写用户失败：{e}");
@@ -679,6 +688,9 @@ impl Core {
             && let Some((u, _)) = self.storage.user_by_email(email).await.map_err(internal)?
             && u.kind == PrincipalKind::User
         {
+            if !link_by_email {
+                return Err(Failure::AccountConflict);
+            }
             return if self
                 .storage
                 .link_external_id(&u.id, &ext)

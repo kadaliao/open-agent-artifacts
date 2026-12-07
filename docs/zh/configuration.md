@@ -21,7 +21,7 @@
 | `OAD_ALLOWED_ORIGINS` | `--allowed-origins` | 无 | 允许跨源的 Origin（嵌入到别的域名时），逗号分隔，如 `https://app.example.com`。同一个列表（加上 `OAD_PUBLIC_URL` 的 origin）管三件事：写请求和 WebSocket 的 Origin 检查、`/api/v1` 的 CORS（别的域名的页面直连接口、事件流）、嵌入的 iframe 认不认宿主发来的 `oad:token`。见下面的“请求来源” |
 | `OAD_SIGNED_URL_TTL` | | `86400` | 文件签名地址（`?exp=&sig=`，`format=html` 里的图片、`POST /files/sign`）的有效期，秒。往后凑整到一个刻度（有效期的 1/24，最多一小时）。见下面的提示 |
 | `OAD_RATE_LIMIT` | | `1200` | 每个 token / 会话（没有就按 IP；不登录取签名地址的按签名算）每分钟最多多少个请求；`0` 不限 |
-| `OAD_TRUSTED_PROXIES` | | 无 | 信得过的反向代理，逗号分隔的 IP 或 CIDR（如 `127.0.0.1,10.0.0.0/8,::1`）。连进来的是它们时，按 `X-Forwarded-For` 从右往左跳过它们，取第一个不是代理的地址，当作请求方的 IP（审计日志、登录失败限流、没登录时的请求限流都用它）。不配就谁都不信，只用连接的对端地址——这时客户端自己带的 `X-Forwarded-For` 一律不看，免得被伪造 |
+| `OAD_TRUSTED_PROXIES` | | 无 | 信得过的反向代理，逗号分隔的 IP 或 CIDR（如 `127.0.0.1,10.0.0.0/8,::1`）。连进来的是它们时，按 `X-Forwarded-For` 从右往左跳过它们，取第一个不是代理的地址，当作请求方的 IP（审计日志、登录失败限流、没登录时的请求限流都用它）。不配就谁都不信，只用连接的对端地址——这时客户端自己带的 `X-Forwarded-For` 一律不看，免得被伪造。`X-Forwarded-Host`、`X-Forwarded-Proto`（拼导出、登录回调里的对外地址，比对 Origin）也只在连进来的是它们时才看；不是的话服务器当作没有这两个头。配了 `OAD_PUBLIC_URL` 时对外地址只用它 |
 | `OAD_MAX_UPLOAD_MB` | | `100` | 上传文件的大小上限（MB） |
 | `OAD_TZ` | | 系统时区 | 服务器时区，IANA 名字，如 `Asia/Shanghai`。数据库里的“今天”、相对日期、时间的显示按它算；认不出时用系统的 |
 
@@ -90,6 +90,26 @@
 | `OAD_JWT_JWKS_URL` | | 无 | `jwt` 模式：JWKS 地址（RS256 / RS384 / RS512、ES256 / ES384、EdDSA）。按 kid 缓存 10 分钟，遇到不认识的 kid 再取（最多 30 秒一次） |
 | `OAD_JWT_ISSUER`、`OAD_JWT_AUDIENCE` | | 无 | `jwt` 模式：设了就检查 `iss` / `aud` |
 | `OAD_JWT_LEEWAY` | | `60` | `jwt` 模式：过期时间允许的误差（秒） |
+
+### SSO（OIDC）
+
+`local` 模式下可以再接一个 OIDC 提供方（Okta、Azure AD、Keycloak、Google Workspace……），登录页多一个按钮。`OAD_OIDC_ISSUER` 和 `OAD_OIDC_CLIENT_ID` 一起设才开。
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `OAD_OIDC_ISSUER` | 无 | 发行方地址，发现端点是 `{issuer}/.well-known/openid-configuration` |
+| `OAD_OIDC_CLIENT_ID`、`OAD_OIDC_CLIENT_SECRET` | 无 | 客户端编号；密钥不配就是公开客户端（只靠 PKCE）。回调地址是 `<OAD_PUBLIC_URL>/api/v1/auth/oidc/callback` |
+| `OAD_OIDC_SCOPES` | `openid email profile` | 要的 scope |
+| `OAD_OIDC_LABEL` | `SSO` | 登录页按钮上的字 |
+| `OAD_OIDC_ALLOWED_DOMAINS` | 无（不限） | 逗号分隔的邮箱域名（如 `example.com`）：邮箱（要提供方验证过）不在这些域名里的登不进来 |
+| `OAD_OIDC_TRUST_EMAIL` | 关 | `1` / `true`：提供方验证过的邮箱和已有账号一样时，直接当作这个账号登录（第一次登录时把两边关联起来）。默认只在配了 `OAD_OIDC_ALLOWED_DOMAINS`、邮箱又在这些域名里时才这样做；别的情况下邮箱和已有账号撞上时拒绝登录（`account_conflict`），免得谁在提供方那边注册一个同样的邮箱就能登进别人的账号。只在提供方的邮箱可信（公司自己的目录）时打开 |
+| `OAD_OIDC_DEFAULT_ROLE` | `editor` | 第一次登录时自动加入默认工作区的角色：`admin`、`editor`、`viewer`；`none` 不自动加入，等邀请 |
+| `OAD_OIDC_GROUPS_CLAIM` | 无 | 组的 claim 名（如 `groups`）：每次登录时按它同步工作区里填了 SSO 组名的组 |
+| `OAD_OIDC_ONLY` | 关 | 登录页只显示 SSO 按钮（密码登录接口还能用） |
+
+> [!WARNING]
+> 配了 OIDC、没配 `OAD_OIDC_ALLOWED_DOMAINS`、注册又没关（`OAD_SIGNUP` 不是 `off`）时，任何能在提供方登录的人第一次登录都会建一个新账号，
+> 启动时日志里会提醒。公司自己的目录一般配上域名；公共提供方（如 Google）一定要配。
 
 ## 通知和抓取外部网页
 

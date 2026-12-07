@@ -8,8 +8,11 @@ export interface MediaServices {
   unfurl: (url: string) => Promise<Unfurl | null>
   /** 已经在内存里的解析结果，同步拿（打开页面时直接画，不闪骨架） */
   peek: (url: string) => Unfurl | null
-  /** 上传文件；onProgress 0–1 */
+  /** 上传文件；onProgress 0–1。宿主上传时带上这一页（@open-agent-docs/client 的 upload 的 pageId），这一页的读者才能看 */
   upload: ((file: File, onProgress: (f: number) => void) => Promise<Uploaded>) | null
+  /** 把本站文件（/api/v1/files/<id>）复制到这一页：粘贴、拖进来别处的图片和文件时调，拿到新文件换地址。
+   *  @open-agent-docs/client 的 copyFile(id, pageId)，见 clientFileCopier。不给就不复制（别处的受限文件在这一页可能打不开） */
+  copyFile: ((fileId: string) => Promise<Uploaded>) | null
   /** 记下一个解析结果（上传完就知道文件信息，不用再问服务器） */
   remember: (url: string, d: Unfurl) => void
   /** Markdown → 文档 JSON（浏览器里的 WASM 版 oad-markdown）；没有就当纯文本粘贴 */
@@ -29,6 +32,7 @@ const defaults: MediaServices = {
   unfurl: async () => null,
   peek: () => null,
   upload: null,
+  copyFile: null,
   remember: () => {},
   parseMarkdown: null,
   pageUrl: () => location.href.split('#')[0],

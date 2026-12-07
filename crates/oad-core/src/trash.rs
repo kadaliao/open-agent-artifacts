@@ -100,10 +100,15 @@ impl Core {
     /// 放回来，返回放回来的页面（第一个是它自己）。侧栏发 page.created，行发 db.changed。
     pub async fn restore_trash(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
         let root = self.trashed(id, who).await?;
+        // 上级不在了要放到最外层：先把原来的有效设置复制到它身上，放回来不会让更多人看到
+        self.keep_access_on_restore(&root, who).await?;
         let back = self.storage.restore_page(id).await?;
         // 上级不在了会放到最外层：树变了
         if back.first().is_some_and(|p| p.parent_id != root.parent_id) {
             self.access.bump(&root.workspace_id, true);
+        }
+        if let Ok(ix) = self.access_index(&root.workspace_id).await {
+            ix.note_all(&back);
         }
         if root.kind != "row" {
             self.audit(
@@ -133,12 +138,35 @@ impl Core {
                 to: crate::events::Audience::Node(db.clone()),
             });
         }
-        Ok(back)
+        // 返回里只有调用者看得到的（一起放回来的看不到的子页不出现，M5 安全修复）
+        let filter = self.node_filter(&root.workspace_id, who).await?;
+        let mut out = Vec::with_capacity(back.len());
+        for p in back {
+            if filter.can_see(self, &p.id).await? {
+                out.push(p);
+            }
+        }
+        Ok(out)
     }
 
-    /// 彻底删。
+    /// 彻底删。看不到的子树不删（M5 安全修复）：拆出来，在回收站里单独成一项（还在回收站里的），或者挪到最外层（没删的）。
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
         let p = self.trashed(id, who).await?;
+        if p.kind != "row" {
+            let tops = self.hidden_tops(&p, who).await?;
+            if !tops.is_empty() {
+                let ix = self.access_index(&p.workspace_id).await?;
+                for h in tops {
+                    if h.deleted_at.is_some() {
+                        self.storage.split_trash(&h.id, None).await?;
+                    } else {
+                        self.storage.move_page(&h.id, None, Placement::Last).await?;
+                    }
+                    ix.note(&h.id, None);
+                }
+                self.access.bump(&p.workspace_id, true);
+            }
+        }
         self.purge(&p).await?;
         if p.kind != "row" {
             self.audit(
@@ -151,13 +179,18 @@ impl Core {
     }
 
     async fn purge(&self, p: &Page) -> Result<()> {
-        // 打开着的先关掉（不然它还会往库里存）
-        let (ids, blobs) = {
-            self.hub.unload(&p.id).await;
-            self.storage.purge_page(&p.id).await?
-        };
+        // 打开着的（它自己、子树里的页面和行）先关掉，没存的不要了，再删库里的行（M5 安全修复第 7 项）。
+        // 以前只先关它自己，删完再关子页：关的时候存盘（增量、版本、压缩）写进已经删掉的页面，外键报错，
+        // 存盘按存储错误无限重试，关子页一直不返回，DELETE /trash/{id} 也就一直不返回（关机也卡住）
+        for id in self.hub.loaded_ids() {
+            if id == p.id || self.storage.ancestors(&id).await?.contains(&p.id) {
+                self.hub.discard(&id).await;
+            }
+        }
+        let (ids, blobs) = self.storage.purge_page(&p.id).await?;
         for id in &ids {
-            self.hub.unload(id).await;
+            // 关掉以后、删之前又被打开了的（删了以后存盘发现页面不在了就放弃，不会卡住）
+            self.hub.discard(id).await;
             self.search.touch_page(id);
             self.dbcache.forget(id);
         }

@@ -134,6 +134,7 @@ fn body(method: &str, path: &str, f: &Fixture) -> Option<Value> {
         ("put", "/artifacts/{id}/state/{key}") => json!({ "value": 2 }),
         ("post", "/artifacts/{id}/versions") => json!({ "base_version": 1, "files": [] }),
         ("patch", "/comments/{id}") => json!({ "body": "改" }),
+        ("post", "/files/{id}/copy") => json!({ "page_id": f.page }),
         ("post", "/databases/{id}/history/undo" | "/databases/{id}/schema/undo") => {
             json!({ "seq": 1 })
         }

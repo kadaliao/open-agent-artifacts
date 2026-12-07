@@ -386,6 +386,7 @@ fn oidc_config(env: &Env) -> Result<Option<oad_core::oidc::OidcConfig>, String> 
         .get("OAD_OIDC_GROUPS_CLAIM")
         .map(|c| c.trim().to_string());
     cfg.only = env.flag("OAD_OIDC_ONLY");
+    cfg.trust_email = env.flag("OAD_OIDC_TRUST_EMAIL");
     Ok(Some(cfg))
 }
 
@@ -529,6 +530,14 @@ pub async fn start(env: &Env) -> Result<Running, String> {
     // 单租户：一套；多租户：用到哪个租户建哪个，数据在 <数据目录>/tenants/<租户>/
     let cores: Arc<std::sync::Mutex<Vec<Arc<Core>>>> = Arc::default();
     let signup = env.get("OAD_SIGNUP");
+    if let Some(o) = &setup.oidc
+        && o.allowed_domains.is_empty()
+        && signup.as_deref().map(str::trim) != Some("off")
+    {
+        warn!(
+            "配了 OIDC 登录，没配 OAD_OIDC_ALLOWED_DOMAINS，注册也没关（OAD_SIGNUP 不是 off）：任何能在提供方登录的人第一次登录都会建一个新账号。公共的提供方（如 Google）一定要配允许的域名"
+        );
+    }
     let app = match tenant_resolver(env)? {
         None => {
             let core = build_core(&setup, &data_dir, None).await?;

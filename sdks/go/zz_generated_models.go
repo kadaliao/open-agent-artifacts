@@ -1118,6 +1118,19 @@ func (m Content) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o)
 }
 
+// CopyFile 把文件复制到一个节点。
+type CopyFile struct {
+	// PageID 目标节点（页面、库、行、作品）：要能写它
+	PageID string `json:"page_id"`
+}
+
+// MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
+func (m CopyFile) MarshalJSON() ([]byte, error) {
+	o := make(map[string]any, 1)
+	o["page_id"] = m.PageID
+	return json.Marshal(o)
+}
+
 // CreateAgent 是接口里的一个模型（docs/openapi.json）。
 type CreateAgent struct {
 	// About 介绍（给人和别的 Agent 看）

@@ -21,7 +21,7 @@ use bytes::Bytes;
 use oad_doc::{PageDoc, RenderCache};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
@@ -115,6 +115,8 @@ enum Cmd {
     Run(Job),
     /// 存好、压缩、退出。
     Close(oneshot::Sender<()>),
+    /// 不存，马上退出（页面马上要彻底删掉了）。
+    Discard(oneshot::Sender<()>),
 }
 
 struct Entry {
@@ -533,6 +535,30 @@ impl DocHub {
         }
     }
 
+    /// 关掉一个打开着的页面，没存的改动不要了（彻底删页面前用：先关、再删库里的行）；没打开就什么也不做。
+    /// 存盘任务里排着的也不再写（M5 安全修复，见 docs/m5-contract.md §9 安全修复第 7 项）。
+    pub async fn discard(&self, page_id: &str) {
+        let tx = self
+            .docs()
+            .as_mut()
+            .and_then(|d| d.remove(page_id))
+            .map(|e| e.tx);
+        if let Some(tx) = tx {
+            let (done, rx) = oneshot::channel();
+            if tx.send(Cmd::Discard(done)).is_ok() {
+                let _ = rx.await;
+            }
+        }
+    }
+
+    /// 打开着的页面。
+    pub fn loaded_ids(&self) -> Vec<String> {
+        self.docs()
+            .as_ref()
+            .map(|d| d.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
     pub async fn shutdown(&self) {
         // 在表锁里取走全部并标记关闭：之后 dispatch 不会再起新的 actor
         let txs: Vec<_> = self
@@ -562,17 +588,40 @@ enum Persist {
     Version(NewVersion, Option<oneshot::Sender<i64>>),
 }
 
-/// 写到成功为止：存储出错（库忙、磁盘满之类）退避重试；别的错（比如页面没了）重试也没用，放弃。
-async fn retry<T, F, Fut>(page: &str, what: &str, mut f: F) -> Option<T>
+/// 存储出错时最多试几次（退避 50 毫秒起、翻倍、最多 5 秒一次，30 次大约两分钟；测试里 5 次）。
+const RETRY_MAX: u32 = if cfg!(test) { 5 } else { 30 };
+
+/// 写到成功为止：存储出错（库忙、磁盘满之类）退避重试，最多 [`RETRY_MAX`] 次。放弃的情况：
+/// - 页面已经不在库里了（彻底删了）：再试也存不进去。以前会一直重试，关这个页面的人（彻底删除）就一直等着（M5 安全修复）；
+/// - 页面被丢弃了（[`Hub::discard`]）；
+/// - 别的错（比如页面没了的 NotFound），重试也没用。
+async fn retry<T, F, Fut>(
+    st: &dyn Storage,
+    stop: &AtomicBool,
+    page: &str,
+    what: &str,
+    mut f: F,
+) -> Option<T>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T>>,
 {
     let mut wait = Duration::from_millis(50);
-    loop {
+    for attempt in 1.. {
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
         match f().await {
             Ok(v) => return Some(v),
             Err(e @ (Error::Storage(_) | Error::Internal(_))) => {
+                if matches!(st.page(page).await, Ok(None)) {
+                    warn!(page, "{what}失败，页面已经不在了，放弃：{e}");
+                    return None;
+                }
+                if attempt >= RETRY_MAX {
+                    error!(page, "{what}失败，试了 {attempt} 次，放弃：{e}");
+                    return None;
+                }
                 warn!(page, "{what}失败，{wait:?} 后重试：{e}");
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(Duration::from_secs(5));
@@ -583,6 +632,7 @@ where
             }
         }
     }
+    None
 }
 
 /// 一页的存盘任务：按顺序写。
@@ -591,16 +641,28 @@ async fn persister(
     events: Events,
     page_id: String,
     mut rx: mpsc::UnboundedReceiver<Persist>,
+    dropped: Arc<AtomicBool>,
 ) {
     let st = &storage;
     let id = page_id.as_str();
+    let stop = &*dropped;
     while let Some(p) = rx.recv().await {
+        // 丢弃了：排着的都不写，等着的照样回（Barrier）或者收到错误（Version，发送端丢掉）
+        if stop.load(Ordering::SeqCst) {
+            if let Persist::Barrier(done) = p {
+                let _ = done.send(());
+            }
+            continue;
+        }
         match p {
             Persist::Append(u) => {
-                retry(id, "存增量", || st.append_update(id, u.clone())).await;
+                retry(&**st, stop, id, "存增量", || {
+                    st.append_update(id, u.clone())
+                })
+                .await;
             }
             Persist::Title(t) => {
-                let r = retry(id, "同步标题", || {
+                let r = retry(&**st, stop, id, "同步标题", || {
                     st.update_page(id, Some(t.clone()), None)
                 })
                 .await;
@@ -621,16 +683,19 @@ async fn persister(
                 }
             }
             Persist::Compact(s) => {
-                retry(id, "压缩", || st.compact(id, s.clone())).await;
+                retry(&**st, stop, id, "压缩", || st.compact(id, s.clone())).await;
             }
             Persist::Clients(cs) => {
-                retry(id, "记作者", || st.add_doc_clients(id, cs.clone())).await;
+                retry(&**st, stop, id, "记作者", || {
+                    st.add_doc_clients(id, cs.clone())
+                })
+                .await;
             }
             Persist::Barrier(done) => {
                 let _ = done.send(());
             }
             Persist::Version(v, done) => {
-                let r = retry(id, "存版本", || {
+                let r = retry(&**st, stop, id, "存版本", || {
                     st.add_version(
                         id,
                         NewVersion {
@@ -1335,7 +1400,8 @@ impl Actor {
         .min()
     }
 
-    fn handle(&mut self, cmd: Cmd) -> Option<oneshot::Sender<()>> {
+    /// 要退出时返回 (退出后回话的, 要不要先存)。
+    fn handle(&mut self, cmd: Cmd) -> Option<(oneshot::Sender<()>, bool)> {
         self.last_active = Instant::now();
         match cmd {
             Cmd::Join {
@@ -1351,7 +1417,8 @@ impl Actor {
             Cmd::Leave { conn } => self.drop_conn(conn),
             Cmd::Message { conn, data, .. } => self.on_message(conn, &data),
             Cmd::Run(f) => f(self),
-            Cmd::Close(done) => return Some(done),
+            Cmd::Close(done) => return Some((done, true)),
+            Cmd::Discard(done) => return Some((done, false)),
         }
         None
     }
@@ -1419,11 +1486,13 @@ async fn run_actor(
     mut rx: mpsc::UnboundedReceiver<Cmd>,
 ) {
     let (ptx, prx) = mpsc::unbounded_channel();
+    let dropped = Arc::new(AtomicBool::new(false));
     let persist = tokio::spawn(persister(
         inner.storage.clone(),
         inner.events.clone(),
         page_id.clone(),
         prx,
+        dropped.clone(),
     ));
     let mut actor = match Actor::load(&inner, &page_id, ptx).await {
         Ok(a) => a,
@@ -1436,7 +1505,7 @@ async fn run_actor(
         }
     };
     debug!(page = %page_id, "页面已加载");
-    let mut closing: Option<oneshot::Sender<()>> = None;
+    let mut closing: Option<(oneshot::Sender<()>, bool)> = None;
     loop {
         let deadline = actor.next_deadline();
         tokio::select! {
@@ -1487,14 +1556,21 @@ async fn run_actor(
             }
         }
     }
-    if closing.is_some() {
-        actor.settle().await;
-        remove_entry(&inner, &page_id, generation);
+    match &closing {
+        Some((_, true)) => {
+            actor.settle().await;
+            remove_entry(&inner, &page_id, generation);
+        }
+        Some((_, false)) => {
+            dropped.store(true, Ordering::SeqCst);
+            remove_entry(&inner, &page_id, generation);
+        }
+        None => {}
     }
     drop(actor);
     let _ = persist.await;
     crate::mem::release_soon();
-    if let Some(done) = closing {
+    if let Some((done, _)) = closing {
         let _ = done.send(());
     }
 }
@@ -1846,8 +1922,13 @@ mod tests {
 
     #[tokio::test]
     async fn persist_retries_until_it_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let (storage, core, who) = setup(dir.path(), HubConfig::default()).await;
+        let st: &dyn Storage = &*storage;
+        let p = new_page(&core, &who, "重试").await;
+        let go = AtomicBool::new(false);
         let tries = AtomicUsize::new(0);
-        let r = retry("p", "存增量", || async {
+        let r = retry(st, &go, &p, "存增量", || async {
             if tries.fetch_add(1, Ordering::SeqCst) < 2 {
                 Err(Error::Storage("database is locked".into()))
             } else {
@@ -1858,11 +1939,43 @@ mod tests {
         assert_eq!(r, Some(7));
         assert_eq!(tries.load(Ordering::SeqCst), 3);
         // 重试没用的错误直接放弃
-        let r: Option<()> = retry("p", "同步标题", || async {
+        let r: Option<()> = retry(st, &go, &p, "同步标题", || async {
             Err(Error::NotFound("页面没了".into()))
         })
         .await;
         assert_eq!(r, None);
+        // 页面已经不在库里了（彻底删了）：存储错误也不再重试（M5 安全修复）
+        let tries = AtomicUsize::new(0);
+        let r: Option<()> = retry(st, &go, "nopenopenope", "存增量", || async {
+            tries.fetch_add(1, Ordering::SeqCst);
+            Err(Error::Storage("FOREIGN KEY constraint failed".into()))
+        })
+        .await;
+        assert_eq!((r, tries.load(Ordering::SeqCst)), (None, 1));
+        // 丢弃了：不再试
+        let stop = AtomicBool::new(true);
+        let r: Option<()> = retry(st, &stop, &p, "存增量", || async { Ok(()) }).await;
+        assert_eq!(r, None);
+        core.shutdown().await;
+    }
+
+    /// 一直失败的存储错误有上限，不会永远重试（测试里上限是 5 次）。
+    #[tokio::test]
+    async fn persist_retry_is_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (storage, core, who) = setup(dir.path(), HubConfig::default()).await;
+        let p = new_page(&core, &who, "一直失败").await;
+        let tries = AtomicUsize::new(0);
+        let r: Option<()> = retry(&*storage, &AtomicBool::new(false), &p, "存增量", || async {
+            tries.fetch_add(1, Ordering::SeqCst);
+            Err(Error::Storage("disk full".into()))
+        })
+        .await;
+        assert_eq!(
+            (r, tries.load(Ordering::SeqCst)),
+            (None, RETRY_MAX as usize)
+        );
+        core.shutdown().await;
     }
 
     #[test]

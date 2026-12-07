@@ -1679,6 +1679,7 @@ class FilesResource:
         filename: Optional[str] = None,
         content_type: Optional[str] = None,
         *,
+        page_id: Union[str, NotGiven] = NOT_GIVEN,
         extra_headers: Optional[Headers] = None,
         extra_query: Optional[Query] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
@@ -1690,6 +1691,7 @@ class FilesResource:
         return self._client._call(
             "POST",
             f"/workspaces/{_p(ws)}/files",
+            query={"page_id": page_id},
             files=_file_part(file, filename, content_type),
             cast=Uploaded,
             extra_headers=extra_headers,
@@ -1792,6 +1794,31 @@ class FilesResource:
             body={"urls": urls},
             extra_body=extra_body,
             cast=SignedFileUrls,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    def copy(
+        self,
+        id: str,
+        *,
+        page_id: str,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Uploaded:
+        """把一个上传文件复制到某个节点（编辑器粘贴、拖进来别处的图片和文件时调）：新文件和原来的共用同一份内容，归属是这个节点（能看到这个节点的人能读）。要能读原来的文件、能写这个节点。原来的归属已经是它就原样返回；没有归属、是自己传的就直接归过去。同一个节点里已经有内容和名字都一样的文件时返回那一个。读不了的文件、看不到的节点是 404，能看不能写是 403。
+
+        `POST /api/v1/files/{id}/copy`
+        """
+        return self._client._call(
+            "POST",
+            f"/files/{_p(id)}/copy",
+            body={"page_id": page_id},
+            extra_body=extra_body,
+            cast=Uploaded,
             extra_headers=extra_headers,
             extra_query=extra_query,
             timeout=timeout,
@@ -5164,6 +5191,7 @@ class AsyncFilesResource:
         filename: Optional[str] = None,
         content_type: Optional[str] = None,
         *,
+        page_id: Union[str, NotGiven] = NOT_GIVEN,
         extra_headers: Optional[Headers] = None,
         extra_query: Optional[Query] = None,
         timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
@@ -5175,6 +5203,7 @@ class AsyncFilesResource:
         return await self._client._call(
             "POST",
             f"/workspaces/{_p(ws)}/files",
+            query={"page_id": page_id},
             files=_file_part(file, filename, content_type),
             cast=Uploaded,
             extra_headers=extra_headers,
@@ -5277,6 +5306,31 @@ class AsyncFilesResource:
             body={"urls": urls},
             extra_body=extra_body,
             cast=SignedFileUrls,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def copy(
+        self,
+        id: str,
+        *,
+        page_id: str,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        extra_body: Optional[Body] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Uploaded:
+        """把一个上传文件复制到某个节点（编辑器粘贴、拖进来别处的图片和文件时调）：新文件和原来的共用同一份内容，归属是这个节点（能看到这个节点的人能读）。要能读原来的文件、能写这个节点。原来的归属已经是它就原样返回；没有归属、是自己传的就直接归过去。同一个节点里已经有内容和名字都一样的文件时返回那一个。读不了的文件、看不到的节点是 404，能看不能写是 403。
+
+        `POST /api/v1/files/{id}/copy`
+        """
+        return await self._client._call(
+            "POST",
+            f"/files/{_p(id)}/copy",
+            body={"page_id": page_id},
+            extra_body=extra_body,
+            cast=Uploaded,
             extra_headers=extra_headers,
             extra_query=extra_query,
             timeout=timeout,

@@ -3,6 +3,8 @@ import type { Editor } from '@tiptap/core'
 import { focusStart, OadEditor } from '../OadEditor'
 import { OadTitle } from '../OadTitle'
 import type { OadUser } from '../extensions'
+import type { MediaServices } from '../extensions/media'
+import type { Uploaded } from '../media/types'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Me } from '@open-agent-docs/client'
 import type { EventsLike, OadClient, PageConn } from '@open-agent-docs/client'
@@ -85,11 +87,18 @@ export function RowProps({ rowId }: { rowId: string }) {
 function RowDoc({ rowId, me, canWrite, ws, onTitle }: { rowId: string; me: Me; canWrite: boolean; ws: string; onTitle: (s: string) => void }) {
   const user = useMemo<OadUser>(() => ({ id: me.user.id, name: me.user.name, color: colorFor(me.user.id), kind: 'user' }), [me.user.id, me.user.name])
   const { store, media } = useDb()
-  void ws
   const [conn, setConn] = useState<PageConn | null>(null)
   const [ready, setReady] = useState(false)
   const editor = useRef<Editor | null>(null)
-  const services = media
+  // 行正文里上传、粘贴进来的文件归到这一行（看得到这个库的人能读）；宿主没给上传就不加
+  const services = useMemo<Partial<MediaServices>>(
+    () => ({
+      ...media,
+      upload: media?.upload ? (f: File, onProgress: (x: number) => void) => store.client.upload(ws, f, { onProgress, pageId: rowId }) as Promise<Uploaded> : null,
+      copyFile: (id: string) => store.client.copyFile(id, rowId) as Promise<Uploaded>,
+    }),
+    [media, store, ws, rowId],
+  )
   useEffect(() => {
     const c = store.client.openPage(rowId)
     c.provider.awareness.setLocalStateField('user', user)

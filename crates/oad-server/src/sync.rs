@@ -52,7 +52,7 @@ async fn serve(
     page_id: String,
     access: Result<(Role, Principal, String), String>,
 ) {
-    let (role, who, ws) = match access {
+    let (_, who, ws) = match access {
         Ok(r) => r,
         Err(reason) => {
             let msg = Message::Auth(Some(reason)).encode_v1();
@@ -61,9 +61,19 @@ async fn serve(
             return;
         }
     };
-    // 先订阅再加入：加入之后的权限变化都看得到
+    // 先订阅，再查一次权限，再加入（M5 安全修复）：升级前那次检查到这里之间收回的权限也看得到，
+    // 之后的变化由订阅通知
     let mut changes = s.core.access_watch(&ws);
     changes.borrow_and_update();
+    let role = match s.core.page_for(&page_id, &who, false).await {
+        Ok((_, now)) => now,
+        Err(e) => {
+            let msg = Message::Auth(Some(e.code().to_string())).encode_v1();
+            let _ = socket.send(WsMessage::Binary(msg.into())).await;
+            let _ = socket.send(WsMessage::Close(None)).await;
+            return;
+        }
+    };
     let me = who.clone();
     let conn = match s.core.hub.join(&page_id, !role.can_write(), who).await {
         Ok(c) => c,

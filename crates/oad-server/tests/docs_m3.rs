@@ -650,7 +650,11 @@ async fn export_md_html_docx() {
             if let Some(v) = n.attrs.get("src").and_then(Value::as_str)
                 && let Some(i) = v.find("/api/")
             {
-                let v = v[i..].to_string();
+                let mut v = v[i..].to_string();
+                // 导入时把引用的文件复制一份归到新页面（M5 安全修复），编号换了
+                for id in oad_core::media::file_ids_in_text(&v.clone()) {
+                    v = v.replace(&id, "<文件>");
+                }
                 n.attrs.insert("src".into(), v.into());
             }
             if let Some(v) = n.attrs.get("url").and_then(Value::as_str)

@@ -298,7 +298,8 @@ function DocPage({ pageId, me, store, canWrite, sidebarCollapsed, onExpandSideba
     }),
     [store, me, canWrite],
   )
-  const services = useMemo(() => mediaServices(store.ws, dbHost), [store.ws, dbHost])
+  // 上传和粘贴进来的文件归到这一页（这一页的读者能看到）
+  const services = useMemo(() => mediaServices(store.ws, dbHost, pageId), [store.ws, dbHost, pageId])
   const isRow = page?.kind === 'row' && !!page.parent_id
   const rowMod = useDbModule(isRow)
 

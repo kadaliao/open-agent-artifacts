@@ -92,8 +92,8 @@ pub static MCP: Table = &[
         "Comment: page_id + body writes a new comment (add block to attach it to a block); thread_id + body replies to a thread; thread_id + resolve: true marks the thread resolved (false reopens it), and can be combined with body (reply first, then resolve).",
     ),
     (
-        "上传一个文件（图片、PDF、表格……，内容用 base64），存到这个工作区。返回能直接放进页面的 Markdown：图片是 ![](网址)，别的文件是单独一行的网址（网页里显示成文件卡片）。再用 edit_page / create_page 把它写进页面。",
-        "Upload a file (image, PDF, spreadsheet..., content in base64) to this workspace. Returns Markdown you can put straight into a page: images are ![](url), other files are a URL on its own line (shown as a file card on the web). Then write it into a page with edit_page / create_page.",
+        "上传一个文件（图片、PDF、表格……，内容用 base64），存到这个工作区。返回能直接放进页面的 Markdown：图片是 ![](网址)，别的文件是单独一行的网址（网页里显示成文件卡片）。再用 edit_page / create_page 把它写进页面。写进哪一页，看得到那一页的人就能看；写进去之前只有你和管理员能看。",
+        "Upload a file (image, PDF, spreadsheet..., content in base64) to this workspace. Returns Markdown you can put straight into a page: images are ![](url), other files are a URL on its own line (shown as a file card on the web). Then write it into a page with edit_page / create_page. Whoever can see the page you write it into can see the file; until then only you and admins can.",
     ),
     (
         "页面的历史版本：新的在前，每版有版本号、时间、种类（自动 / Agent 写入 / 恢复 / 手动）和改过的人；还列出每一版比上一版改了哪些块。要回到某一版用 restore_version。",

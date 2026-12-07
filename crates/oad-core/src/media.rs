@@ -41,6 +41,23 @@ pub struct Uploaded {
     pub duration_ms: Option<i64>,
 }
 
+impl Uploaded {
+    /// 一条文件记录 → 接口返回的样子。
+    pub fn of(f: &FileRow) -> Self {
+        Uploaded {
+            url: file_url(&f.id, &f.name),
+            id: f.id.clone(),
+            name: f.name.clone(),
+            mime: f.blob.mime.clone(),
+            size: f.blob.size,
+            width: f.blob.width,
+            height: f.blob.height,
+            blurhash: f.blob.blurhash.clone(),
+            duration_ms: f.blob.duration_ms,
+        }
+    }
+}
+
 /// 文件的网址：`/api/v1/files/<id>/<文件名>`（文件名按网址规则编码）。
 pub fn file_url(id: &str, name: &str) -> String {
     let enc: String = name
@@ -73,6 +90,81 @@ pub fn own_file_id(url: &str) -> Option<String> {
     };
     let id = path.strip_prefix("/api/v1/files/")?.split('/').next()?;
     (id.len() == 12 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.to_string())
+}
+
+/// 文字里引用上传文件的两种写法：接口地址 `/api/v1/files/<id>`，作品页面里的 `__oaa/files/<id>`。
+const FILE_PREFIXES: [&str; 2] = ["/api/v1/files/", "__oaa/files/"];
+
+/// 文字里每处文件引用：(文件 id 开始的位置)。id 是 12 个字母数字，后面不能紧跟字母数字。
+fn file_id_spans(s: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    for p in FILE_PREFIXES {
+        for (i, _) in s.match_indices(p) {
+            let at = i + p.len();
+            let n = s.as_bytes()[at..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric())
+                .count();
+            if n == 12 {
+                out.push(at);
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// 一段文字（Markdown、HTML、JSON）里出现的本站上传文件（`/api/v1/files/<id>`、作品里的 `__oaa/files/<id>`），
+/// 按出现的先后、不重复。
+pub fn file_ids_in_text(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for at in file_id_spans(s) {
+        let id = s[at..at + 12].to_string();
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// 把文字里引用的文件换成对照表里的新 id（别的原样）。
+pub fn rewrite_file_ids(s: &str, map: &std::collections::HashMap<String, String>) -> String {
+    if map.is_empty() {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    for at in file_id_spans(s) {
+        if let Some(new) = map.get(&s[at..at + 12]) {
+            out.push_str(&s[last..at]);
+            out.push_str(new);
+            last = at + 12;
+        }
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// JSON 里所有字符串里引用的文件换成新 id。
+pub fn rewrite_file_ids_json(
+    v: &mut serde_json::Value,
+    map: &std::collections::HashMap<String, String>,
+) {
+    use serde_json::Value;
+    if map.is_empty() {
+        return;
+    }
+    match v {
+        Value::String(s) => {
+            let n = rewrite_file_ids(s, map);
+            if n != *s {
+                *s = n;
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| rewrite_file_ids_json(x, map)),
+        Value::Object(o) => o.values_mut().for_each(|x| rewrite_file_ids_json(x, map)),
+        _ => {}
+    }
 }
 
 /// 本站页面的网址（`/p/<id>`，可带 `?view=<视图>`）→ (页面 id, 视图 id)。任何主机都认，是不是库、能不能看由调用方查。
@@ -291,13 +383,16 @@ impl Media {
         Ok(info)
     }
 
-    /// 上传：记成工作区里的一个文件。调用方先查好权限。
+    /// 上传：记成工作区里的一个文件。调用方先查好权限（包括 `home`：上传的人要看得到它）。
+    /// `home` 是归属节点：能看到它的人能读这个文件；None = 还没有归属（只有上传者和管理员能读，
+    /// 之后上传者经 HTTP / MCP 写进哪个节点就归到哪里，见 [`crate::Core::claim_files`]）。
     pub async fn upload(
         &self,
         workspace_id: &str,
         who: &Principal,
         name: &str,
         data: Vec<u8>,
+        home: Option<&str>,
     ) -> Result<Uploaded> {
         if data.len() > self.max_upload {
             return Err(Error::BadRequest(format!(
@@ -319,6 +414,7 @@ impl Media {
                 created_by: Some(who.user_id.clone()),
                 created_at: now_ms(),
                 blob: blob.clone(),
+                home_id: home.map(str::to_string),
             })
             .await?;
         Ok(Uploaded {
@@ -458,6 +554,24 @@ mod tests {
         assert_eq!(
             own_file_id("https://evil.com/?/api/v1/files/abcdefABCDEF"),
             None
+        );
+        let text = "![](/api/v1/files/abcdefABCDEF/x.png) <a href=\"https://h/api/v1/files/ZZZZZZZZZZZZ\">\
+                    /api/v1/files/short /api/v1/files/abcdefABCDEF?w=1 /api/v1/files/abcdefABCDEFG \
+                    <img src=\"__oaa/files/YYYYYYYYYYYY/a.png\">";
+        assert_eq!(
+            file_ids_in_text(text),
+            ["abcdefABCDEF", "ZZZZZZZZZZZZ", "YYYYYYYYYYYY"]
+        );
+        let map: std::collections::HashMap<String, String> = [
+            ("abcdefABCDEF".to_string(), "111111111111".to_string()),
+            ("YYYYYYYYYYYY".to_string(), "222222222222".to_string()),
+        ]
+        .into();
+        assert_eq!(
+            rewrite_file_ids(text, &map),
+            "![](/api/v1/files/111111111111/x.png) <a href=\"https://h/api/v1/files/ZZZZZZZZZZZZ\">\
+                    /api/v1/files/short /api/v1/files/111111111111?w=1 /api/v1/files/abcdefABCDEFG \
+                    <img src=\"__oaa/files/222222222222/a.png\">"
         );
         assert_eq!(
             file_url("abc", "我的 文件.pdf"),

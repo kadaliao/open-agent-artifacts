@@ -1091,7 +1091,8 @@ mode: \"suggest\" 时按块对齐，把改动写成修订建议，返回建议�
 
     #[tool(
         description = "上传一个文件（图片、PDF、表格……，内容用 base64），存到这个工作区。返回能直接放进页面的 Markdown：\
-图片是 ![](网址)，别的文件是单独一行的网址（网页里显示成文件卡片）。再用 edit_page / create_page 把它写进页面。"
+图片是 ![](网址)，别的文件是单独一行的网址（网页里显示成文件卡片）。再用 edit_page / create_page 把它写进页面。\
+写进哪一页，看得到那一页的人就能看；写进去之前只有你和管理员能看。"
     )]
     async fn upload_file(
         &self,
@@ -1120,7 +1121,11 @@ mode: \"suggest\" 时按块对齐，把改动写成修订建议，返回建议�
                 );
             }
         };
-        let up = tri!(lang, self.core.media.upload(&ws, &who, &a.name, data).await);
+        // 还没有归属：agent 写进哪一页（edit_page、rewrite_page……）就归到哪一页
+        let up = tri!(
+            lang,
+            self.core.media.upload(&ws, &who, &a.name, data, None).await
+        );
         let md = if up.mime.starts_with("image/") {
             format!("![]({})", up.url)
         } else {

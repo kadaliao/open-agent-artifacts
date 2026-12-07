@@ -1482,6 +1482,27 @@ type FilesService struct {
 	core *core
 }
 
+// FilesCopyParams 是 client.Files.Copy 的参数。
+type FilesCopyParams struct {
+	// PageID 目标节点（页面、库、行、作品）：要能写它
+	// 必填。
+	PageID string
+}
+
+// Copy 对应 POST /files/{id}/copy。
+// 把一个上传文件复制到某个节点（编辑器粘贴、拖进来别处的图片和文件时调）：新文件和原来的共用同一份内容，归属是这个节点（能看到这个节点的人能读）。要能读原来的文件、能写这个节点。原来的归属已经是它就原样返回；没有归属、是自己传的就直接归过去。同一个节点里已经有内容和名字都一样的文件时返回那一个。读不了的文件、看不到的节点是 404，能看不能写是 403。
+func (r *FilesService) Copy(ctx context.Context, id string, params FilesCopyParams) (*Uploaded, error) {
+	req := &request{method: "POST", path: "/files/" + url.PathEscape(id) + "/copy"}
+	if err := req.setJSON(CopyFile{PageID: params.PageID}); err != nil {
+		return nil, err
+	}
+	var out Uploaded
+	if err := r.core.do(ctx, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // FilesDownloadParams 是 client.Files.Download 的参数。都是可选的，可以传零值。
 type FilesDownloadParams struct {
 	// Exp 签名地址的过期时间（unix 秒），见 `POST /files/sign`
@@ -1618,10 +1639,22 @@ func (r *FilesService) Sign(ctx context.Context, params FilesSignParams) (*Signe
 	return &out, nil
 }
 
+// FilesUploadParams 是 client.Files.Upload 的参数。都是可选的，可以传零值。
+type FilesUploadParams struct {
+	// PageID 归属节点（页面、库、行、作品）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里
+	// 查询参数 page_id，零值不发。
+	PageID string
+}
+
 // Upload 对应 POST /workspaces/{ws}/files。
 // 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
-func (r *FilesService) Upload(ctx context.Context, ws string, name string, file io.Reader) (*Uploaded, error) {
+func (r *FilesService) Upload(ctx context.Context, ws string, name string, file io.Reader, params FilesUploadParams) (*Uploaded, error) {
 	req := &request{method: "POST", path: "/workspaces/" + url.PathEscape(ws) + "/files"}
+	q := url.Values{}
+	if params.PageID != "" {
+		q.Set("page_id", params.PageID)
+	}
+	req.query = q
 	req.setHeader("X-Filename", encodeURIComponent(name))
 	req.setReader(file, "application/octet-stream")
 	var out Uploaded

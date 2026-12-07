@@ -448,13 +448,20 @@ export function createClient(opts: ClientOptions = {}, extra: ClientPlugins = {}
     revokeShare: (page: string) => call('delete', '/pages/{id}/share', { path: { id: page } }),
 
     // ---------- 文件、链接卡片 ----------
-    /** 上传文件（浏览器里有进度）。file 可以是 File / Blob，也可以是字节或字符串（这时用 name 给文件名） */
-    upload(ws: string, input: Blob | ArrayBuffer | Uint8Array | string, o?: ((f: number) => void) | { name?: string; onProgress?: (f: number) => void }): Promise<T.Uploaded> {
+    /** 上传文件（浏览器里有进度）。file 可以是 File / Blob，也可以是字节或字符串（这时用 name 给文件名）。
+     *  pageId：归属节点（页面、库、行、作品），能看到它的人能读这个文件；不给时只有自己和管理员能读，
+     *  之后经接口写进哪个节点就归到哪里 */
+    upload(
+      ws: string,
+      input: Blob | ArrayBuffer | Uint8Array | string,
+      o?: ((f: number) => void) | { name?: string; onProgress?: (f: number) => void; pageId?: string },
+    ): Promise<T.Uploaded> {
       const opt = typeof o === 'function' ? { onProgress: o } : (o ?? {})
       const onProgress = opt.onProgress
       const file: Blob & { name?: string } = input instanceof Blob ? input : new Blob([input as BlobPart])
       const name = opt.name || file.name || 'file'
-      const url = `${API}/workspaces/${encodeURIComponent(ws)}/files`
+      const pageId = 'pageId' in opt ? opt.pageId : undefined
+      const url = `${API}/workspaces/${encodeURIComponent(ws)}/files` + (pageId ? `?page_id=${encodeURIComponent(pageId)}` : '')
       if (typeof XMLHttpRequest !== 'undefined' && onProgress) {
         return new Promise((resolve, reject) => {
           const xhr = new XMLHttpRequest()
@@ -501,6 +508,9 @@ export function createClient(opts: ClientOptions = {}, extra: ClientPlugins = {}
     /** 给文件、转存的图片签名：拿到不用登录就能打开的地址（<img>、链接带不了 token 时用）。urls 是 /api/v1/files/…、/api/v1/media/… 或文件 id，
      *  返回的 urls 一一对应（看不到的、不是本站文件的是 null），expires_at 是过期时间（毫秒）。签名不含 w，可以自己加 &w= */
     signFileUrls: (urls: string[]) => call('post', '/files/sign', { body: { urls } }),
+    /** 把文件复制到一个节点（粘贴、拖进来别处的图片和文件时用）：新文件和原来的共用内容，归属这个节点。
+     *  要能读原来的文件、能写这个节点；归属已经是它的原样返回 */
+    copyFile: (id: string, pageId: string) => call('post', '/files/{id}/copy', { path: { id }, body: { page_id: pageId } }),
     /** 链接解析（卡片用）；失败返回 null */
     unfurl: (url: string) => call('get', '/unfurl', { query: { url } }).catch(() => null),
 
