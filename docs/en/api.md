@@ -82,8 +82,8 @@ Every uploaded file has a **home node** (a page, database, row or artifact): any
 and workspace admins. Mentioning a file's URL in content doesn't count: writing someone else's private file URL into your own page doesn't let you
 read it, and sharing that page publicly doesn't expose it.
 
-- **Set the home when uploading**: `POST /workspaces/{ws}/files?page_id=<node>`. The node must be visible to you (an invisible node is treated as
-  missing, 404). The web editor always sends the current page. Without `page_id` the file starts with no home (only the uploader and admins can read it);
+- **Set the home when uploading**: `POST /workspaces/{ws}/files?page_id=<node>`. You must be able to edit the node (view-only is 403; an invisible
+  node is treated as missing, 404). The web editor always sends the current page. Without `page_id` the file starts with no home (only the uploader and admins can read it);
   the first node the uploader writes it into through the API or MCP (page content, a database files cell, an artifact) becomes its home.
 - **Placing it in another node makes a copy**: when someone writes a file that lives elsewhere into another node and can read that file at that moment,
   the server makes a copy homed in the target node (it shares the stored bytes, so it takes no extra space) and rewrites the reference to the new file.
