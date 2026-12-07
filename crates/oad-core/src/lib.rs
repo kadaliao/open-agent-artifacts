@@ -615,33 +615,10 @@ impl Core {
         // 检查和写入在树锁里（M5 安全修复第二轮）
         let _tree = self.tree_lock_for(id).await?;
         let (page, _) = self.page_for(id, who, true).await?;
-        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪到被删节点原来的上级下面。
-        // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变。
-        // 删的是一行也一样：行下面可以建页面（第二轮）
+        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪出来，谁能看到、谁能改都不变。
+        // 删的是一行也一样：行下面可以建页面（第二轮）；行下面的挪到库的上级下面（第三轮）。
         // 已经单独进了回收站的（有自己的 trash_root）不挪、不报错，直接跳过：删除本来就不碰回收站里的（第二轮）
-        let tops: Vec<Page> = self
-            .protected_tops(&page, who)
-            .await?
-            .into_iter()
-            .filter(|h| h.deleted_at.is_none())
-            .collect();
-        if !tops.is_empty() {
-            let ix = self.access_index(&page.workspace_id).await?;
-            for h in tops {
-                // 调用者可能看不到它：出错时错误里不带它的编号
-                let moved = self
-                    .storage
-                    .move_page(&h.id, page.parent_id.clone(), Placement::Last)
-                    .await
-                    .map_err(conceal)?;
-                ix.note(&moved.id, moved.parent_id.as_deref());
-                // 看得到它的人收到 page.moved（按节点过滤），侧栏跟着变
-                self.events.page(EventKind::Moved, moved);
-            }
-            // 挪走的节点自己有设置，谁能看到、谁能改都不变：只让索引换代，不加 epoch、不给 SSE 发 resync（第二轮）。
-            // 以前发 resync，所有订阅者都收得到，删的人就知道了“这个节点下面有我看不到的东西”
-            self.access.bump(&page.workspace_id, false);
-        }
+        self.spare_protected(&page, who).await?;
         let gone = self.storage.delete_page(id).await?;
         self.storage
             .set_deleted_by(vec![id.to_string()], &dbengine::person_ref(who))

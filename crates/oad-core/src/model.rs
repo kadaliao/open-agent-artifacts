@@ -483,6 +483,19 @@ pub struct DbOpRow {
     pub at: i64,
 }
 
+/// 撤销库的一次格子改动的结果（[`crate::Storage::undo_db_ops`]）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DbUndo {
+    /// 记成的新一次改动的 seq
+    pub seq: i64,
+    /// 改了标题的行和新标题
+    pub titles: Vec<(String, String)>,
+    /// 放回来的（撤销删行）：行和跟它一起进回收站的、它下面的页面（M5 安全修复第三轮）
+    pub back: Vec<Page>,
+    /// 进了回收站的（撤销加行）：行和它下面的页面（M5 安全修复第三轮）
+    pub gone: Vec<Page>,
+}
+
 /// 公开分享。
 #[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Share {

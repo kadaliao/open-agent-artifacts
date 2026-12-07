@@ -182,7 +182,7 @@ impl Core {
             // 访问不变：只换代，不发 resync（同删除，第二轮）
             self.access.bump(&p.workspace_id, false);
         }
-        self.purge(&p).await?;
+        self.purge(&p, Some(who)).await?;
         if p.kind != "row" {
             self.audit(
                 crate::audit::Entry::new(&p.workspace_id, "page.purged")
@@ -193,7 +193,48 @@ impl Core {
         Ok(())
     }
 
-    async fn purge(&self, p: &Page) -> Result<()> {
+    /// 彻底删只删回收站里的（M5 安全修复第三轮）：子树里没在回收站里的节点（挂在回收站里的节点下面的），
+    /// 取最上面的挪到最外层，谁能看到、谁能改都不变（自己没有设置的先复制现在的有效设置）。
+    /// 删行、撤销加行现在都连同行下面的页面一起进回收站，正常不会有这样的节点；第三轮之前删的行留下的会有。
+    /// 库的行跟着库（行不单独挪）。持树锁时调。
+    async fn rescue_live(&self, p: &Page, who: Option<&Principal>) -> Result<()> {
+        let mut doomed: std::collections::HashSet<String> = std::collections::HashSet::new();
+        doomed.insert(p.id.clone());
+        let mut live = Vec::new();
+        // 从浅到深：上级先算
+        for n in self.storage.subtree(&p.id).await? {
+            if n.id == p.id || !n.parent_id.as_ref().is_some_and(|x| doomed.contains(x)) {
+                continue;
+            }
+            if n.deleted_at.is_some() || n.kind == "row" {
+                doomed.insert(n.id);
+            } else {
+                live.push(n);
+            }
+        }
+        if live.is_empty() {
+            return Ok(());
+        }
+        for n in live {
+            tracing::warn!(
+                "彻底删 {} 时下面有没在回收站里的页面 {}：挪到最外层",
+                p.id,
+                n.id
+            );
+            // 调用者可能看不到它：出错时错误里不带它的编号
+            let moved = self
+                .move_keeping_access(&n, None, who, "purge")
+                .await
+                .map_err(crate::conceal)?;
+            self.events.page(EventKind::Moved, moved);
+        }
+        // 谁能看到什么不变：只让索引换代，不发 resync
+        self.access.bump(&p.workspace_id, false);
+        Ok(())
+    }
+
+    async fn purge(&self, p: &Page, who: Option<&Principal>) -> Result<()> {
+        self.rescue_live(p, who).await?;
         // 打开着的（它自己、子树里的页面和行）先关掉，没存的不要了，再删库里的行（M5 安全修复第 7 项）。
         // 以前只先关它自己，删完再关子页：关的时候存盘（增量、版本、压缩）写进已经删掉的页面，外键报错，
         // 存盘按存储错误无限重试，关子页一直不返回，DELETE /trash/{id} 也就一直不返回（关机也卡住）
@@ -237,7 +278,7 @@ impl Core {
             if let Some(p) = self.storage.page(&id).await?
                 && p.deleted_at.is_some()
             {
-                self.purge(&p).await?;
+                self.purge(&p, None).await?;
                 if p.kind != "row" {
                     self.audit(
                         crate::audit::Entry::new(&p.workspace_id, "page.purged")
