@@ -1,19 +1,19 @@
-# open-agent-docs (Rust)
+English | [简体中文](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/rust/README.zh-CN.md)
 
-English | [简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/rust/README.zh-CN.md)
+# open-agent-artifacts (Rust)
 
-Rust client for [Open Agent Docs](https://github.com/kadaliao/open-agent-docs), docs that people and AI agents write together.
-It covers pages, Markdown content, comments, databases, files, real-time events, agent notifications and webhooks, and the
+Rust client for [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts), a shared library of work for teams and their AI agents.
+It covers artifacts, pages, Markdown content, comments, databases, files, real-time events, agent notifications and webhooks, and the
 JWT / iframe helpers a host app needs for embedding. Everything is async (tokio + reqwest, TLS via rustls).
 
-The Python, Go and JS SDKs follow the same contract ([docs/sdk-contract.md](https://github.com/kadaliao/open-agent-docs/blob/main/docs/sdk-contract.md)):
+The Python, Go and JS SDKs follow the same contract ([docs/sdk-contract.md](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/sdk-contract.md)):
 same names, same behavior, same errors.
 
 ## Install
 
 ```toml
 [dependencies]
-open-agent-docs = "0.3"
+open-agent-artifacts = "0.5"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 futures-util = "0.3"   # StreamExt / TryStreamExt for list_all and event streams
 ```
@@ -24,14 +24,14 @@ endpoints the server doesn't have yet.
 ## Create a client
 
 ```rust
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 
 let client = oad::Client::builder()
     .base_url("https://docs.example.com")   // the SDK appends /api/v1
     .token("oad_…")                          // agent token, session token or JWT
     .build()?;
 
-// or read OAD_BASE_URL (default http://127.0.0.1:8848) and OAD_TOKEN
+// or read OAA_BASE_URL (default http://127.0.0.1:8848) and OAA_TOKEN
 let client = oad::Client::from_env()?;
 ```
 
@@ -40,7 +40,7 @@ Other options: `timeout` (60 s), `max_retries` (2), `locale("zh" | "en")` (langu
 
 ## Calling endpoints
 
-Endpoints are grouped by resource, named after [sdks/operations.json](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/operations.json):
+Endpoints are grouped by resource, named after [sdks/operations.json](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/operations.json):
 `pages.versions.list` → `client.pages().versions().list(id)`. Each call returns a request builder: positional arguments are path
 parameters (and required query parameters) and the request body; optional query parameters are chained; `.await` sends it.
 
@@ -190,13 +190,13 @@ let art = client
 
 ## Acting as a user (host backends)
 
-Your app does the login; your backend calls Open Agent Docs as the current user. Configure `header_secret` for an
-`OAD_AUTH=header` server or `jwt_secret` for `OAD_AUTH=jwt`:
+Your app does the login; your backend calls Open Agent Artifacts as the current user. Configure `header_secret` for an
+`OAA_AUTH=header` server or `jwt_secret` for `OAA_AUTH=jwt`:
 
 ```rust
 let admin = oad::Client::builder()
     .base_url("https://docs.example.com")
-    .jwt_secret(std::env::var("OAD_JWT_SECRET").expect("OAD_JWT_SECRET"))   // or .header_secret(...)
+    .jwt_secret(std::env::var("OAA_JWT_SECRET").expect("OAA_JWT_SECRET"))   // or .header_secret(...)
     .build()?;
 
 let u = admin.with_user(oad::User::new("u-42").name("Alice").email("alice@example.com"))?;
@@ -254,7 +254,7 @@ let note = oad::verify_webhook(&secret, &headers, &body)?;   // AgentNotificatio
 
 `headers` can be an `http::HeaderMap`, a `HashMap<String, String>` or `[(k, v)]`; names are case-insensitive. Failures are
 `Error::Webhook(WebhookErrorKind::Signature | Stale | Malformed)`. Use `verify_webhook_at(.., now, tolerance)` in tests and
-`verify_webhook_signature` to check the signature without parsing. See [`examples/webhook.rs`](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/rust/open-agent-docs/examples/webhook.rs).
+`verify_webhook_signature` to check the signature without parsing. See [`examples/webhook.rs`](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/rust/open-agent-artifacts/examples/webhook.rs).
 
 ## Embedding
 
@@ -265,13 +265,13 @@ let src = oad::embed_url("https://docs.example.com", &page_id, &oad::EmbedOption
 ```
 
 `sign_jwt` does HS256 only, with claims `sub`, `name`, `email`, `workspaces`, `iat`, `exp`, `iss`, `aud`; for RS256 / ES256 sign
-the same claims with your own JWT library. [`examples/embed_host.rs`](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/rust/open-agent-docs/examples/embed_host.rs) is a complete axum host (signs the JWT, renders the iframe,
+the same claims with your own JWT library. [`examples/embed_host.rs`](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/rust/open-agent-artifacts/examples/embed_host.rs) is a complete axum host (signs the JWT, renders the iframe,
 hands out a fresh token when the old one is about to expire).
 
 ## Running a server locally (feature `launcher`)
 
 ```toml
-open-agent-docs = { version = "0.3", features = ["launcher"] }
+open-agent-artifacts = { version = "0.5", features = ["launcher"] }
 ```
 
 ```rust
@@ -281,17 +281,17 @@ let admin = server.client_builder().header_secret("dev").build()?;
 server.shutdown().await?;   // SIGTERM, waits for pages to be saved; dropping also tries to stop it
 ```
 
-Any `set("rate_limit", "0")` becomes the environment variable `OAD_RATE_LIMIT`. The binary is looked up in order:
-`.binary(path)` → `OAD_BINARY` → cache (`<user cache dir>/open-agent-docs/v<version>/`) → downloaded from the GitHub release
-and checked against `SHA256SUMS`. Prebuilt for macOS 11+ and Linux (x86_64, aarch64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+); use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/quickstart.md#system-requirements)).
+Any `set("rate_limit", "0")` becomes the environment variable `OAA_RATE_LIMIT`. The binary is looked up in order:
+`.binary(path)` → `OAA_BINARY` → cache (`<user cache dir>/open-agent-artifacts/v<version>/`) → downloaded from the GitHub release
+and checked against `SHA256SUMS`. Prebuilt for macOS 11+ and Linux (x86_64, aarch64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+); use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements)).
 
 ## Development
 
 ```sh
 cd sdks/rust
-cargo run -p codegen            # regenerate open-agent-docs/src/generated/ from docs/openapi.json + sdks/operations.json
+cargo run -p codegen            # regenerate open-agent-artifacts/src/generated/ from docs/openapi.json + sdks/operations.json
 cargo test                      # unit tests; the codegen test checks the generated code is up to date
-OAD_BINARY=../../target/debug/open-agent-docs cargo test --all-features --test conformance   # shared scenarios S1–S19
+OAA_BINARY=../../target/debug/open-agent-artifacts cargo test --all-features --test conformance   # shared scenarios S1–S19
 cargo clippy --all-features --all-targets -- -D warnings
 ```
 

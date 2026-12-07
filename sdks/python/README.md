@@ -1,28 +1,28 @@
-# open-agent-docs (Python SDK)
+English | [简体中文](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/python/README.zh-CN.md)
 
-English | [简体中文](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/python/README.zh-CN.md)
+# open-agent-artifacts (Python SDK)
 
-The Python client for [Open Agent Docs](https://github.com/kadaliao/open-agent-docs): sync and async clients with the same methods,
+The Python client for [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts): sync and async clients with the same methods,
 pydantic v2 models, event streams, webhook verification, JWT signing, embed URLs and a local server launcher.
 Dependencies: just `httpx` and `pydantic`. Python 3.9+.
 
 ## Install
 
 ```sh
-pip install open-agent-docs
-pip install "open-agent-docs[server]"    # plus the in-process server (oad.start() won't need to download a binary)
+pip install open-agent-artifacts
+pip install "open-agent-artifacts[server]"    # plus the in-process server (oad.start() won't need to download a binary)
 ```
 
 ## Create a client
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 client = oad.Client(base_url="https://docs.example.com", token="oad_…")
-client = oad.Client()            # reads OAD_BASE_URL (default http://127.0.0.1:8848) and OAD_TOKEN
+client = oad.Client()            # reads OAA_BASE_URL (default http://127.0.0.1:8848) and OAA_TOKEN
 ```
 
-`token` can be an agent token (`oad_…`), a session token, or a JWT signed by the host when the server runs with `OAD_AUTH=jwt`. Other options:
+`token` can be an agent token (`oad_…`), a session token, or a JWT signed by the host when the server runs with `OAA_AUTH=jwt`. Other options:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ client = oad.Client()            # reads OAD_BASE_URL (default http://127.0.0.1:
 | `jwt_issuer`, `jwt_audience`, `jwt_ttl` | none, none, 3600 | Put into the JWT that `with_user` signs |
 | `http_client` | none | Your own `httpx.Client` (proxies, certificates…) |
 
-Method names map one-to-one to the API (see the dotted names in [sdks/operations.json](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/operations.json)): `client.pages.versions.list(...)`,
+Method names map one-to-one to the API (see the dotted names in [sdks/operations.json](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/operations.json)): `client.pages.versions.list(...)`,
 `client.me.get()`, `client.search(ws, q=...)`… Path parameters are positional, everything else is keyword-only.
 
 ## Create a page and write Markdown
@@ -122,8 +122,8 @@ art = oad.publish_dir(client, "dist", artifact_id=art.id, base_version=art.live_
 
 ## Calling on behalf of a user (host backends)
 
-The host does its own login; its backend calls Open Agent Docs as the current user. Run the server with `OAD_AUTH=header` + `OAD_HEADER_SECRET`,
-or `OAD_AUTH=jwt` + `OAD_JWT_SECRET`:
+The host does its own login; its backend calls Open Agent Artifacts as the current user. Run the server with `OAA_AUTH=header` + `OAA_HEADER_SECRET`,
+or `OAA_AUTH=jwt` + `OAA_JWT_SECRET`:
 
 ```python
 admin = oad.Client(base_url=..., header_secret=SECRET)    # or jwt_secret=SECRET
@@ -139,7 +139,7 @@ With FastAPI:
 
 ```python
 from fastapi import Depends, FastAPI, Request
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 app = FastAPI()
 docs = oad.AsyncClient(base_url="http://127.0.0.1:8848", header_secret=SECRET)   # one for the whole app
@@ -154,7 +154,7 @@ async def create_note(title: str, text: str, d: oad.AsyncClient = Depends(docs_f
     return {"id": page.id}
 ```
 
-Full example (in-process server, two users): [examples/python-inprocess](https://github.com/kadaliao/open-agent-docs/tree/main/examples/python-inprocess).
+Full example (in-process server, two users): [examples/python-inprocess](https://github.com/kadaliao/open-agent-artifacts/tree/main/examples/python-inprocess).
 
 ## Embedding: sign a JWT, build the iframe URL
 
@@ -243,12 +243,12 @@ with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server
 # stopped when leaving `with` (returns after pages are saved); or server = oad.start(...); ...; server.close()
 ```
 
-- Keyword arguments become environment variables: `data_dir` → `OAD_DATA_DIR`, `auth` → `OAD_AUTH`… (same as the command line, see
+- Keyword arguments become environment variables: `data_dir` → `OAA_DATA_DIR`, `auth` → `OAA_AUTH`… (same as the command line, see
   docs/en/configuration.md); without `port` a free port is picked.
-- With `open-agent-docs[server]` installed it runs inside the Python process (Rust, its own threads, doesn't hold the GIL).
-- Otherwise it runs the binary: `binary=` → `OAD_BINARY` → cache (`~/Library/Caches/open-agent-docs/v<version>/`,
-  `~/.cache/open-agent-docs/v<version>/`) → download from the GitHub release (checked against that release's `SHA256SUMS`).
-  macOS 11+ (arm64, x86_64) and Linux (x86_64, aarch64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+) are supported; use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-docs/blob/main/docs/en/quickstart.md#system-requirements)). The `[server]` in-process server has the same requirements; on older Linux pip finds no wheel to install.
+- With `open-agent-artifacts[server]` installed it runs inside the Python process (Rust, its own threads, doesn't hold the GIL).
+- Otherwise it runs the binary: `binary=` → `OAA_BINARY` → cache (`~/Library/Caches/open-agent-artifacts/v<version>/`,
+  `~/.cache/open-agent-artifacts/v<version>/`) → download from the GitHub release (checked against that release's `SHA256SUMS`).
+  macOS 11+ (arm64, x86_64) and Linux (x86_64, aarch64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+) are supported; use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements)). The `[server]` in-process server has the same requirements; on older Linux pip finds no wheel to install.
 
 ## Errors
 
@@ -285,10 +285,10 @@ Every error derives from `oad.OADError`; bad configuration raises `oad.Configura
 ```sh
 cd sdks/python
 uv venv .venv && uv pip install --python .venv/bin/python -e . pytest pytest-asyncio pyright
-python codegen/generate.py            # regenerate src/open_agent_docs/_generated/ after changing docs/openapi.json or sdks/operations.json
+python codegen/generate.py            # regenerate src/open_agent_artifacts/_generated/ after changing docs/openapi.json or sdks/operations.json
 python codegen/generate.py --check    # is the generated code up to date (tests/test_codegen.py checks too)
-.venv/bin/python -m pytest            # unit tests; with OAD_BINARY set also the scenario tests (tests/conformance, S1–S19)
+.venv/bin/python -m pytest            # unit tests; with OAA_BINARY set also the scenario tests (tests/conformance, S1–S19)
 .venv/bin/pyright                     # type check (strict)
 ```
 
-Models and resource classes are generated (don't edit them by hand); the hand-written runtime lives in `src/open_agent_docs/_*.py`.
+Models and resource classes are generated (don't edit them by hand); the hand-written runtime lives in `src/open_agent_artifacts/_*.py`.

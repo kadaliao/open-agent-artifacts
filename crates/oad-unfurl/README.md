@@ -6,7 +6,7 @@
 ```sh
 cargo test -p oad-unfurl                  # 单元测试 + 本机 HTTP 服务测抓取边界，不联网
 cargo test -p oad-unfurl -- --ignored     # 联网测试（真的去抓几个网站）
-OAD_FETCH_PROXY=http://127.0.0.1:7890     # 抓取走代理
+OAA_FETCH_PROXY=http://127.0.0.1:7890     # 抓取走代理
 OAD_UNFURL_SKIP=x.syndication,x.oembed    # 跳过某几级，测回退
 ```
 
@@ -58,7 +58,7 @@ X 的 token 照 react-tweet 的 `((Number(id) / 1e15) * Math.PI).toString(36).re
 
 网络情况：环境变量里没有任何代理变量（`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 都没设）；
 但本机开着 mihomo 的 TUN 模式（fake-ip，国外域名解析成 `28.0.0.0/8`，这段是公网地址，SSRF 检查放行），
-所以下面“直连”一列访问国外网站其实也经过了 TUN。“代理”一列是 `OAD_FETCH_PROXY=http://127.0.0.1:7890`（mihomo 的混合端口）。
+所以下面“直连”一列访问国外网站其实也经过了 TUN。“代理”一列是 `OAA_FETCH_PROXY=http://127.0.0.1:7890`（mihomo 的混合端口）。
 **没能测纯国内裸网**（关不了 TUN）。按经验，裸网下 YouTube、X、Vimeo、Spotify 不通，GitHub 时好时坏，B 站、公众号、国内网站正常。
 
 耗时是单次请求（毫秒），同一批网址先直连跑一遍、再走代理跑一遍。
@@ -125,9 +125,9 @@ YouTube 跳过 oEmbed → 网页 meta（2.2 s，多了描述和发布时间）�
   网址直接写 IP 时 reqwest 不走解析器，由连接前的检查拦。
 - 重定向手动跟（最多 5 跳），每一跳重新检查。一次抓取（含重定向）总共 8 秒，一次解析（含所有回退）总共 20 秒。
 - 正文边读边数：JSON 超 2 MB 报错；网页截到 2 MB 继续解析（只需要开头）；不是网页就不读正文。gzip / br 解压后的大小也算在内。
-- 不读系统代理环境变量（`no_proxy()`），只认 `OAD_FETCH_PROXY`，免得 `HTTPS_PROXY` 让检查失效。
-- `OAD_FETCH_ALLOW_CIDRS` 可以放行个别网段。开发机上 Clash 默认的 fake-ip 段是 `198.18.0.0/15`，会被当成内网全拦掉，
-  这时设 `OAD_FETCH_ALLOW_CIDRS=198.18.0.0/15`。这台机器的 mihomo 用的是 `28.0.0.0/8`，不需要设。
+- 不读系统代理环境变量（`no_proxy()`），只认 `OAA_FETCH_PROXY`，免得 `HTTPS_PROXY` 让检查失效。
+- `OAA_FETCH_ALLOW_CIDRS` 可以放行个别网段。开发机上 Clash 默认的 fake-ip 段是 `198.18.0.0/15`，会被当成内网全拦掉，
+  这时设 `OAA_FETCH_ALLOW_CIDRS=198.18.0.0/15`。这台机器的 mihomo 用的是 `28.0.0.0/8`，不需要设。
 - User-Agent：`Mozilla/5.0 (compatible; OpenAgentDocs-Unfurl/0.1; link preview bot)`。带“bot”字样反而有好处：x.com 等网站对机器人 UA 给完整的 OG。
 
 **字符集**：HTTP 头 → BOM → 前 4 KB 里的 `<meta charset>` / `http-equiv` → UTF-8。GB2312、GBK 都按 encoding_rs 的 GBK 解。
@@ -161,8 +161,8 @@ YouTube 跳过 oEmbed → 网页 meta（2.2 s，多了描述和发布时间）�
    不把读者的 IP 和 Referer 泄露给第三方、国内访问 twimg / ytimg 不稳定。下载图片走同一个 `Fetcher`（同样的 SSRF 检查），
    限制大小（比如 10 MB）、检查 Content-Type 和图片头、可以顺便缩成缩略图。视频不转存，只存地址和封面。
 4. **限流**：对外按域名限并发和速率（比如每个域名 2 个并发、每秒几次），GitHub 按响应头里的 `x-ratelimit-remaining` 退避，
-   配置项里留 `OAD_GITHUB_TOKEN`（实验代码已支持）。对内按用户 / Agent 限每分钟解析次数，防止被当成代理去扫别人的网站。
-5. **代理**：服务器在国内时，YouTube、X、GitHub 需要 `OAD_FETCH_PROXY`；B 站、公众号最好直连。可以按域名分流（配置一个“走代理”的域名列表），
+   配置项里留 `OAA_GITHUB_TOKEN`（实验代码已支持）。对内按用户 / Agent 限每分钟解析次数，防止被当成代理去扫别人的网站。
+5. **代理**：服务器在国内时，YouTube、X、GitHub 需要 `OAA_FETCH_PROXY`；B 站、公众号最好直连。可以按域名分流（配置一个“走代理”的域名列表），
    并把上面说的“自己解析再让代理 CONNECT 到 IP”做掉。
 6. **异步**：粘贴时先插一个“正在解析”的卡片，后台任务解析完再写回 CRDT 文档，不要让粘贴等 2 秒。
 7. 以后加的网站：Figma、Loom 网页里有 oEmbed 链接，通用解析已经能拿到；Spotify、Vimeo 实测可用。

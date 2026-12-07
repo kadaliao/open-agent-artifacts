@@ -1,17 +1,17 @@
-# open-agent-docs（Rust）
+[English](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/rust/README.md) | 简体中文
 
-[English](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/rust/README.md) | 简体中文
+# open-agent-artifacts（Rust）
 
-[Open Agent Docs](https://github.com/kadaliao/open-agent-docs) 的 Rust 客户端：建页面、读写 Markdown 正文、评论、数据库、文件、
+[Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts) 的 Rust 客户端：作品、建页面、读写 Markdown 正文、评论、数据库、文件、
 实时事件、Agent 的通知和 webhook，还有宿主嵌入要用的 JWT、iframe 地址。全是 async（tokio + reqwest，TLS 用 rustls）。
 
-和 Python、Go、JS 的 SDK 是同一份契约（[docs/sdk-contract.md](https://github.com/kadaliao/open-agent-docs/blob/main/docs/sdk-contract.md)），名字、行为、错误都对得上。
+和 Python、Go、JS 的 SDK 是同一份契约（[docs/sdk-contract.md](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/sdk-contract.md)），名字、行为、错误都对得上。
 
 ## 安装
 
 ```toml
 [dependencies]
-open-agent-docs = "0.3"
+open-agent-artifacts = "0.5"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 futures-util = "0.3"   # 用 list_all、事件流时要 StreamExt / TryStreamExt
 ```
@@ -21,14 +21,14 @@ futures-util = "0.3"   # 用 list_all、事件流时要 StreamExt / TryStreamExt
 ## 建客户端
 
 ```rust
-use open_agent_docs as oad;
+use open_agent_artifacts as oad;
 
 let client = oad::Client::builder()
     .base_url("https://docs.example.com")   // /api/v1 由 SDK 拼
     .token("oad_…")                          // Agent 的 token、会话令牌或 JWT
     .build()?;
 
-// 或者读环境变量 OAD_BASE_URL（默认 http://127.0.0.1:8848）、OAD_TOKEN
+// 或者读环境变量 OAA_BASE_URL（默认 http://127.0.0.1:8848）、OAA_TOKEN
 let client = oad::Client::from_env()?;
 ```
 
@@ -37,7 +37,7 @@ let client = oad::Client::from_env()?;
 
 ## 调接口
 
-按资源调，名字和 [sdks/operations.json](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/operations.json) 一样：`pages.versions.list` → `client.pages().versions().list(id)`。
+按资源调，名字和 [sdks/operations.json](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/operations.json) 一样：`pages.versions.list` → `client.pages().versions().list(id)`。
 每个接口返回一个请求构造器：位置参数是路径参数（和必填的查询参数）、请求体；可选的查询参数链式设；`.await` 发出去。
 
 ```rust
@@ -188,12 +188,12 @@ let art = client
 
 ## 替用户调（宿主后端）
 
-宿主自己做登录，后端以当前用户的身份调。服务器是 `OAD_AUTH=header` 就配 `header_secret`，是 `OAD_AUTH=jwt` 就配 `jwt_secret`：
+宿主自己做登录，后端以当前用户的身份调。服务器是 `OAA_AUTH=header` 就配 `header_secret`，是 `OAA_AUTH=jwt` 就配 `jwt_secret`：
 
 ```rust
 let admin = oad::Client::builder()
     .base_url("https://docs.example.com")
-    .jwt_secret(std::env::var("OAD_JWT_SECRET").expect("OAD_JWT_SECRET"))   // 或 .header_secret(...)
+    .jwt_secret(std::env::var("OAA_JWT_SECRET").expect("OAA_JWT_SECRET"))   // 或 .header_secret(...)
     .build()?;
 
 let u = admin.with_user(oad::User::new("u-42").name("王小明").email("x@example.com"))?;
@@ -252,7 +252,7 @@ let note = oad::verify_webhook(&secret, &headers, &body)?;   // AgentNotificatio
 
 `headers` 可以是 `http::HeaderMap`、`HashMap<String, String>`、`[(k, v)]`，名字大小写不论。失败是
 `Error::Webhook(WebhookErrorKind::Signature | Stale | Malformed)`。测试里用 `verify_webhook_at(.., now, tolerance)`；
-只验签不解析用 `verify_webhook_signature`。完整的例子见 [examples/webhook.rs](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/rust/open-agent-docs/examples/webhook.rs)。
+只验签不解析用 `verify_webhook_signature`。完整的例子见 [examples/webhook.rs](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/rust/open-agent-artifacts/examples/webhook.rs)。
 
 ## 嵌入
 
@@ -263,12 +263,12 @@ let src = oad::embed_url("https://docs.example.com", &page_id, &oad::EmbedOption
 ```
 
 `sign_jwt` 只做 HS256，claims 是 `sub`、`name`、`email`、`workspaces`、`iat`、`exp`、`iss`、`aud`；要 RS256 / ES256 用自己的 JWT 库签同样的 claims。
-宿主的完整例子（axum 签 JWT、iframe、快过期时换 token）见 [examples/embed_host.rs](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/rust/open-agent-docs/examples/embed_host.rs)。
+宿主的完整例子（axum 签 JWT、iframe、快过期时换 token）见 [examples/embed_host.rs](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/rust/open-agent-artifacts/examples/embed_host.rs)。
 
 ## 本地启动（feature `launcher`）
 
 ```toml
-open-agent-docs = { version = "0.3", features = ["launcher"] }
+open-agent-artifacts = { version = "0.5", features = ["launcher"] }
 ```
 
 ```rust
@@ -278,17 +278,17 @@ let admin = server.client_builder().header_secret("dev").build()?;
 server.shutdown().await?;   // SIGTERM，等页面存好；drop 也会尽力关
 ```
 
-`set("rate_limit", "0")` 这样的任意一项转成环境变量 `OAD_RATE_LIMIT`。二进制按顺序找：`.binary(path)` → `OAD_BINARY` →
-缓存（`<用户缓存目录>/open-agent-docs/v<版本>/`）→ 从 GitHub 发布页下载并用 `SHA256SUMS` 校验。支持 macOS 11+、Linux（x86_64、aarch64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+），
-更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/quickstart.md#系统要求)。
+`set("rate_limit", "0")` 这样的任意一项转成环境变量 `OAA_RATE_LIMIT`。二进制按顺序找：`.binary(path)` → `OAA_BINARY` →
+缓存（`<用户缓存目录>/open-agent-artifacts/v<版本>/`）→ 从 GitHub 发布页下载并用 `SHA256SUMS` 校验。支持 macOS 11+、Linux（x86_64、aarch64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+），
+更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)。
 
 ## 开发
 
 ```sh
 cd sdks/rust
-cargo run -p codegen            # 从 docs/openapi.json + sdks/operations.json 重新生成 open-agent-docs/src/generated/
+cargo run -p codegen            # 从 docs/openapi.json + sdks/operations.json 重新生成 open-agent-artifacts/src/generated/
 cargo test                      # 单元测试；codegen 的测试检查生成结果是最新的
-OAD_BINARY=../../target/debug/open-agent-docs cargo test --all-features --test conformance   # 统一场景 S1–S19
+OAA_BINARY=../../target/debug/open-agent-artifacts cargo test --all-features --test conformance   # 统一场景 S1–S19
 cargo clippy --all-features --all-targets -- -D warnings
 ```
 

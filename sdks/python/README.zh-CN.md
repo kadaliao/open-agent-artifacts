@@ -1,27 +1,27 @@
-# open-agent-docs（Python SDK）
+[English](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/python/README.md) | 简体中文
 
-[English](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/python/README.md) | 简体中文
+# open-agent-artifacts（Python SDK）
 
-[Open Agent Docs](https://github.com/kadaliao/open-agent-docs) 的 Python 客户端：同步、异步两套一样的方法，模型是 pydantic v2，
+[Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts) 的 Python 客户端：同步、异步两套一样的方法，模型是 pydantic v2，
 带事件流、webhook 验签、签 JWT、嵌入地址和本地起服务器。依赖只有 `httpx` 和 `pydantic`，Python 3.9 起。
 
 ## 安装
 
 ```sh
-pip install open-agent-docs
-pip install "open-agent-docs[server]"    # 再加上进程内的服务器（oad.start() 就不用下载二进制了）
+pip install open-agent-artifacts
+pip install "open-agent-artifacts[server]"    # 再加上进程内的服务器（oad.start() 就不用下载二进制了）
 ```
 
 ## 建客户端
 
 ```python
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 client = oad.Client(base_url="https://docs.example.com", token="oad_…")
-client = oad.Client()            # 读环境变量 OAD_BASE_URL（默认 http://127.0.0.1:8848）、OAD_TOKEN
+client = oad.Client()            # 读环境变量 OAA_BASE_URL（默认 http://127.0.0.1:8848）、OAA_TOKEN
 ```
 
-`token` 可以是 Agent 的 token（`oad_…`）、登录后的会话令牌，或者 `OAD_AUTH=jwt` 时宿主签的 JWT。其它参数：
+`token` 可以是 Agent 的 token（`oad_…`）、登录后的会话令牌，或者 `OAA_AUTH=jwt` 时宿主签的 JWT。其它参数：
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ client = oad.Client()            # 读环境变量 OAD_BASE_URL（默认 http://
 | `jwt_issuer`、`jwt_audience`、`jwt_ttl` | 无、无、3600 | `with_user` 签 JWT 时写进去 |
 | `http_client` | 无 | 自己的 `httpx.Client`（代理、证书之类） |
 
-方法名和接口一一对应（点路径见 [sdks/operations.json](https://github.com/kadaliao/open-agent-docs/blob/main/sdks/operations.json)）：`client.pages.versions.list(...)`、`client.me.get()`、`client.search(ws, q=...)`……
+方法名和接口一一对应（点路径见 [sdks/operations.json](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/operations.json)）：`client.pages.versions.list(...)`、`client.me.get()`、`client.search(ws, q=...)`……
 路径参数按顺序是位置参数，别的都是关键字参数。
 
 ## 建页面、写 Markdown
@@ -120,7 +120,7 @@ art = oad.publish_dir(client, "dist", artifact_id=art.id, base_version=art.live_
 
 ## 替用户调（宿主后端）
 
-宿主自己做登录，后端以当前用户的身份调 Open Agent Docs。服务器配 `OAD_AUTH=header` + `OAD_HEADER_SECRET`，或者 `OAD_AUTH=jwt` + `OAD_JWT_SECRET`：
+宿主自己做登录，后端以当前用户的身份调 Open Agent Artifacts。服务器配 `OAA_AUTH=header` + `OAA_HEADER_SECRET`，或者 `OAA_AUTH=jwt` + `OAA_JWT_SECRET`：
 
 ```python
 admin = oad.Client(base_url=..., header_secret=SECRET)    # 或 jwt_secret=SECRET
@@ -135,7 +135,7 @@ FastAPI 里：
 
 ```python
 from fastapi import Depends, FastAPI, Request
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 app = FastAPI()
 docs = oad.AsyncClient(base_url="http://127.0.0.1:8848", header_secret=SECRET)   # 全局一个
@@ -150,7 +150,7 @@ async def create_note(title: str, text: str, d: oad.AsyncClient = Depends(docs_f
     return {"id": page.id}
 ```
 
-完整的例子（进程内起服务器、两个用户）：[examples/python-inprocess](https://github.com/kadaliao/open-agent-docs/tree/main/examples/python-inprocess)。
+完整的例子（进程内起服务器、两个用户）：[examples/python-inprocess](https://github.com/kadaliao/open-agent-artifacts/tree/main/examples/python-inprocess)。
 
 ## 嵌入：签 JWT、iframe 地址
 
@@ -238,10 +238,10 @@ with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server
 # 退出 with 时关掉（页面都存好再返回）；或者 server = oad.start(...); ...; server.close()
 ```
 
-- 关键字参数转成环境变量：`data_dir` → `OAD_DATA_DIR`、`auth` → `OAD_AUTH`……（和命令行一样，见 docs/zh/configuration.md）；不给 `port` 挑一个空端口。
-- 装了 `open-agent-docs[server]` 就在进程里跑（Rust，自己的线程，不占 GIL）。
-- 没装就跑二进制：`binary=` → 环境变量 `OAD_BINARY` → 缓存（`~/Library/Caches/open-agent-docs/v<版本>/`、`~/.cache/open-agent-docs/v<版本>/`）→
-  从 GitHub 发布页下载（用同一个 release 的 `SHA256SUMS` 校验）。支持 macOS 11+（arm64、x86_64）和 Linux（x86_64、aarch64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+），更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-docs/blob/main/docs/zh/quickstart.md#系统要求)。`[server]` 的进程内服务器要求一样；更老的 Linux 上 pip 找不到能装的包。
+- 关键字参数转成环境变量：`data_dir` → `OAA_DATA_DIR`、`auth` → `OAA_AUTH`……（和命令行一样，见 docs/zh/configuration.md）；不给 `port` 挑一个空端口。
+- 装了 `open-agent-artifacts[server]` 就在进程里跑（Rust，自己的线程，不占 GIL）。
+- 没装就跑二进制：`binary=` → 环境变量 `OAA_BINARY` → 缓存（`~/Library/Caches/open-agent-artifacts/v<版本>/`、`~/.cache/open-agent-artifacts/v<版本>/`）→
+  从 GitHub 发布页下载（用同一个 release 的 `SHA256SUMS` 校验）。支持 macOS 11+（arm64、x86_64）和 Linux（x86_64、aarch64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+），更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)。`[server]` 的进程内服务器要求一样；更老的 Linux 上 pip 找不到能装的包。
 
 ## 错误
 
@@ -278,10 +278,10 @@ except oad.APIConnectionError:               # 连不上（oad.APITimeoutError �
 ```sh
 cd sdks/python
 uv venv .venv && uv pip install --python .venv/bin/python -e . pytest pytest-asyncio pyright
-python codegen/generate.py            # 改了 docs/openapi.json 或 sdks/operations.json 后重新生成（src/open_agent_docs/_generated/）
+python codegen/generate.py            # 改了 docs/openapi.json 或 sdks/operations.json 后重新生成（src/open_agent_artifacts/_generated/）
 python codegen/generate.py --check    # 生成的是不是最新的（tests/test_codegen.py 也会查）
-.venv/bin/python -m pytest            # 单元测试；设了 OAD_BINARY 还跑场景测试（tests/conformance，S1–S19）
+.venv/bin/python -m pytest            # 单元测试；设了 OAA_BINARY 还跑场景测试（tests/conformance，S1–S19）
 .venv/bin/pyright                     # 类型检查（strict）
 ```
 
-模型和资源类是生成的（别手改），手写的运行时在 `src/open_agent_docs/_*.py`。
+模型和资源类是生成的（别手改），手写的运行时在 `src/open_agent_artifacts/_*.py`。
