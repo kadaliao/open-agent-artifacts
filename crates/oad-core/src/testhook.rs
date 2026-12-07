@@ -13,6 +13,8 @@ pub mod at {
     pub const RESTORE_WRITE: &str = "restore.write";
     /// 改访问设置：检查完权限和“会不会把自己锁在外面”，写库之前。
     pub const ACCESS_WRITE: &str = "access.write";
+    /// 彻底删除：库里删完了，从文件存储里删没人用的内容之前（M5 安全修复第三轮：这时已经放开了树锁）。
+    pub const BLOB_DELETE: &str = "purge.blobs";
 }
 
 #[derive(Default)]

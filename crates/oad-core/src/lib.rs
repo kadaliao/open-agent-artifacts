@@ -207,9 +207,9 @@ pub struct Core {
     pub oidc: oidc::OidcSlot,
     /// 按工作区的树锁（M5 安全修复第二轮），见 [`Core::tree_lock`]。
     tree_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// 测试钩子（平时不挂），见 [`testhook`]。
+    /// 测试钩子（平时不挂），见 [`testhook`]。后台任务（彻底删除后删文件存储里的内容）也用，所以是 Arc。
     #[doc(hidden)]
-    pub pauses: testhook::Pauses,
+    pub pauses: Arc<testhook::Pauses>,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。

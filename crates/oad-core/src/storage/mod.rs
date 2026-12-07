@@ -169,6 +169,9 @@ pub trait Storage: Send + Sync + 'static {
     /// 记下一份内容（已有就不动）。
     async fn put_blob(&self, b: BlobInfo) -> Result<()>;
     async fn blob(&self, hash: &str) -> Result<Option<BlobInfo>>;
+    /// 这份内容没人用了：`blobs` 表里没有它（彻底删除、卸载类型时删掉了，之后没人再记进来），文件、转存图片、
+    /// 作品版本、类型也都不引用它。从文件存储里删之前再查一次用（M5 安全修复第三轮）。
+    async fn blob_unused(&self, hash: &str) -> Result<bool>;
     async fn create_file(&self, f: FileRow) -> Result<()>;
     async fn file(&self, id: &str) -> Result<Option<FileRow>>;
     /// 归属 home 的、内容和名字都一样的文件（复制时先找有没有现成的，最早的那个）。

@@ -1,8 +1,9 @@
 //! 回收站：列出单独删的页面、库、行；放回来（连同一起删的子页面）；彻底删（正文、版本、评论、行、索引、没人用的上传文件）；
 //! 后台每天清掉放了 30 天以上的。
 use crate::events::{Event, EventKind};
-use crate::media::THUMB_WIDTHS;
+use crate::media::Media;
 use crate::model::*;
+use crate::testhook::Pauses;
 use crate::{Core, Error, Result};
 use serde::Serialize;
 use std::sync::Arc;
@@ -10,6 +11,16 @@ use std::time::Duration;
 
 /// 回收站里放多久（天）。
 pub const TRASH_DAYS: i64 = 30;
+
+/// 彻底删除以后，从文件存储里删没人用的内容（连同缩略图）。不拿树锁（M5 安全修复第三轮）：
+/// 每份删之前拿着它的锁再查一次，又有人用了（重新上传了同样的内容、复制的文件共用它）就留着。
+async fn reap_blobs(media: Arc<Media>, pauses: Arc<Pauses>, hashes: Vec<String>) {
+    if hashes.is_empty() {
+        return;
+    }
+    pauses.at(crate::testhook::at::BLOB_DELETE).await;
+    media.delete_unused(&hashes, true).await;
+}
 
 #[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct TrashItem {
@@ -156,7 +167,7 @@ impl Core {
     /// 彻底删。不能编辑的子树不删（M5 安全修复；第二轮从“看不到”改成“不能编辑”）：拆出来，在回收站里单独成一项
     /// （还在回收站里的），或者挪到最外层（没删的）。
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
-        let _tree = self.tree_lock_for(id).await?;
+        let tree = self.tree_lock_for(id).await?;
         let p = self.trashed(id, who).await?;
         // 行下面也可以有页面（第二轮）：彻底删一行也要保护
         let tops = self.protected_tops(&p, who).await?;
@@ -170,9 +181,9 @@ impl Core {
                         .await
                         .map_err(crate::conceal)?;
                 } else {
+                    // 它有自己的设置（同删除），挪到最外层访问不变
                     let moved = self
-                        .storage
-                        .move_page(&h.id, None, Placement::Last)
+                        .move_keeping_access(&h, None, Some(who), "purge")
                         .await
                         .map_err(crate::conceal)?;
                     self.events.page(EventKind::Moved, moved);
@@ -182,13 +193,19 @@ impl Core {
             // 访问不变：只换代，不发 resync（同删除，第二轮）
             self.access.bump(&p.workspace_id, false);
         }
-        self.purge(&p, Some(who)).await?;
+        let blobs = self.purge(&p, Some(who)).await?;
         if p.kind != "row" {
             self.audit(
                 crate::audit::Entry::new(&p.workspace_id, "page.purged")
                     .by(who)
                     .page(&p),
             );
+        }
+        // 库里删完、打开着的关掉了：放开树锁，文件存储里的内容在后台删（M5 安全修复第三轮）。
+        // 以前持着树锁删（每份 7 次请求，作品可能有上万份），整个工作区的建、移、删、改访问设置都要等
+        drop(tree);
+        if !blobs.is_empty() {
+            tokio::spawn(reap_blobs(self.media.clone(), self.pauses.clone(), blobs));
         }
         Ok(())
     }
@@ -233,7 +250,8 @@ impl Core {
         Ok(())
     }
 
-    async fn purge(&self, p: &Page, who: Option<&Principal>) -> Result<()> {
+    /// 彻底删的库里那部分（持树锁时调）。返回要从文件存储里删的内容：调用方放开树锁以后再删（[`reap_blobs`]）。
+    async fn purge(&self, p: &Page, who: Option<&Principal>) -> Result<Vec<String>> {
         self.rescue_live(p, who).await?;
         // 打开着的（它自己、子树里的页面和行）先关掉，没存的不要了，再删库里的行（M5 安全修复第 7 项）。
         // 以前只先关它自己，删完再关子页：关的时候存盘（增量、版本、压缩）写进已经删掉的页面，外键报错，
@@ -253,41 +271,42 @@ impl Core {
         if p.kind == "database" {
             self.search.touch_db(&p.id);
         }
-        for h in blobs {
-            let _ = self.media.blobs.delete(&h).await;
-            for w in THUMB_WIDTHS {
-                let _ = self.media.blobs.delete(&format!("{h}.w{w}.webp")).await;
-            }
-        }
         self.events.emit(Event {
             workspace_id: p.workspace_id.clone(),
             name: "page.purged",
             data: serde_json::json!({ "id": p.id }),
             to: crate::events::Audience::Node(p.id.clone()),
         });
-        Ok(())
+        Ok(blobs)
     }
 
-    /// 清掉回收站里放了 days 天以上的，返回清了几个。
+    /// 清掉回收站里放了 days 天以上的，返回清了几个。每一项拿一次树锁，文件存储里的内容放开锁以后再删（第三轮）。
     pub async fn purge_expired(&self, days: i64) -> Result<usize> {
         let before = crate::ids::now_ms() - days * 24 * 3600 * 1000;
         let ids = self.storage.trash_before(before).await?;
         let mut n = 0;
         for id in ids {
-            let _tree = self.tree_lock_for(&id).await?;
-            if let Some(p) = self.storage.page(&id).await?
-                && p.deleted_at.is_some()
-            {
-                self.purge(&p, None).await?;
-                if p.kind != "row" {
-                    self.audit(
-                        crate::audit::Entry::new(&p.workspace_id, "page.purged")
-                            .page(&p)
-                            .detail(serde_json::json!({ "auto": true, "days": days })),
-                    );
-                }
-                n += 1;
+            let tree = self.tree_lock_for(&id).await?;
+            let Some(p) = self
+                .storage
+                .page(&id)
+                .await?
+                .filter(|p| p.deleted_at.is_some())
+            else {
+                continue;
+            };
+            let blobs = self.purge(&p, None).await?;
+            if p.kind != "row" {
+                self.audit(
+                    crate::audit::Entry::new(&p.workspace_id, "page.purged")
+                        .page(&p)
+                        .detail(serde_json::json!({ "auto": true, "days": days })),
+                );
             }
+            n += 1;
+            drop(tree);
+            // 本来就在后台：一项一项删，不另起任务
+            reap_blobs(self.media.clone(), self.pauses.clone(), blobs).await;
         }
         Ok(n)
     }

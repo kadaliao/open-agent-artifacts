@@ -3129,3 +3129,71 @@ async fn deleting_row_moves_protected_pages_beside_database() {
     assert_ne!(x2["orphan"], true);
     s.stop().await;
 }
+// ---- 第三轮 4. 彻底删除时放开树锁再删文件存储里的内容 ----
+
+/// 第三轮第 4 项：彻底删除时从文件存储里删内容（每份 7 次请求：原文件和 6 个缩略图）以前持着树锁做，
+/// 内容多时整个工作区的建、移、删、改访问设置都要等。现在库里删完、关掉打开着的页面就放开树锁，内容在后台删。
+/// 后台删每一份之前再查一次：这时又有人传了同样的内容（共用同一份），就不删。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_deletes_blobs_outside_tree_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice"]).await;
+    let a = new_page(&s, &c, "alice", None, "要彻底删的").await;
+    let kept = b"third round: uploaded again while purging".to_vec();
+    let gone = b"third round: nobody uses this any more".to_vec();
+    let (fk, uk) = upload_ok(&s, &c, "alice", Some(&a), "kept.txt", kept.clone()).await;
+    let (fg, ug) = upload_ok(&s, &c, "alice", Some(&a), "gone.txt", gone.clone()).await;
+    put_md(&s, &c, "alice", &a, &format!("[k]({uk}) [g]({ug})\n")).await;
+    eventually("索引记下引用", async || {
+        let st = &s.core.storage;
+        st.page_uses_file(&a, &fk).await.unwrap() && st.page_uses_file(&a, &fg).await.unwrap()
+    })
+    .await;
+    let hash = async |f: &str| s.core.storage.file(f).await.unwrap().unwrap().blob.hash;
+    let (hk, hg) = (hash(&fk).await, hash(&fg).await);
+    let has = async |h: &str| s.core.media.blobs.get(h).await.unwrap().is_some();
+    assert!(has(&hk).await && has(&hg).await);
+    let (st, _) = json(as_user(c.delete(s.api(&format!("/pages/{a}"))), "alice")).await;
+    assert_eq!(st, 200);
+    let pause = s.core.pauses.arm(oad_core::testhook::at::BLOB_DELETE);
+    let purge = {
+        let r = as_user(c.delete(s.api(&format!("/trash/{a}"))), "alice");
+        tokio::spawn(send(r))
+    };
+    tokio::time::timeout(Duration::from_secs(5), pause.reached())
+        .await
+        .expect("走到删内容那一步");
+    // 停在删内容之前：建页面不用等（以前这时还拿着树锁）
+    let (st, v) = tokio::time::timeout(
+        Duration::from_secs(2),
+        json(
+            as_user(
+                c.post(s.api(&format!("/workspaces/{}/pages", s.ws_id()))),
+                "alice",
+            )
+            .json(&json!({ "title": "删内容的时候建的" })),
+        ),
+    )
+    .await
+    .expect("删内容的时候树锁已经放开了");
+    assert_eq!(st, 201, "{v}");
+    // 彻底删的请求已经回来了（内容在后台删）
+    let (st, body) = tokio::time::timeout(Duration::from_secs(2), purge)
+        .await
+        .expect("彻底删的请求不等删完内容")
+        .unwrap();
+    assert_eq!(st, 204, "{body}");
+    // 这时又传了一份同样的内容：共用同一份
+    let (f2, _) = upload_ok(&s, &c, "alice", None, "again.txt", kept.clone()).await;
+    assert_eq!(hash(&f2).await, hk);
+    pause.release();
+    eventually("没人用的内容删掉", async || !has(&hg).await).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(has(&hk).await, "又有人用的内容不删");
+    let (st, body) = get(&c, Some("alice"), &s.api(&format!("/files/{f2}"))).await;
+    assert_eq!(st, 200);
+    assert_eq!(body, kept);
+    s.stop().await;
+}

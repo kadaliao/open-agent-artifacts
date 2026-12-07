@@ -2439,6 +2439,19 @@ impl<E: Engine> Storage for SqlStore<E> {
         .await
     }
 
+    async fn blob_unused(&self, hash: &str) -> Result<bool> {
+        let h = hash.to_string();
+        self.read(move |c| {
+            let listed: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM blobs WHERE hash = ?1)",
+                params![&h],
+                |r| r.get(0),
+            )?;
+            Ok(!listed && !blob_in_use(c, &h)?)
+        })
+        .await
+    }
+
     async fn create_file(&self, f: FileRow) -> Result<()> {
         self.write(move |c| {
             c.execute(
