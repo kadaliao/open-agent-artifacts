@@ -1263,3 +1263,230 @@ async fn undo_and_history_respect_hidden_relations() {
     assert_eq!(st, 200, "{v}");
     s.stop().await;
 }
+
+/// 请求限流：认不出的 token / cookie 不能当桶键（换着随便写就能绕过）；认得出的照旧单独算。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rate_limit_keys_only_verified_callers() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start_with(
+        dir.path(),
+        AuthConfig::Header {
+            secret: SECRET.into(),
+        },
+        fast_hub(),
+        oad_server::ServerConfig {
+            rate_limit: 5,
+            ..Default::default()
+        },
+    )
+    .await;
+    let c = http();
+    // 先建一个 agent（拿到真的 token）；用掉的这几次也算在本机 IP 上
+    let (st, _) = json(as_user(c.get(s.api("/me")), "alice")).await;
+    assert_eq!(st, 200);
+    let (st, a) = json(
+        as_user(
+            c.post(s.api(&format!("/workspaces/{}/agents", s.ws_id()))),
+            "alice",
+        )
+        .json(&json!({ "name": "限流", "scope": "read" })),
+    )
+    .await;
+    assert_eq!(st, 201, "{a}");
+    let token = a["token"].as_str().unwrap().to_string();
+    let mut last = 0;
+    for i in 0..8 {
+        let r = c
+            .get(s.api("/auth/config"))
+            .header("authorization", format!("Bearer fake-{i}"))
+            .header("cookie", format!("oad_session=fake-{i}"))
+            .send()
+            .await
+            .unwrap();
+        last = r.status().as_u16();
+    }
+    assert_eq!(last, 429, "伪造的 token 每次都换，也按 IP 算");
+    let (st, _) = json(c.get(s.api("/me")).bearer_auth(&token)).await;
+    assert_eq!(st, 200, "认得出的 token 单独一个桶");
+    s.stop().await;
+}
+
+/// 登录限流：一个 IP 换着邮箱试密码，也有上限。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn login_limit_per_ip_across_emails() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start_with(
+        dir.path(),
+        AuthConfig::Local,
+        fast_hub(),
+        oad_server::ServerConfig {
+            login_max_failures: 3,
+            login_ip_max_failures: 5,
+            ..Default::default()
+        },
+    )
+    .await;
+    s.core
+        .ensure_admin("admin@example.com", "admin-password")
+        .await
+        .unwrap();
+    let c = http();
+    let mut codes = Vec::new();
+    for i in 0..7 {
+        let (st, _) =
+            json(c.post(s.api("/auth/login")).json(
+                &json!({ "email": format!("u{i}@example.com"), "password": "wrong-password" }),
+            ))
+            .await;
+        codes.push(st);
+    }
+    assert_eq!(codes[..5], [401; 5], "{codes:?}");
+    assert_eq!(codes[5..], [429; 2], "{codes:?}");
+    // 对的密码也先被挡住（不再验密码）
+    let (st, _) = json(
+        c.post(s.api("/auth/login"))
+            .json(&json!({ "email": "admin@example.com", "password": "admin-password" })),
+    )
+    .await;
+    assert_eq!(st, 429);
+    s.stop().await;
+}
+
+/// 对外地址（导出时拼绝对地址）：对端不是信得过的代理时不信 `X-Forwarded-Host` / `X-Forwarded-Proto`。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn public_base_ignores_untrusted_forwarded_headers() {
+    for trusted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = oad_server::ServerConfig::default();
+        if trusted {
+            cfg.trusted_proxies =
+                oad_server::client_ip::TrustedProxies::parse("127.0.0.1").unwrap();
+        }
+        let s = Server::start_with(
+            dir.path(),
+            AuthConfig::Header {
+                secret: SECRET.into(),
+            },
+            fast_hub(),
+            cfg,
+        )
+        .await;
+        let c = http();
+        users(&s, &c, &["alice"]).await;
+        let p = new_page(&s, &c, "alice", None, "导出").await;
+        put_md(&s, &c, "alice", &p, "[本站](/p/abcdefabcdef)\n").await;
+        let r = as_user(
+            c.get(s.api(&format!("/pages/{p}/export?format=md"))),
+            "alice",
+        )
+        .header("x-forwarded-host", "evil.example")
+        .header("x-forwarded-proto", "https")
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        let md = r.text().await.unwrap();
+        if trusted {
+            assert!(md.contains("https://evil.example/p/abcdefabcdef"), "{md}");
+        } else {
+            assert!(!md.contains("evil.example"), "{md}");
+            assert!(
+                md.contains(&format!("http://{}/p/abcdefabcdef", s.addr)),
+                "{md}"
+            );
+        }
+        s.stop().await;
+    }
+}
+
+/// 作品内容票据：权限收回以后，已经签发的票据马上打不开内容（不用等 12 小时）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn content_ticket_rechecks_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice", "bob"]).await;
+    let (st, a) = json(
+        as_user(
+            c.post(s.api(&format!("/workspaces/{}/artifacts", s.ws_id()))),
+            "alice",
+        )
+        .json(&json!({ "files": [{ "path": "index.html",
+            "content": "<!DOCTYPE html><html><head><title>t</title></head><body>秘密作品</body></html>" }] })),
+    )
+    .await;
+    assert_eq!(st, 201, "{a}");
+    let id = a["id"].as_str().unwrap().to_string();
+    let (st, t) = json(as_user(
+        c.get(s.api(&format!("/artifacts/{id}/ticket"))),
+        "bob",
+    ))
+    .await;
+    assert_eq!(st, 200, "{t}");
+    let url = t["url"].as_str().unwrap().to_string();
+    let (st, body) = get(&c, None, &url).await;
+    assert_eq!(st, 200);
+    assert!(String::from_utf8_lossy(&body).contains("秘密作品"));
+    let (st, _) = put_access(
+        &s,
+        &c,
+        "alice",
+        &id,
+        json!({ "inherit": false, "general": "none" }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let (st, body) = get(&c, None, &url).await;
+    assert_ne!(st, 200, "权限收回以后还打得开");
+    assert!(!String::from_utf8_lossy(&body).contains("秘密作品"));
+    s.stop().await;
+}
+
+// ---- 7. 彻底删除时有子页正被打开着 ----
+
+/// 彻底删一个上级，子页正打开着（同步中心里有它）：`DELETE /trash/{id}` 以前一直不返回。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_with_open_child_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = header_server(dir.path()).await;
+    let c = http();
+    users(&s, &c, &["alice"]).await;
+    let p = new_page(&s, &c, "alice", None, "上级").await;
+    let child = new_page(&s, &c, "alice", Some(&p), "子页").await;
+    let grand = new_page(&s, &c, "alice", Some(&child), "孙页").await;
+    put_md(&s, &c, "alice", &p, "上级的内容\n").await;
+    put_md(&s, &c, "alice", &child, "内容\n").await;
+    put_md(&s, &c, "alice", &grand, "孙页的内容\n").await;
+    // 子页还有没存的改动（存盘窗口里）
+    let r = as_user(c.post(s.api(&format!("/pages/{child}/blocks"))), "alice")
+        .json(&json!({ "markdown": "刚写的" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+    let (st, _) = json(as_user(c.delete(s.api(&format!("/pages/{p}"))), "alice")).await;
+    assert_eq!(st, 200);
+    let r = tokio::time::timeout(
+        Duration::from_secs(10),
+        as_user(c.delete(s.api(&format!("/trash/{p}"))), "alice").send(),
+    )
+    .await
+    .expect("彻底删 10 秒内要返回")
+    .unwrap();
+    assert_eq!(r.status().as_u16(), 204);
+    for id in [&p, &child, &grand] {
+        assert!(
+            s.core.storage.page(id).await.unwrap().is_none(),
+            "{id} 还在"
+        );
+    }
+    // 别的请求照常
+    let (st, _) = json(as_user(
+        c.get(s.api(&format!("/workspaces/{}/pages", s.ws_id()))),
+        "alice",
+    ))
+    .await;
+    assert_eq!(st, 200);
+    // 关机也不会卡住（stop 里 5 秒超时）
+    s.stop().await;
+}

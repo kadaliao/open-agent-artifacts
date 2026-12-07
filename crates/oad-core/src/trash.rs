@@ -179,13 +179,18 @@ impl Core {
     }
 
     async fn purge(&self, p: &Page) -> Result<()> {
-        // 打开着的先关掉（不然它还会往库里存）
-        let (ids, blobs) = {
-            self.hub.unload(&p.id).await;
-            self.storage.purge_page(&p.id).await?
-        };
+        // 打开着的（它自己、子树里的页面和行）先关掉，没存的不要了，再删库里的行（M5 安全修复第 7 项）。
+        // 以前只先关它自己，删完再关子页：关的时候存盘（增量、版本、压缩）写进已经删掉的页面，外键报错，
+        // 存盘按存储错误无限重试，关子页一直不返回，DELETE /trash/{id} 也就一直不返回（关机也卡住）
+        for id in self.hub.loaded_ids() {
+            if id == p.id || self.storage.ancestors(&id).await?.contains(&p.id) {
+                self.hub.discard(&id).await;
+            }
+        }
+        let (ids, blobs) = self.storage.purge_page(&p.id).await?;
         for id in &ids {
-            self.hub.unload(id).await;
+            // 关掉以后、删之前又被打开了的（删了以后存盘发现页面不在了就放弃，不会卡住）
+            self.hub.discard(id).await;
             self.search.touch_page(id);
             self.dbcache.forget(id);
         }
