@@ -23,6 +23,9 @@ use tokio::sync::watch;
 /// 往上找访问根最多走几层（树不会有环，这是保险）。
 const MAX_DEPTH: usize = 256;
 
+/// 升级时回填文件归属做过没有（设置键，见 [`Core::upgrade_file_access`]）。
+pub const FILE_HOME_KEY: &str = "access:file_home";
+
 /// 节点角色。
 #[derive(
     Serialize,
@@ -793,7 +796,24 @@ impl Core {
 
     /// 在 parent 下建节点（None = 顶层）：顶层看工作区角色（要能写），parent 下要 parent 的 editor。
     /// 看不到的上级和不存在的一样报（“父页面 … 不存在”）。
+    ///
+    /// 检查前先拿工作区的树锁（M5 安全修复第二轮），返回锁：调用方拿着它写库，检查和写入之间树不会变。
+    /// 只想先查一遍、写之前再查的调用方直接 `drop` 掉。
     pub(crate) async fn check_place(
+        &self,
+        ws: &str,
+        who: &Principal,
+        parent: Option<&str>,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        // 不是成员：和以前一样 403（先查，不给随便写的工作区编号建锁）
+        self.role(ws, who).await?;
+        let tree = self.tree_lock(ws).await;
+        self.check_place_in(ws, who, parent).await?;
+        Ok(tree)
+    }
+
+    /// 同上，调用方已经拿着树锁。
+    pub(crate) async fn check_place_in(
         &self,
         ws: &str,
         who: &Principal,
@@ -968,6 +988,8 @@ impl Core {
         who: &Principal,
         input: AccessInput,
     ) -> Result<AccessView> {
+        // 检查和写入在树锁里（M5 安全修复第二轮）：检查完、写之前别人移进来的节点也按写入后的设置算
+        let _tree = self.tree_lock_for(id).await?;
         let (page, _) = self.node_for(id, who, NodeRole::Full).await?;
         if page.kind == "row" {
             return Err(Error::BadRequest(
@@ -1025,6 +1047,7 @@ impl Core {
             Some((g, grants)) => self.access_detail(Some((*g, grants))).await,
             None => self.access_detail(None).await,
         };
+        self.pauses.at(crate::testhook::at::ACCESS_WRITE).await;
         self.storage.set_node_access(id, set, &who.user_id).await?;
         self.access.bump(&ws, true);
         // 审计：变更前后的设置（HTTP 和 MCP 都走这里）；没变不记
@@ -1245,14 +1268,16 @@ impl Core {
         Ok(())
     }
 
-    /// 节点子树里调用者看不到的、最上面的那些（不含节点自己，不含行）：删除、彻底删除不碰它们（M5 安全修复）。
-    pub(crate) async fn hidden_tops(&self, page: &Page, who: &Principal) -> Result<Vec<Page>> {
+    /// 节点子树里调用者不能编辑的、最上面的那些（不含节点自己，不含行）：删除、彻底删除不碰它们。
+    /// M5 安全修复保护的是“看不到的”，第二轮改成“不能编辑的”：只能看的子页、只读的库（连同它的行）也不能被上级的编辑者删掉。
+    /// 这样的节点一定有自己的设置（上级能编辑、它不能，访问根就不是同一个），挪到别处谁能看到、谁能改都不变。
+    pub(crate) async fn protected_tops(&self, page: &Page, who: &Principal) -> Result<Vec<Page>> {
         let ix = self.access_index(&page.workspace_id).await?;
         if !ix.has_settings() {
             return Ok(Vec::new());
         }
         let filter = self.node_filter(&page.workspace_id, who).await?;
-        let mut hidden: HashSet<String> = HashSet::new();
+        let mut spared: HashSet<String> = HashSet::new();
         let mut tops = Vec::new();
         // 从浅到深：上级先算
         for n in self.storage.subtree(&page.id).await? {
@@ -1260,12 +1285,13 @@ impl Core {
                 continue;
             }
             ix.note(&n.id, n.parent_id.as_deref());
-            if n.parent_id.as_ref().is_some_and(|p| hidden.contains(p)) {
-                hidden.insert(n.id.clone());
+            if n.parent_id.as_ref().is_some_and(|p| spared.contains(p)) {
+                spared.insert(n.id.clone());
                 continue;
             }
-            if !filter.can_see(self, &n.id).await? {
-                hidden.insert(n.id.clone());
+            // 行没有自己的设置，跟着库：库能编辑，行就能编辑
+            if n.kind != "row" && !filter.role(self, &n.id).await?.can_edit() {
+                spared.insert(n.id.clone());
                 tops.push(n);
             }
         }
@@ -1352,6 +1378,35 @@ impl Core {
         Ok(false)
     }
 
+    /// 管理员把文件归到一个节点（M5 安全修复第二轮；命令行 `open-agent-docs file claim`）：升级以后回填不到归属的文件
+    /// 只有上传者和管理员能读，管理员确认它该属于哪一页以后用这个。节点要在、不在回收站里、和文件在同一个工作区；
+    /// 已经有归属的也改。不查调用者的权限：只给服务器的运维用（能打开数据目录或数据库的人）。
+    pub async fn set_file_home(&self, file_id: &str, node_id: &str) -> Result<FileRow> {
+        let f = self
+            .storage
+            .file(file_id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))?;
+        match self.storage.page(node_id).await? {
+            Some(p) if p.workspace_id != f.workspace_id => {
+                return Err(Error::BadRequest(format!(
+                    "节点 {node_id} 和文件不在同一个工作区"
+                )));
+            }
+            Some(p) if p.deleted_at.is_none() => {}
+            _ => {
+                return Err(Error::NotFound(format!(
+                    "节点 {node_id} 不存在（或者在回收站里）"
+                )));
+            }
+        }
+        self.storage.set_file_home(file_id, Some(node_id)).await?;
+        self.storage
+            .file(file_id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("文件 {file_id} 不存在")))
+    }
+
     /// 写内容时认领文件（M5 安全修复）：HTTP 或 MCP 往 node 里写了引用这些文件的内容，写的人是上传者（或者管理员）时，
     /// 还没有归属的就归到 node。已经有归属的不动；索引器不调这个（它不知道内容是谁写的）。
     pub(crate) async fn claim_files(
@@ -1369,12 +1424,32 @@ impl Core {
         self.storage.claim_files(ws, node, files, uploader).await
     }
 
+    /// 从 M5 之前的版本升级时的一次性步骤（Core 打开时做完再接请求，M5 安全修复第二轮）：
+    /// 1. 补记库里“文件”格子的引用（[`Core::backfill_row_file_refs`]）；
+    /// 2. 回填已有文件的归属（`Storage::backfill_file_homes`）。要用到第 1 步记下的引用，所以排在它后面；
+    ///    以前在迁移 013 里做，比第 1 步早，库格子里的附件回填不到归属。
+    ///
+    /// 回填规则：引用这个文件的节点里，取同时满足下面几条的、创建最早的那个；都不满足就留空（只有上传者和管理员能读）。
+    /// - 不在回收站里；
+    /// - 上传者建的，或者在它的编辑记录里出现过（正文的作者，含行详情里的正文；正文的版本历史；作品的版本）；
+    /// - 是库的行时，也认上传者写过的格子（库历史里他写的、新值里有这个文件）。
+    ///
+    /// 别人往自己的页面里写进来的引用不算：升级前人人能读文件，谁都可能把别人的文件地址写进自己更早的页面。
+    /// 两步各用一个设置键记着做过没有（`access:row_file_refs`、`access:file_home`），做完才记，中途停了下次重做（都能重跑）。
+    pub(crate) async fn upgrade_file_access(&self) -> Result<()> {
+        self.backfill_row_file_refs().await?;
+        if let Some(n) = self.storage.backfill_file_homes(FILE_HOME_KEY).await?
+            && n > 0
+        {
+            tracing::info!("升级：按上传者建过、编辑过的节点回填了 {n} 个文件的归属");
+        }
+        Ok(())
+    }
+
     /// 以前库里“文件”格子用的上传文件没记 file_refs（只记了正文里的）：补记一次（行 → 文件），之后由搜索索引跟着记。
     pub(crate) async fn backfill_row_file_refs(&self) -> Result<()> {
-        // 第一次（这个库里还没记过这个键）才做：存下的是这一次的随机值，拿回来的是别的就是做过了
         const KEY: &str = "access:row_file_refs";
-        let mine = crate::ids::new_id();
-        if self.storage.setting_or_init(KEY, &mine).await? != mine {
+        if self.storage.setting(KEY).await?.is_some() {
             return Ok(());
         }
         for (db, _) in self.storage.db_seqs().await? {
@@ -1386,7 +1461,10 @@ impl Core {
                 }
             }
         }
-        Ok(())
+        // 做完才记（中途停了下次重做；补记是 INSERT OR IGNORE，能重跑）
+        self.storage
+            .put_setting(KEY, Some(crate::ids::now_ms().to_string()))
+            .await
     }
 }
 

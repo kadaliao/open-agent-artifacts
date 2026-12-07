@@ -134,3 +134,7 @@ docker run --rm -v oad-data:/data -v "$PWD":/backup alpine \
 ## 升级
 
 换掉二进制（或镜像）重启，用 Docker Compose 的话是 `docker compose pull && docker compose up -d`。数据库结构的升级在启动时自动做；升级前先备份。
+
+从 M5 之前的版本升级时，第一次启动会给已有的上传文件定归属（规则见 [API 的“文件的读权限”](api.md)），回填不到的只有上传的人和管理员能读：
+`open-agent-docs file unowned` 列出它们和引用它们的节点，确认该归到哪一页以后用 `open-agent-docs file claim <文件编号> <节点编号>`。
+两个命令和服务器读同一个数据目录（`--data-dir` / `OAD_DATA_DIR`，或者 `OAD_DATABASE_URL`）。

@@ -26,6 +26,29 @@ enum Cmd {
     },
     /// 给 Claude Code 当 channel（stdio MCP）：有人在评论里叫这个 Agent 时，把通知推进正在跑的会话
     Channel(ChannelArgs),
+    /// 上传文件的归属：列出没有归属的文件、把文件归到一个节点（从 M5 之前的版本升级以后用）
+    File {
+        #[command(subcommand)]
+        cmd: FileCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum FileCmd {
+    /// 列出没有归属的文件（只有上传者和管理员能读）：编号、文件名、上传者、引用它的节点
+    Unowned {
+        #[arg(long, env = "OAD_DATA_DIR", default_value = "./data")]
+        data_dir: PathBuf,
+    },
+    /// 把文件归到一个节点（页面、库、行、作品）：之后能看到这个节点的人就能读这个文件
+    Claim {
+        /// 文件编号（地址 /api/v1/files/<编号>/<文件名> 里的那段）
+        file: String,
+        /// 节点编号（页面地址 /p/<编号> 里的那段）
+        node: String,
+        #[arg(long, env = "OAD_DATA_DIR", default_value = "./data")]
+        data_dir: PathBuf,
+    },
 }
 
 #[derive(Parser)]
@@ -217,6 +240,72 @@ async fn user_add(
     Ok(())
 }
 
+/// 打开数据目录（或 OAD_DATABASE_URL）里的库。Core 打开时会做完升级的一次性步骤（回填文件的归属）。
+async fn open_core(data_dir: &std::path::Path) -> Result<std::sync::Arc<Core>, String> {
+    let storage = oad_bin::open_storage(&Env::from_process(), data_dir, None).await?;
+    Core::open(storage, AuthConfig::Local, HubConfig::default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn file_cmd(cmd: FileCmd) -> Result<(), String> {
+    match cmd {
+        FileCmd::Unowned { data_dir } => {
+            let core = open_core(&data_dir).await?;
+            let files = core
+                .storage
+                .unowned_files()
+                .await
+                .map_err(|e| e.to_string())?;
+            if files.is_empty() {
+                println!("所有文件都有归属");
+                return Ok(());
+            }
+            println!("编号\t文件名\t上传者\t引用它的节点");
+            for (f, refs) in &files {
+                let by = match &f.created_by {
+                    Some(u) => match core.storage.user(u).await.map_err(|e| e.to_string())? {
+                        Some(x) => format!("{}（{u}）", x.name),
+                        None => u.clone(),
+                    },
+                    None => "-".into(),
+                };
+                let refs = if refs.is_empty() {
+                    "-".to_string()
+                } else {
+                    refs.join(",")
+                };
+                println!("{}\t{}\t{by}\t{refs}", f.id, f.name);
+            }
+            println!(
+                "共 {} 个。确认该属于哪一页以后：open-agent-docs file claim <文件编号> <节点编号>",
+                files.len()
+            );
+            core.shutdown().await;
+            Ok(())
+        }
+        FileCmd::Claim {
+            file,
+            node,
+            data_dir,
+        } => {
+            let core = open_core(&data_dir).await?;
+            let f = core
+                .set_file_home(file.trim(), node.trim())
+                .await
+                .map_err(|e| e.to_string())?;
+            println!(
+                "文件 {}（{}）归到了 {}：能看到这个节点的人就能读它",
+                f.id,
+                f.name,
+                f.home_id.unwrap_or_default()
+            );
+            core.shutdown().await;
+            Ok(())
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let started = Instant::now();
     let cli = Cli::parse();
@@ -255,6 +344,7 @@ fn main() -> ExitCode {
                 })
                 .await
             }
+            Cmd::File { cmd } => file_cmd(cmd).await,
         }
     });
     match r {

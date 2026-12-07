@@ -123,7 +123,8 @@ impl Core {
             views,
             lang,
         } = d;
-        self.check_place(workspace_id, who, parent_id.as_deref())
+        let _tree = self
+            .check_place(workspace_id, who, parent_id.as_deref())
             .await?;
         let schema = match schema {
             Some(s) => eng::check_schema(s, lang)?,

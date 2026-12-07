@@ -56,8 +56,8 @@ pub(crate) struct UploadForm {
     description = "上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。\
 大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。",
     params(("ws" = String, Path, description = "工作区"), ("X-Filename" = Option<String>, Header, description = "原始正文上传时的文件名（百分号编码），默认 file"),
-        ("page_id" = Option<String>, Query, description = "归属节点（页面、库、行、作品）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，\
-之后上传者经接口或 MCP 把它写进哪个节点就归到哪里")),
+        ("page_id" = Option<String>, Query, description = "归属节点（页面、库、行、作品），要能编辑它（只能看 403，看不到 404）：\
+能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里")),
     request_body(content((UploadForm = "multipart/form-data"), ("application/octet-stream"))),
     responses((status = 201, body = Uploaded), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody),
         (status = 404, body = ErrorBody), (status = 413, body = ErrorBody)))]
@@ -69,12 +69,13 @@ pub(crate) async fn upload(
     req: Request,
 ) -> ApiResult<Response> {
     s.core.require(&ws, &p, true).await?;
-    // 归属节点：要看得到、在这个工作区里（看不到的和不存在一样）
+    // 归属节点：要能编辑它（只能看 403，看不到的和不存在一样 404），在这个工作区里。M5 安全修复第二轮：以前只要能看，
+    // 只能看别人公开分享的页面的人也能把自己的文件挂到它下面，经那个分享链接匿名下载。和复制接口（copy_file）一样要 editor
     let home = match q.get("page_id").map(|x| x.trim()).filter(|x| !x.is_empty()) {
         Some(id) => {
             let (page, _) = s
                 .core
-                .node_for(id, &p, oad_core::access::NodeRole::Viewer)
+                .node_for(id, &p, oad_core::access::NodeRole::Editor)
                 .await?;
             if page.workspace_id != ws {
                 return Err(oad_core::Error::NotFound(format!("页面 {id} 不存在")).into());

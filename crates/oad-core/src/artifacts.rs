@@ -1562,8 +1562,11 @@ impl Core {
         who: &Principal,
         a: NewArtifact,
     ) -> Result<ArtifactView> {
-        self.check_place(workspace_id, who, a.parent_id.as_deref())
-            .await?;
+        // 先查一遍（存完文件、真建的时候在树锁里再查，见 create_from）
+        drop(
+            self.check_place(workspace_id, who, a.parent_id.as_deref())
+                .await?,
+        );
         let caps = match &a.capabilities {
             Some(c) => Some(normalize_capabilities(c)?),
             None => None,
@@ -1638,6 +1641,10 @@ impl Core {
         // 标题也写进正文文档（改名走同步中心，和别的页面一样）
         let doc = PageDoc::new(oad_doc::server_client_id());
         doc.set_title(&title);
+        // 真建之前在树锁里再查一遍上级（M5 安全修复第二轮）：前面存文件可能花了一阵
+        let tree = self
+            .check_place(workspace_id, who, m.parent_id.as_deref())
+            .await?;
         let (page, row, ver) = self
             .storage
             .create_artifact(
@@ -1663,6 +1670,7 @@ impl Core {
             )
             .await?;
         self.access.note_page(&page);
+        drop(tree);
         self.events.page(EventKind::Created, page.clone());
         self.after_publish(&page, &ver, who, refs).await;
         Ok(self.artifact_view(&page, &row, &ver).await)
@@ -1682,8 +1690,10 @@ impl Core {
         is_zip: bool,
         type_id: Option<&str>,
     ) -> Result<ArtifactView> {
-        self.check_place(workspace_id, who, parent_id.as_deref())
-            .await?;
+        drop(
+            self.check_place(workspace_id, who, parent_id.as_deref())
+                .await?,
+        );
         let pkg = self.type_for_new(workspace_id, type_id).await?;
         if let Some(p) = &pkg {
             self.check_caps_for(workspace_id, who, Some(p), &json!({}))

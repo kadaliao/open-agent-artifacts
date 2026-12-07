@@ -324,6 +324,8 @@ impl Core {
         who: &Principal,
     ) -> Result<()> {
         let mine = self.require_manager(workspace_id, who).await?;
+        // 角色变了节点上的角色跟着变：在树锁里做（M5 安全修复第二轮）
+        let _tree = self.tree_lock(workspace_id).await;
         let cur = self
             .storage
             .member_role(workspace_id, user_id)
@@ -370,6 +372,17 @@ impl Core {
         user_id: &str,
         who: &Principal,
     ) -> Result<()> {
+        // 移出成员会改有效访问（组员身份、直接给他的授权一起删）：在树锁里做（M5 安全修复第二轮）。
+        // 先确认他是成员，不给随便写的工作区编号建锁
+        if self
+            .storage
+            .member_role(workspace_id, user_id)
+            .await?
+            .is_none()
+        {
+            return Err(Error::NotFound("不是这个工作区的成员".into()));
+        }
+        let _tree = self.tree_lock(workspace_id).await;
         let cur = self
             .storage
             .member_role(workspace_id, user_id)

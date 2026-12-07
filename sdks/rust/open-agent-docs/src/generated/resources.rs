@@ -3598,7 +3598,7 @@ pub struct FilesUploadRequest {
 }
 
 impl FilesUploadRequest {
-    /// 归属节点（页面、库、行、作品）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里（查询参数 `page_id`）
+    /// 归属节点（页面、库、行、作品），要能编辑它（只能看 403，看不到 404）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里（查询参数 `page_id`）
     pub fn page_id(mut self, v: impl Into<String>) -> Self {
         self.page_id = Some(v.into());
         self

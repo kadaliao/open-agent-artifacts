@@ -1641,7 +1641,7 @@ func (r *FilesService) Sign(ctx context.Context, params FilesSignParams) (*Signe
 
 // FilesUploadParams 是 client.Files.Upload 的参数。都是可选的，可以传零值。
 type FilesUploadParams struct {
-	// PageID 归属节点（页面、库、行、作品）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里
+	// PageID 归属节点（页面、库、行、作品），要能编辑它（只能看 403，看不到 404）：能看到它的人能读这个文件。不给时只有上传者和管理员能读，之后上传者经接口或 MCP 把它写进哪个节点就归到哪里
 	// 查询参数 page_id，零值不发。
 	PageID string
 }

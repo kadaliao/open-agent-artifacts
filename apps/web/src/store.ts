@@ -6,6 +6,7 @@ import { EMBED_AUTH } from './token'
 import { artifactPage, importArtifact } from './artifact/api'
 import { importType, titleFromFile } from './artifact/util'
 import { t } from './strings'
+import { movedPage } from './access/model'
 
 /** 交给订阅的人的事件（评论栏、收件箱、数据库、作品页、文档的修订建议） */
 const BUS_EVENTS = ['comment.created', 'comment.updated', 'comment.deleted', 'thread.updated', 'notification', 'db.changed', 'db.schema', 'artifact.version', 'artifact.state', 'artifact.db', 'page.suggestions']
@@ -121,7 +122,11 @@ export class PageStore {
       if (data && typeof data === 'object') this.upsert(data as Page)
     }
     const handle = (type: string, data: unknown) => {
-      if (type === 'page.created' || type === 'page.updated' || type === 'page.moved') onPage(data)
+      if (type === 'page.moved' && data && typeof data === 'object') {
+        const m = movedPage(data as Page, (id) => this.pages.has(id))
+        this.upsert(m.page)
+        if (m.reload) this.load().catch(() => {})
+      } else if (type === 'page.created' || type === 'page.updated') onPage(data)
       else if (type === 'page.deleted') {
         if (data && typeof data === 'object') this.removeTree((data as Page).id)
         // 回收站页面听这个刷新

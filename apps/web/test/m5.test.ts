@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Page } from '../src/api'
 import { setLocale } from '../src/i18n'
-import { canSee, canWriteNode, cspProblem, grantKind, grantsInput, isRestricted, normalizeCspSource, sameGrant, splitShared, ssoErrorKey, ssoStartUrl, type AccessInfo, type VisibilityCtx } from '../src/access/model'
+import { canSee, canWriteNode, cspProblem, grantKind, grantsInput, isOrphan, isRestricted, movedPage, normalizeCspSource, sameGrant, splitShared, ssoErrorKey, ssoStartUrl, type AccessInfo, type VisibilityCtx } from '../src/access/model'
 import { actionLabel, AUDIT_ACTIONS, auditSummary, auditTime } from '../src/settings/audit-util'
 import { zh, en } from '../src/strings'
 
@@ -107,6 +107,22 @@ describe('节点角色和侧栏', () => {
     const { main, shared } = splitShared(roots)
     expect(main.map((n) => n.page.id)).toEqual(['a', 'c'])
     expect(shared.map((n) => n.page.id)).toEqual(['b'])
+  })
+  it('movedPage：page.moved 的 orphan 按本机列表算，新上级不在列表里就重新拉', () => {
+    const has = (id: string) => id === 'seen'
+    // 挪到最外层：原来是 orphan 的也不再是
+    let m = movedPage(page({ id: 'h', parent_id: null }), has)
+    expect(m.reload).toBe(false)
+    expect(isOrphan(m.page)).toBe(false)
+    expect('orphan' in m.page).toBe(true)
+    // 新上级在列表里
+    m = movedPage(page({ id: 'h', parent_id: 'seen' }), has)
+    expect(m.reload).toBe(false)
+    expect(isOrphan(m.page)).toBe(false)
+    // 新上级不在列表里（看不到，或者是库的一行）：本机算不准，重新拉
+    m = movedPage(page({ id: 'h', parent_id: 'hidden' }), has)
+    expect(m.reload).toBe(true)
+    expect(m.page.parent_id).toBe('hidden')
   })
 })
 

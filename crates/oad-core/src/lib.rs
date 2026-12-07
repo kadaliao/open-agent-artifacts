@@ -39,6 +39,8 @@ pub mod signed;
 pub mod ssrf;
 pub mod storage;
 pub mod suggestions;
+#[doc(hidden)]
+pub mod testhook;
 pub mod transfer;
 pub mod trash;
 pub mod tree;
@@ -65,6 +67,17 @@ use std::sync::{Arc, Mutex};
 pub const DEFAULT_WORKSPACE: &str = "默认工作区";
 
 /// 对作品做文档的操作。
+/// 对调用者不一定看得到的节点（删除、彻底删除时挪走、拆出来的子树）做的操作出错时，换成不带编号的说法
+/// （M5 安全修复第二轮：错误里不能出现调用者看不到的节点编号）。
+pub(crate) fn conceal(e: Error) -> Error {
+    match e {
+        Error::NotFound(_) | Error::BadRequest(_) | Error::Conflict(_) | Error::Forbidden(_) => {
+            Error::Conflict("页面树刚被改过，请重试".into())
+        }
+        e => e,
+    }
+}
+
 pub fn not_a_document(id: &str) -> Error {
     Error::coded(
         409,
@@ -192,6 +205,11 @@ pub struct Core {
     pub wsettings: wsettings::WsSettings,
     /// M5：OIDC 登录（没配是空的），见 [`oidc`]。
     pub oidc: oidc::OidcSlot,
+    /// 按工作区的树锁（M5 安全修复第二轮），见 [`Core::tree_lock`]。
+    tree_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// 测试钩子（平时不挂），见 [`testhook`]。
+    #[doc(hidden)]
+    pub pauses: testhook::Pauses,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -335,18 +353,17 @@ impl Core {
             audit_log: audit::AuditLog::start(storage_for_audit),
             wsettings: Default::default(),
             oidc: Default::default(),
+            tree_locks: Default::default(),
+            pauses: Default::default(),
         });
         notes.attach(&core);
+        // 从 M5 之前的版本升级：补记库格子的引用、回填文件的归属（只做一次）。做完再接请求，
+        // 不然刚升级的那一阵，已有的文件只有上传者和管理员能读。失败了记日志、照常启动，下次启动再做
+        if let Err(e) = core.upgrade_file_access().await {
+            tracing::warn!("升级时回填文件的归属失败（下次启动再做）：{e}");
+        }
         tokio::spawn(notes.run(Box::pin(core.on_shutdown())));
         core.spawn_trash_purger();
-        {
-            let c = core.clone();
-            tokio::spawn(async move {
-                if let Err(e) = c.backfill_row_file_refs().await {
-                    tracing::warn!("补记库里文件格子的引用失败：{e}");
-                }
-            });
-        }
         core.spawn_audit_purger();
         Ok(core)
     }
@@ -430,6 +447,32 @@ impl Core {
             .ok_or_else(|| Error::Forbidden("不是这个工作区的成员".into()))
     }
 
+    /// 一个工作区的树锁（M5 安全修复第二轮）。会改树结构（建、移动、删除、放回、彻底删除）或者访问设置（`set_access`、
+    /// 组和组员、成员的角色）的操作，检查和写入都在持锁时做：同一个工作区里一次只做一个，检查时看到的就是写入时的样子。
+    /// 这些操作很少，串行不影响性能。HTTP 和 MCP 都经过 Core 的这些方法，所以都走这把锁。
+    /// 不可重入：持锁时不要再调会拿这把锁的公开方法。
+    pub async fn tree_lock(&self, workspace_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let m = self
+            .tree_locks
+            .lock()
+            .unwrap()
+            .entry(workspace_id.to_string())
+            .or_default()
+            .clone();
+        m.lock_owned().await
+    }
+
+    /// 节点所在工作区的树锁。节点不存在时不锁（调用方接着做自己的检查，照常报不存在）。
+    pub(crate) async fn tree_lock_for(
+        &self,
+        id: &str,
+    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>> {
+        Ok(match self.storage.page(id).await? {
+            Some(p) => Some(self.tree_lock(&p.workspace_id).await),
+            None => None,
+        })
+    }
+
     pub async fn require(&self, workspace_id: &str, who: &Principal, write: bool) -> Result<Role> {
         let role = self.role(workspace_id, who).await?;
         if write && !role.can_write() {
@@ -481,7 +524,8 @@ impl Core {
         title: Option<String>,
         icon: Option<String>,
     ) -> Result<Page> {
-        self.check_place(workspace_id, who, parent_id.as_deref())
+        let _tree = self
+            .check_place(workspace_id, who, parent_id.as_deref())
             .await?;
         let title = title.unwrap_or_default();
         // 正文的初始状态：标题写进 Y.Text "title"，和 pages.title 一致
@@ -516,6 +560,9 @@ impl Core {
             self.events.page(EventKind::Updated, page.clone());
         }
         if patch.parent_id.is_some() || patch.after.is_some() {
+            // 移动：检查和写入在树锁里（M5 安全修复第二轮），拿到锁以后重新读一遍
+            let _tree = self.tree_lock(&page.workspace_id).await;
+            page = self.page_for(id, who, true).await?.0;
             let parent = patch.parent_id.unwrap_or_else(|| page.parent_id.clone());
             let place = match patch.after {
                 None => Placement::Last,
@@ -525,7 +572,7 @@ impl Core {
             // 换了上级：新上级要 editor（顶层看工作区角色），原来的上级也要 editor
             let reparent = parent != page.parent_id;
             if reparent {
-                self.check_place(&page.workspace_id, who, parent.as_deref())
+                self.check_place_in(&page.workspace_id, who, parent.as_deref())
                     .await?;
                 if let Some(old) = &page.parent_id {
                     self.node_for(old, who, access::NodeRole::Editor)
@@ -565,22 +612,35 @@ impl Core {
     }
 
     pub async fn delete_page(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
+        // 检查和写入在树锁里（M5 安全修复第二轮）
+        let _tree = self.tree_lock_for(id).await?;
         let (page, _) = self.page_for(id, who, true).await?;
-        // 看不到的子树不删（M5 安全修复）：挪到被删节点原来的上级下面。它们自己有访问设置（看不到才会这样），挪了谁能看到也不变
-        if page.kind != "row" {
-            let tops = self.hidden_tops(&page, who).await?;
-            if !tops.is_empty() {
-                let ix = self.access_index(&page.workspace_id).await?;
-                for h in tops {
-                    let moved = self
-                        .storage
-                        .move_page(&h.id, page.parent_id.clone(), Placement::Last)
-                        .await?;
-                    ix.note(&moved.id, moved.parent_id.as_deref());
-                    self.events.page(EventKind::Moved, moved);
-                }
-                self.access.bump(&page.workspace_id, true);
+        // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪到被删节点原来的上级下面。
+        // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变。
+        // 删的是一行也一样：行下面可以建页面（第二轮）
+        // 已经单独进了回收站的（有自己的 trash_root）不挪、不报错，直接跳过：删除本来就不碰回收站里的（第二轮）
+        let tops: Vec<Page> = self
+            .protected_tops(&page, who)
+            .await?
+            .into_iter()
+            .filter(|h| h.deleted_at.is_none())
+            .collect();
+        if !tops.is_empty() {
+            let ix = self.access_index(&page.workspace_id).await?;
+            for h in tops {
+                // 调用者可能看不到它：出错时错误里不带它的编号
+                let moved = self
+                    .storage
+                    .move_page(&h.id, page.parent_id.clone(), Placement::Last)
+                    .await
+                    .map_err(conceal)?;
+                ix.note(&moved.id, moved.parent_id.as_deref());
+                // 看得到它的人收到 page.moved（按节点过滤），侧栏跟着变
+                self.events.page(EventKind::Moved, moved);
             }
+            // 挪走的节点自己有设置，谁能看到、谁能改都不变：只让索引换代，不加 epoch、不给 SSE 发 resync（第二轮）。
+            // 以前发 resync，所有订阅者都收得到，删的人就知道了“这个节点下面有我看不到的东西”
+            self.access.bump(&page.workspace_id, false);
         }
         let gone = self.storage.delete_page(id).await?;
         self.storage
@@ -608,7 +668,28 @@ impl Core {
                 to: crate::events::Audience::Node(db.clone()),
             });
         }
-        Ok(gone)
+        // 返回里只有调用者看得到的（第二轮）。行按所在的库算，同一个库只查一次
+        let filter = self.node_filter(&page.workspace_id, who).await?;
+        let mut seen: HashMap<String, bool> = HashMap::new();
+        let mut out = Vec::with_capacity(gone.len());
+        for p in gone {
+            let node = match (&p.kind[..], &p.parent_id) {
+                ("row", Some(db)) => db.clone(),
+                _ => p.id.clone(),
+            };
+            let ok = match seen.get(&node) {
+                Some(v) => *v,
+                None => {
+                    let v = filter.can_see(self, &node).await?;
+                    seen.insert(node, v);
+                    v
+                }
+            };
+            if ok {
+                out.push(p);
+            }
+        }
+        Ok(out)
     }
 
     /// 正文（节点树）和当前版本。

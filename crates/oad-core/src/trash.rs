@@ -99,9 +99,13 @@ impl Core {
 
     /// 放回来，返回放回来的页面（第一个是它自己）。侧栏发 page.created，行发 db.changed。
     pub async fn restore_trash(&self, id: &str, who: &Principal) -> Result<Vec<Page>> {
+        // 检查（上级在不在、复制原来的设置）和放回在同一个树锁里（M5 安全修复第二轮）：
+        // 以前检查完、放回前上级被删了，就放到了最外层、没有任何设置
+        let _tree = self.tree_lock_for(id).await?;
         let root = self.trashed(id, who).await?;
         // 上级不在了要放到最外层：先把原来的有效设置复制到它身上，放回来不会让更多人看到
         self.keep_access_on_restore(&root, who).await?;
+        self.pauses.at(crate::testhook::at::RESTORE_WRITE).await;
         let back = self.storage.restore_page(id).await?;
         // 上级不在了会放到最外层：树变了
         if back.first().is_some_and(|p| p.parent_id != root.parent_id) {
@@ -149,23 +153,34 @@ impl Core {
         Ok(out)
     }
 
-    /// 彻底删。看不到的子树不删（M5 安全修复）：拆出来，在回收站里单独成一项（还在回收站里的），或者挪到最外层（没删的）。
+    /// 彻底删。不能编辑的子树不删（M5 安全修复；第二轮从“看不到”改成“不能编辑”）：拆出来，在回收站里单独成一项
+    /// （还在回收站里的），或者挪到最外层（没删的）。
     pub async fn purge_trash(&self, id: &str, who: &Principal) -> Result<()> {
+        let _tree = self.tree_lock_for(id).await?;
         let p = self.trashed(id, who).await?;
-        if p.kind != "row" {
-            let tops = self.hidden_tops(&p, who).await?;
-            if !tops.is_empty() {
-                let ix = self.access_index(&p.workspace_id).await?;
-                for h in tops {
-                    if h.deleted_at.is_some() {
-                        self.storage.split_trash(&h.id, None).await?;
-                    } else {
-                        self.storage.move_page(&h.id, None, Placement::Last).await?;
-                    }
-                    ix.note(&h.id, None);
+        // 行下面也可以有页面（第二轮）：彻底删一行也要保护
+        let tops = self.protected_tops(&p, who).await?;
+        if !tops.is_empty() {
+            let ix = self.access_index(&p.workspace_id).await?;
+            for h in tops {
+                // 调用者可能看不到它：出错时错误里不带它的编号
+                if h.deleted_at.is_some() {
+                    self.storage
+                        .split_trash(&h.id, None)
+                        .await
+                        .map_err(crate::conceal)?;
+                } else {
+                    let moved = self
+                        .storage
+                        .move_page(&h.id, None, Placement::Last)
+                        .await
+                        .map_err(crate::conceal)?;
+                    self.events.page(EventKind::Moved, moved);
                 }
-                self.access.bump(&p.workspace_id, true);
+                ix.note(&h.id, None);
             }
+            // 访问不变：只换代，不发 resync（同删除，第二轮）
+            self.access.bump(&p.workspace_id, false);
         }
         self.purge(&p).await?;
         if p.kind != "row" {
@@ -218,6 +233,7 @@ impl Core {
         let ids = self.storage.trash_before(before).await?;
         let mut n = 0;
         for id in ids {
+            let _tree = self.tree_lock_for(&id).await?;
             if let Some(p) = self.storage.page(&id).await?
                 && p.deleted_at.is_some()
             {

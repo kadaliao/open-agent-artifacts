@@ -280,7 +280,14 @@ impl Core {
             .thread(thread_id)
             .await?
             .ok_or_else(|| Error::NotFound(format!("评论串 {thread_id} 不存在")))?;
-        let page = self.comment_page(&t.page_id, who, write).await?;
+        // 看不到评论串所在的页面时，报评论串不存在：不带出页面的编号（M5 安全修复第二轮）
+        let page = self
+            .comment_page(&t.page_id, who, write)
+            .await
+            .map_err(|e| match e {
+                Error::NotFound(_) => Error::NotFound(format!("评论串 {thread_id} 不存在")),
+                e => e,
+            })?;
         Ok((t, page))
     }
 
@@ -410,7 +417,14 @@ impl Core {
             .await?
             .filter(|c| c.deleted_at.is_none())
             .ok_or_else(|| Error::NotFound(format!("评论 {id} 不存在")))?;
-        let (t, page) = self.thread_for(&c.thread_id, who, false).await?;
+        // 看不到时报评论不存在，不带出评论串、页面的编号
+        let (t, page) = self
+            .thread_for(&c.thread_id, who, false)
+            .await
+            .map_err(|e| match e {
+                Error::NotFound(_) => Error::NotFound(format!("评论 {id} 不存在")),
+                e => e,
+            })?;
         Ok((c, t, page))
     }
 

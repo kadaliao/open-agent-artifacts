@@ -49,6 +49,16 @@ export const isRestricted = (p: Page | null | undefined) => {
 }
 /** 上级看不到、自己能看到：放到侧栏的“共享给我”下面 */
 export const isOrphan = (p: Page | null | undefined) => !!ext(p)?.orphan
+
+/**
+ * SSE 的 page.moved 怎么进侧栏：事件里的页面不带 orphan，按本机的列表算。挪到最外层、或者新上级在列表里：不是 orphan。
+ * 新上级不在列表里（看不到的上级，或者库的一行）：本机算不准，要重新拉一遍列表（服务器算）。
+ * 删上级时挪走的看不到 / 不能编辑的子树只发 page.moved（只发给看得到它的人），不再给所有人发 resync（M5 安全修复第二轮）。
+ */
+export function movedPage(p: Page, has: (id: string) => boolean): { page: Page; reload: boolean } {
+  if (!p.parent_id || has(p.parent_id)) return { page: { ...p, orphan: false } as AccessPage, reload: false }
+  return { page: p, reload: true }
+}
 export const myRoleOf = (p: Page | null | undefined): NodeRole | undefined => ext(p)?.my_role
 
 /** 这一页我能不能改：服务器给了 my_role 就按它（查看者在这一页被授了 editor 也能改，编辑者被限成只能看就不能改），没给按工作区角色 */
