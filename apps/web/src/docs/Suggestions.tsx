@@ -3,7 +3,7 @@
 // - 点到正文里的建议弹的小浮层：谁提的、什么时候、加了 / 删了什么，“接受 / 拒绝”（整组）；
 // - 没有编辑权限的人只看到标记和说明，没有按钮。
 // 接受、拒绝都只调接口，结果通过同步回到文档；收到 SSE page.suggestions、文档里的建议编号变了时重新拉列表。
-import { suggestionInfo, type Editor, type OpenSuggestion, type SuggestionInfo } from '@open-agent-docs/editor'
+import { suggestionInfo, type Editor, type OpenSuggestion, type SuggestionInfo } from '@open-agent-artifacts/editor'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError } from '../api'
 import { ago, colorFor, initials } from '../lib'

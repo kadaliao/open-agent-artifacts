@@ -1,5 +1,5 @@
-"""FastAPI 宿主：Open Agent Docs 在同一个进程里跑（oad.start，装了 open-agent-docs[server] 就是进程内），
-宿主自己管登录，后端用 SDK 以“当前用户”的身份调 Open Agent Docs（header 登录：with_user）。
+"""FastAPI 宿主：Open Agent Artifacts 在同一个进程里跑（oad.start，装了 open-agent-artifacts[server] 就是进程内），
+宿主自己管登录，后端用 SDK 以“当前用户”的身份调 Open Agent Artifacts（header 登录：with_user）。
 
     uvicorn app:app --port 3002
     curl -X POST localhost:3002/notes -H 'x-demo-user: alice' -H 'content-type: application/json' \\
@@ -14,9 +14,9 @@ from typing import List, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
-SECRET = os.environ.get("OAD_HEADER_SECRET", "demo-secret-change-me")
+SECRET = os.environ.get("OAA_HEADER_SECRET", "demo-secret-change-me")
 DATA_DIR = os.environ.get("DATA_DIR", "./data-python-inprocess")
 
 # 宿主自己的用户表（演示用）
@@ -50,7 +50,7 @@ def current_user(x_demo_user: Optional[str] = Header(default=None)) -> str:
 
 
 def docs_for(request: Request, user_id: str = Depends(current_user)) -> oad.AsyncClient:
-    """以当前用户的身份调 Open Agent Docs 的客户端（带 X-OAD-Secret、X-OAD-User-*）"""
+    """以当前用户的身份调 Open Agent Artifacts 的客户端（带 X-OAD-Secret、X-OAD-User-*）"""
     u = USERS[user_id]
     return request.app.state.docs.with_user(user_id, name=u["name"], email=u["email"])
 
@@ -90,6 +90,6 @@ async def get_note(page_id: str, docs: oad.AsyncClient = Depends(docs_for)):
 
 @app.get("/me")
 async def me(docs: oad.AsyncClient = Depends(docs_for)):
-    """Open Agent Docs 眼里的当前用户"""
+    """Open Agent Artifacts 眼里的当前用户"""
     got = await docs.me.get()
     return {"id": got.user.id, "name": got.user.name}

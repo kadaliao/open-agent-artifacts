@@ -1,6 +1,6 @@
-// @open-agent-docs/client/node：只在服务器端用的工具（要密钥、要 node:crypto）。
-//   import { createClient, verifyWebhook, signJwt } from '@open-agent-docs/client/node'
-//   const admin = createClient({ baseUrl, headerSecret: process.env.OAD_HEADER_SECRET })   // 或 jwtSecret
+// @open-agent-artifacts/client/node：只在服务器端用的工具（要密钥、要 node:crypto）。
+//   import { createClient, verifyWebhook, signJwt } from '@open-agent-artifacts/client/node'
+//   const admin = createClient({ baseUrl, headerSecret: process.env.OAA_HEADER_SECRET })   // 或 jwtSecret
 //   const u = admin.withUser('u-42', { name: '王小明' })                                  // 替这个用户调
 //   const note = verifyWebhook(secret, req.headers, rawBody)                              // Agent 的 webhook 验签
 //   const art = await publishDir(client, './dist', { title: '周报' })                       // 把目录发布成作品（CI 用）
@@ -29,7 +29,7 @@ export interface SignJwtOptions {
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url')
 
-/** HS256 的 JWT，claims：sub、name、email、workspaces、iat、exp、iss、aud（没给的不写）。给 OAD_AUTH=jwt 的服务器用 */
+/** HS256 的 JWT，claims：sub、name、email、workspaces、iat、exp、iss、aud（没给的不写）。给 OAA_AUTH=jwt 的服务器用 */
 export function signJwt(secret: string, userId: string, o: SignJwtOptions = {}): string {
   const iat = Math.floor((o.now ?? Date.now()) / 1000)
   const claims: Record<string, unknown> = { sub: userId }
@@ -104,7 +104,7 @@ export const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'csv', 'tsv', 'svg', 'xml', 'yaml', 'yml', 'toml',
 ])
 
-/** 单个文件默认最多多大（字节）：和服务器的 OAD_MAX_UPLOAD_MB 默认值一样，100 MB */
+/** 单个文件默认最多多大（字节）：和服务器的 OAA_MAX_UPLOAD_MB 默认值一样，100 MB */
 export const DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
 
 /** publishDir 时有个文件太大（没发请求） */
@@ -212,9 +212,9 @@ export class OadConfigError extends Error {
 }
 
 export interface ServerClientOptions extends ClientOptions {
-  /** OAD_AUTH=header 的服务器：OAD_HEADER_SECRET */
+  /** OAA_AUTH=header 的服务器：OAA_HEADER_SECRET */
   headerSecret?: string
-  /** OAD_AUTH=jwt 的服务器：OAD_JWT_SECRET（HS256） */
+  /** OAA_AUTH=jwt 的服务器：OAA_JWT_SECRET（HS256） */
   jwtSecret?: string
   jwtIssuer?: string
   jwtAudience?: string
@@ -234,17 +234,19 @@ export type ServerClient = OadClient & {
   withUser(userId: string, info?: UserInfo): ServerClient
 }
 
-const env = (k: string) => (typeof process !== 'undefined' ? process.env[k] : undefined) || undefined
+const env1 = (k: string) => (typeof process !== 'undefined' ? process.env[k] : undefined) || undefined
+/** 环境变量：先新名字 OAA_<k>，再旧名字 OAD_<k>（0.5.x 继续认） */
+const env = (k: string) => env1('OAA_' + k) ?? env1('OAD_' + k)
 
 /**
- * 服务器端的客户端：baseUrl 默认 OAD_BASE_URL（再没有 http://127.0.0.1:8848），token 默认 OAD_TOKEN，不带 cookie。
+ * 服务器端的客户端：baseUrl 默认 OAA_BASE_URL（再没有 http://127.0.0.1:8848），token 默认 OAA_TOKEN（旧名字 OAD_* 也认），不带 cookie。
  * 给了 headerSecret / jwtSecret 就能 withUser。
  */
 export function createClient(opts: ServerClientOptions = {}, extra: ClientPlugins = {}): ServerClient {
   const o: ServerClientOptions = {
     ...opts,
-    baseUrl: opts.baseUrl ?? env('OAD_BASE_URL') ?? 'http://127.0.0.1:8848',
-    token: opts.token ?? env('OAD_TOKEN'),
+    baseUrl: opts.baseUrl ?? env('BASE_URL') ?? 'http://127.0.0.1:8848',
+    token: opts.token ?? env('TOKEN'),
     credentials: opts.credentials ?? 'omit',
   }
   const c = createCore(o, extra) as ServerClient
@@ -256,7 +258,7 @@ export function createClient(opts: ServerClientOptions = {}, extra: ClientPlugin
 export function withUser(opts: ServerClientOptions, userId: string, info: UserInfo = {}, extra: ClientPlugins = {}): ServerClient {
   const { headerSecret, jwtSecret } = opts
   if (headerSecret && jwtSecret) throw new OadConfigError('headerSecret 和 jwtSecret 只能给一个')
-  if (!headerSecret && !jwtSecret) throw new OadConfigError('withUser 要 headerSecret（OAD_AUTH=header）或 jwtSecret（OAD_AUTH=jwt）')
+  if (!headerSecret && !jwtSecret) throw new OadConfigError('withUser 要 headerSecret（OAA_AUTH=header）或 jwtSecret（OAA_AUTH=jwt）')
   if (!userId) throw new OadConfigError('withUser 要用户 id')
   const next: ServerClientOptions = { ...opts }
   if (headerSecret) {

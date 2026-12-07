@@ -1,14 +1,14 @@
-// 起服务器、用 @open-agent-docs/client 建页面、挂到 Node http 上转发、关掉。
+// 起服务器、用 @open-agent-artifacts/client 建页面、挂到 Node http 上转发、关掉。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createClient } from '@open-agent-docs/client'
+import { createClient } from '@open-agent-artifacts/client'
 import { start } from '../index.js'
 
-test('start, create a page with @open-agent-docs/client, proxy through node http, close', async () => {
+test('start, create a page with @open-agent-artifacts/client, proxy through node http, close', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'oad-node-'))
   const oad = await start({ dataDir: dir, auth: 'none' })
   try {
@@ -43,5 +43,26 @@ test('start, create a page with @open-agent-docs/client, proxy through node http
 })
 
 test('bad options reject', async () => {
-  await assert.rejects(start({ auth: 'nope' }), /OAD_AUTH/)
+  await assert.rejects(start({ auth: 'nope' }), /OAA_AUTH/)
+})
+
+test('old OAD_* option names still work; the new OAA_* name wins when both are given', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'oad-node-'))
+  try {
+    for (const opts of [
+      { OAD_AUTH: 'none', OAD_DATA_DIR: dir },
+      { OAD_AUTH: 'nope', OAA_AUTH: 'none', OAA_DATA_DIR: dir },
+      { OAA_AUTH: 'none', OAD_AUTH: 'nope', dataDir: dir },
+    ]) {
+      const oad = await start(opts)
+      try {
+        const me = await createClient({ baseUrl: oad.url }).me()
+        assert.ok(me.workspaces.length > 0, JSON.stringify(opts))
+      } finally {
+        await oad.close()
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

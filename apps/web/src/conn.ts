@@ -1,6 +1,6 @@
-// 一页的连接：用 @open-agent-docs/client 的 openPage（Y.Doc + 本机缓存 + WebSocket 同步）。单独打包，比编辑器先下载、先连上。
-import { registerPlugin, type PageConn, type PageStatus } from '@open-agent-docs/client/core'
-import { openPage as open } from '@open-agent-docs/client/page'
+// 一页的连接：用 @open-agent-artifacts/client 的 openPage（Y.Doc + 本机缓存 + WebSocket 同步）。单独打包，比编辑器先下载、先连上。
+import { registerPlugin, type PageConn, type PageStatus } from '@open-agent-artifacts/client/core'
+import { openPage as open } from '@open-agent-artifacts/client/page'
 import { client } from './api'
 import { onToken } from './token'
 

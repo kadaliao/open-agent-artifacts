@@ -15,7 +15,7 @@ import {
   type OadTitleHandle,
   type OadUser,
   type OpenSuggestion,
-} from '@open-agent-docs/editor'
+} from '@open-agent-artifacts/editor'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { WebsocketProvider } from 'y-websocket'
 import { api, ApiError, client, threadAnchor, type Me, type Page, type Version } from './api'

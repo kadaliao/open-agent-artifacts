@@ -1,4 +1,4 @@
-// 放进 Shadow DOM（@open-agent-docs/elements）时：大图预览挂到给的 root 里，代码块的语言候选和输入框在同一个树里。
+// 放进 Shadow DOM（@open-agent-artifacts/elements）时：大图预览挂到给的 root 里，代码块的语言候选和输入框在同一个树里。
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'

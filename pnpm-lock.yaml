@@ -15,16 +15,16 @@ importers:
 
   apps/web:
     dependencies:
-      '@open-agent-docs/artifact-runtime':
+      '@open-agent-artifacts/artifact-runtime':
         specifier: workspace:*
         version: link:../../packages/artifact-runtime
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../../packages/client
-      '@open-agent-docs/db':
+      '@open-agent-artifacts/db':
         specifier: workspace:*
         version: link:../../packages/db-wasm
-      '@open-agent-docs/editor':
+      '@open-agent-artifacts/editor':
         specifier: workspace:*
         version: link:../../packages/editor
       '@tanstack/react-virtual':
@@ -76,10 +76,10 @@ importers:
 
   examples/embed-elements:
     dependencies:
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../../packages/client
-      '@open-agent-docs/elements':
+      '@open-agent-artifacts/elements':
         specifier: workspace:*
         version: link:../../packages/elements
     devDependencies:
@@ -95,10 +95,10 @@ importers:
 
   examples/embed-react:
     dependencies:
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../../packages/client
-      '@open-agent-docs/editor':
+      '@open-agent-artifacts/editor':
         specifier: workspace:*
         version: link:../../packages/editor
       react:
@@ -132,10 +132,10 @@ importers:
 
   examples/node-inprocess:
     dependencies:
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../../packages/client
-      '@open-agent-docs/server':
+      '@open-agent-artifacts/server':
         specifier: workspace:*
         version: link:../../packages/server-node
       express:
@@ -162,7 +162,7 @@ importers:
 
   packages/client:
     dependencies:
-      '@open-agent-docs/db':
+      '@open-agent-artifacts/db':
         specifier: workspace:*
         version: link:../db-wasm
       y-indexeddb:
@@ -301,7 +301,7 @@ importers:
         specifier: ^1.0.7
         version: 1.0.7(yjs@13.6.33)
     devDependencies:
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../client
       '@types/node':
@@ -343,16 +343,16 @@ importers:
 
   packages/elements:
     devDependencies:
-      '@open-agent-docs/artifact-runtime':
+      '@open-agent-artifacts/artifact-runtime':
         specifier: workspace:*
         version: link:../artifact-runtime
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../client
-      '@open-agent-docs/editor':
+      '@open-agent-artifacts/editor':
         specifier: workspace:*
         version: link:../editor
-      '@open-agent-docs/markdown':
+      '@open-agent-artifacts/markdown':
         specifier: workspace:*
         version: link:../markdown-wasm
       '@types/node':
@@ -393,7 +393,7 @@ importers:
 
   packages/server-node:
     devDependencies:
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../client
 
@@ -408,7 +408,7 @@ importers:
 
   scripts/migrate-legacy:
     dependencies:
-      '@open-agent-docs/client':
+      '@open-agent-artifacts/client':
         specifier: workspace:*
         version: link:../../packages/client
 

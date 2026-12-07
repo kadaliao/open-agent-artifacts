@@ -1,5 +1,5 @@
 {
-  "name": "@open-agent-docs/db",
+  "name": "@open-agent-artifacts/db",
   "version": "0.4.0",
   "description": "oad-db as WASM: database filters, sorts, groups, formulas and totals, the same code as the server",
   "type": "module",
@@ -21,11 +21,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kadaliao/open-agent-docs.git",
+    "url": "git+https://github.com/kadaliao/open-agent-artifacts.git",
     "directory": "packages/db-wasm"
   },
-  "homepage": "https://github.com/kadaliao/open-agent-docs#readme",
-  "bugs": "https://github.com/kadaliao/open-agent-docs/issues",
+  "homepage": "https://github.com/kadaliao/open-agent-artifacts#readme",
+  "bugs": "https://github.com/kadaliao/open-agent-artifacts/issues",
   "publishConfig": {
     "access": "public"
   }

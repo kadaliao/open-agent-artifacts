@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 把旧版（Python，git 标签 python-final）的数据导进新版服务器。读旧版的 SQLite（docs.db），经 @open-agent-docs/client 调新版的接口写进去。
+// 把旧版（Python，git 标签 python-final）的数据导进新版服务器。读旧版的 SQLite（docs.db），经 @open-agent-artifacts/client 调新版的接口写进去。
 //
 //   node scripts/migrate-legacy/migrate.mjs --from ~/.open-agent-docs --to http://127.0.0.1:8848 [--token <token>] \
 //        [--tokens-out ./agent-tokens.txt] [--map ./oad-migration-map.json] [--report ./oad-migration-report.md] [--dry-run]
@@ -13,14 +13,14 @@ import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'no
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
-import { createClient } from '@open-agent-docs/client/core'
+import { createClient } from '@open-agent-artifacts/client/core'
 import { html2md } from './html2md.mjs'
 
 const { values: args } = parseArgs({
   options: {
     from: { type: 'string' },
-    to: { type: 'string', default: process.env.OAD_URL ?? 'http://127.0.0.1:8848' },
-    token: { type: 'string', default: process.env.OAD_TOKEN },
+    to: { type: 'string', default: process.env.OAA_URL ?? process.env.OAD_URL ?? 'http://127.0.0.1:8848' },
+    token: { type: 'string', default: process.env.OAA_TOKEN ?? process.env.OAD_TOKEN },
     header: { type: 'string', multiple: true, default: [] },
     workspace: { type: 'string' },
     map: { type: 'string', default: './oad-migration-map.json' },
@@ -38,7 +38,7 @@ const { values: args } = parseArgs({
 if (args.help || !args.from) {
   console.log(`用法：node migrate.mjs --from <旧版数据目录或 docs.db> --to <新版地址> [选项]
 
-  --token <t>          新版的 token（Agent 的 admin token 或登录会话）；也可以设 OAD_TOKEN。不登录模式不用给
+  --token <t>          新版的 token（Agent 的 admin token 或登录会话）；也可以设 OAA_TOKEN（旧名字 OAD_TOKEN 也认）。不登录模式不用给
   --header k:v         每个请求多带的头（header 登录时：--header x-oad-user-id:me --header x-oad-secret:...），可以给多次
   --workspace <id>     导进哪个工作区（默认第一个）
   --map <file>         记已经导过的（旧编号 → 新编号），再跑一次只补没导的。默认 ./oad-migration-map.json
@@ -138,7 +138,7 @@ if (!args['no-agents']) {
       count('agents')
     }
     if (lines.length) {
-      const head = existsSync(tokensOut) ? readFileSync(tokensOut, 'utf8') : '# Open Agent Docs 迁移：重新建的 Agent 的 token（只在这里出现一次，旧的 token 在新版不能用）\n'
+      const head = existsSync(tokensOut) ? readFileSync(tokensOut, 'utf8') : '# Open Agent Artifacts 迁移：重新建的 Agent 的 token（只在这里出现一次，旧的 token 在新版不能用）\n'
       writeFileSync(tokensOut, head + lines.join('\n') + '\n', { mode: 0o600 })
       chmodSync(tokensOut, 0o600)
       log(`新 token 写进了 ${tokensOut}（权限 600）`)
@@ -578,7 +578,7 @@ report.notes.add('页面的历史版本没导（新版从导入的这一版开�
 report.notes.add('正文以导入的人的身份写入')
 report.notes.add(`旧版人员属性里的“我”换成了 ${owner.name}`)
 const lines = [
-  `# Open Agent Docs 迁移报告`,
+  `# Open Agent Artifacts 迁移报告`,
   '',
   `- 时间：${new Date().toISOString()}`,
   `- 旧版：${resolve(dbPath)}`,

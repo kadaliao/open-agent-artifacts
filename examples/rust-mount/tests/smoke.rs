@@ -1,4 +1,4 @@
-//! 冒烟测试：宿主的路由和 Open Agent Docs 一起服务；宿主的登录（cookie）在 Open Agent Docs 里认得；没登录 401。
+//! 冒烟测试：宿主的路由和 Open Agent Artifacts 一起服务；宿主的登录（cookie）在 Open Agent Artifacts 里认得；没登录 401。
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 
@@ -28,7 +28,7 @@ async fn mounted() {
             .as_u16(),
         401
     );
-    // 宿主登录后，Open Agent Docs 认得这个人
+    // 宿主登录后，Open Agent Artifacts 认得这个人
     let r = c
         .get(format!("{base}/login?name=alice"))
         .send()

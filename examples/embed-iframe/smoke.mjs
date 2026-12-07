@@ -1,9 +1,9 @@
 // 冒烟测试：
-// 1. 起 Open Agent Docs（不登录模式，带网页）、建一页，宿主页面用 iframe 嵌进来：
+// 1. 起 Open Agent Artifacts（不登录模式，带网页）、建一页，宿主页面用 iframe 嵌进来：
 //    看到正文、没有侧栏和顶栏、收到 oad:ready；宿主发 oad:theme / oad:locale 能换主题和语言；在 iframe 里打字存得上。
-// 2. 跨域 + JWT：再起一个 OAD_AUTH=jwt 的服务器，宿主（localhost，另一个端口）的后端签 JWT，jwt.html 用 #token= 嵌进来：
+// 2. 跨域 + JWT：再起一个 OAA_AUTH=jwt 的服务器，宿主（localhost，另一个端口）的后端签 JWT，jwt.html 用 #token= 嵌进来：
 //    看到正文、地址栏里没有 token；token 快过期时 iframe 发 oad:auth-required、宿主回新的；打字存得上。
-//   OAD_BIN=/path/to/open-agent-docs node smoke.mjs     （网页用仓库里 apps/web/dist，先 pnpm --filter @open-agent-docs/web build）
+//   OAD_BIN=/path/to/open-agent-artifacts node smoke.mjs     （网页用仓库里 apps/web/dist，先 pnpm --filter @open-agent-artifacts/web build）
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,11 +11,11 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const here = new URL('.', import.meta.url).pathname
-const bin = process.env.OAD_BIN ?? [join(here, '../../target/release/open-agent-docs'), join(here, '../../target/debug/open-agent-docs')].find(existsSync) ?? 'open-agent-docs'
-const web = process.env.OAD_WEB_DIR ?? join(here, '../../apps/web/dist')
-const OAD_PORT = 18894
+const bin = process.env.OAD_BIN ?? [join(here, '../../target/release/open-agent-artifacts'), join(here, '../../target/debug/open-agent-artifacts')].find(existsSync) ?? 'open-agent-artifacts'
+const web = process.env.OAA_WEB_DIR ?? join(here, '../../apps/web/dist')
+const OAA_PORT = 18894
 const PORT = 5184
-const OAD = `http://127.0.0.1:${OAD_PORT}`
+const OAD = `http://127.0.0.1:${OAA_PORT}`
 const JWT_OAD_PORT = 18895
 const JWT_PORT = 5185
 const JWT_OAD = `http://127.0.0.1:${JWT_OAD_PORT}`
@@ -35,7 +35,7 @@ const wait = async (url) => {
   throw new Error('等不到 ' + url)
 }
 
-kids.push(spawn(bin, ['serve', '--port', String(OAD_PORT)], { env: { ...process.env, OAD_AUTH: 'none', OAD_WEB_DIR: web, OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-iframe-')), RUST_LOG: 'warn' }, stdio: 'inherit' }))
+kids.push(spawn(bin, ['serve', '--port', String(OAA_PORT)], { env: { ...process.env, OAA_AUTH: 'none', OAA_WEB_DIR: web, OAA_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-iframe-')), RUST_LOG: 'warn' }, stdio: 'inherit' }))
 kids.push(spawn(process.execPath, ['serve.mjs'], { cwd: here, env: { ...process.env, PORT: String(PORT) }, stdio: 'inherit' }))
 await wait(`${OAD}/api/v1/auth/config`)
 await wait(`http://localhost:${PORT}/`)
@@ -43,7 +43,7 @@ await wait(`http://localhost:${PORT}/`)
 const api = (p, init) => fetch(OAD + '/api/v1' + p, { headers: { 'content-type': 'application/json' }, ...init }).then((r) => r.json())
 const me = await api('/me')
 const page = await api(`/workspaces/${me.workspaces[0].id}/pages`, { method: 'POST', body: JSON.stringify({ title: '嵌进来的页' }) })
-await fetch(`${OAD}/api/v1/pages/${page.id}/content`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ markdown: '这是 Open Agent Docs 里的一页，嵌在别人的网站里。\n\n- 第一条\n- 第二条' }) })
+await fetch(`${OAD}/api/v1/pages/${page.id}/content`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ markdown: '这是 Open Agent Artifacts 里的一页，嵌在别人的网站里。\n\n- 第一条\n- 第二条' }) })
 
 const browser = await chromium.launch()
 const p = await browser.newPage({ locale: 'zh-CN' })
@@ -76,12 +76,12 @@ if (!md.includes('在 iframe 里加的')) throw new Error('没存上：' + md)
 // ---- 跨域 + JWT ----
 kids.push(
   spawn(bin, ['serve', '--port', String(JWT_OAD_PORT)], {
-    env: { ...process.env, OAD_AUTH: 'jwt', OAD_JWT_SECRET: SECRET, OAD_ALLOWED_ORIGINS: `http://localhost:${JWT_PORT}`, OAD_WEB_DIR: web, OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-jwt-')), RUST_LOG: 'warn' },
+    env: { ...process.env, OAA_AUTH: 'jwt', OAA_JWT_SECRET: SECRET, OAA_ALLOWED_ORIGINS: `http://localhost:${JWT_PORT}`, OAA_WEB_DIR: web, OAA_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-jwt-')), RUST_LOG: 'warn' },
     stdio: 'inherit',
   }),
 )
 // token 62 秒过期：2 秒后就“快过期了”，iframe 来要新的
-kids.push(spawn(process.execPath, ['serve.mjs'], { cwd: here, env: { ...process.env, PORT: String(JWT_PORT), OAD_URL: JWT_OAD, OAD_JWT_SECRET: SECRET, TOKEN_TTL: '62' }, stdio: 'inherit' }))
+kids.push(spawn(process.execPath, ['serve.mjs'], { cwd: here, env: { ...process.env, PORT: String(JWT_PORT), OAA_URL: JWT_OAD, OAA_JWT_SECRET: SECRET, TOKEN_TTL: '62' }, stdio: 'inherit' }))
 await wait(`${JWT_OAD}/api/v1/auth/config`)
 await wait(`http://localhost:${JWT_PORT}/jwt.html`)
 const j = await browser.newPage({ locale: 'zh-CN' })

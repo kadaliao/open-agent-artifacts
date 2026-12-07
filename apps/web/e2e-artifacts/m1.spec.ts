@@ -1,5 +1,5 @@
 // M1 验收（docs/m1-contract.md §8）：真服务器、真浏览器、agent 走 MCP。
-// pnpm --filter @open-agent-docs/web e2e:artifacts
+// pnpm --filter @open-agent-artifacts/web e2e:artifacts
 import { expect, request as pwRequest, test, type APIRequestContext, type BrowserContext } from '@playwright/test'
 import { ADMIN } from '../playwright.artifacts.config'
 import { Mcp, contextFor, frame, idOf, login, openArtifact } from './helpers'

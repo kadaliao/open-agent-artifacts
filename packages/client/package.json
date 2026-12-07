@@ -1,15 +1,15 @@
 {
-  "name": "@open-agent-docs/client",
+  "name": "@open-agent-artifacts/client",
   "version": "0.4.0",
-  "description": "JS client for Open Agent Docs: HTTP API, real-time events, collaborative documents (Yjs) and a local database (WASM engine). Works in browsers and Node 18+",
+  "description": "JS client for Open Agent Artifacts: HTTP API, real-time events, collaborative documents (Yjs) and a local database (WASM engine). Works in browsers and Node 18+",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kadaliao/open-agent-docs.git",
+    "url": "git+https://github.com/kadaliao/open-agent-artifacts.git",
     "directory": "packages/client"
   },
-  "homepage": "https://github.com/kadaliao/open-agent-docs#readme",
-  "bugs": "https://github.com/kadaliao/open-agent-docs/issues",
+  "homepage": "https://github.com/kadaliao/open-agent-artifacts#readme",
+  "bugs": "https://github.com/kadaliao/open-agent-artifacts/issues",
   "type": "module",
   "main": "dist/index.js",
   "module": "dist/index.js",
@@ -63,7 +63,7 @@
     "gen:types": "node scripts/gen-types.mjs"
   },
   "dependencies": {
-    "@open-agent-docs/db": "workspace:*",
+    "@open-agent-artifacts/db": "workspace:*",
     "y-indexeddb": "^9.0.12",
     "y-protocols": "^1.0.7",
     "y-websocket": "^3.1.0"

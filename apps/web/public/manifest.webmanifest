@@ -1,7 +1,7 @@
 {
-  "name": "Open Agent Docs",
-  "short_name": "Agent Docs",
-  "description": "人和 Agent 一起写的文档 · Docs that people and agents write together",
+  "name": "Open Agent Artifacts",
+  "short_name": "Agent Artifacts",
+  "description": "团队和 AI agent 共用的作品库 · An artifact library shared by teams and AI agents",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

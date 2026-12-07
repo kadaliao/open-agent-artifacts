@@ -1,43 +1,43 @@
-// 宿主的 Node 服务（示意）：宿主自己管登录，给浏览器发 Open Agent Docs 的 JWT；页面上的 <oad-editor> / <oad-viewer> 带着 JWT 直接调 Open Agent Docs。
-// Open Agent Docs 用 JWT 登录跑，并且允许宿主的 origin 跨域（CORS、WebSocket 的 Origin 检查、图片的签名地址都靠它）：
-//   OAD_AUTH=jwt OAD_JWT_SECRET=<密钥> OAD_ALLOWED_ORIGINS=http://localhost:5184 open-agent-docs serve
+// 宿主的 Node 服务（示意）：宿主自己管登录，给浏览器发 Open Agent Artifacts 的 JWT；页面上的 <oad-editor> / <oad-viewer> 带着 JWT 直接调 Open Agent Artifacts。
+// Open Agent Artifacts 用 JWT 登录跑，并且允许宿主的 origin 跨域（CORS、WebSocket 的 Origin 检查、图片的签名地址都靠它）：
+//   OAA_AUTH=jwt OAA_JWT_SECRET=<密钥> OAA_ALLOWED_ORIGINS=http://localhost:5184 open-agent-artifacts serve
 //
 //   浏览器 ──► 本服务（:5184）  ├ /token：当前用户的 JWT（signJwt）
-//      │                        ├ /host/page：宿主后端替当前用户找（没有就建）一页（withUser），顺便告诉页面 Open Agent Docs 在哪
+//      │                        ├ /host/page：宿主后端替当前用户找（没有就建）一页（withUser），顺便告诉页面 Open Agent Artifacts 在哪
 //      │                        ├ /host/artifact：同样，一个作品（artifact/index.html，午饭投票）；POST /host/artifact/publish 发一个新版本
-//      │                        ├ /oad/*：@open-agent-docs/elements 的 dist（真实项目用 CDN）
+//      │                        ├ /oad/*：@open-agent-artifacts/elements 的 dist（真实项目用 CDN）
 //      │                        ├ /artifact：嵌作品的宿主页面（artifact.html，<oaa-artifact>）
 //      │                        └ /：宿主页面（index.html）
-//      └──── 直连（CORS）──────► Open Agent Docs（:8848）：/api/*、协作编辑的 WebSocket、图片（签名地址）
+//      └──── 直连（CORS）──────► Open Agent Artifacts（:8848）：/api/*、协作编辑的 WebSocket、图片（签名地址）
 //
-// 第二种写法（PROXY=1）：本服务把 /api/*（含 WebSocket）原样转给 Open Agent Docs，页面只和宿主同一个域名打交道（base-url 不给）。
-// 不想让浏览器看到 Open Agent Docs 的地址、或者服务器只听内网时用。
-// 环境变量：PORT（默认 5184）、OAD_URL（默认 http://127.0.0.1:8848，后端调它）、OAD_PUBLIC_URL（浏览器连的地址，默认同 OAD_URL）、
-// OAD_JWT_SECRET（必填，和服务器一样）、PROXY（1：转发 /api）
+// 第二种写法（PROXY=1）：本服务把 /api/*（含 WebSocket）原样转给 Open Agent Artifacts，页面只和宿主同一个域名打交道（base-url 不给）。
+// 不想让浏览器看到 Open Agent Artifacts 的地址、或者服务器只听内网时用。
+// 环境变量：PORT（默认 5184）、OAA_URL（默认 http://127.0.0.1:8848，后端调它）、OAA_PUBLIC_URL（浏览器连的地址，默认同 OAA_URL）、
+// OAA_JWT_SECRET（必填，和服务器一样）、PROXY（1：转发 /api）
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import zlib from 'node:zlib'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, normalize } from 'node:path'
-import { createClient, signJwt } from '@open-agent-docs/client/node'
+import { createClient, signJwt } from '@open-agent-artifacts/client/node'
 
 const PORT = Number(process.env.PORT ?? 5184)
-const OAD = new URL(process.env.OAD_URL ?? 'http://127.0.0.1:8848')
+const OAD = new URL(process.env.OAA_URL ?? 'http://127.0.0.1:8848')
 const PROXY = process.env.PROXY === '1'
-// 页面上元素的 base-url：直连时是浏览器能连到的 Open Agent Docs 地址；转发时空（同源）
-const BASE_URL = PROXY ? '' : (process.env.OAD_PUBLIC_URL ?? OAD.origin).replace(/\/+$/, '')
-const SECRET = process.env.OAD_JWT_SECRET
-if (!SECRET) throw new Error('要设 OAD_JWT_SECRET（和 Open Agent Docs 服务器的一样）')
+// 页面上元素的 base-url：直连时是浏览器能连到的 Open Agent Artifacts 地址；转发时空（同源）
+const BASE_URL = PROXY ? '' : (process.env.OAA_PUBLIC_URL ?? OAD.origin).replace(/\/+$/, '')
+const SECRET = process.env.OAA_JWT_SECRET
+if (!SECRET) throw new Error('要设 OAA_JWT_SECRET（和 Open Agent Artifacts 服务器的一样）')
 const here = new URL('.', import.meta.url).pathname
-const ELEMENTS = join(dirname(createRequire(import.meta.url).resolve('@open-agent-docs/elements/package.json')), 'dist')
+const ELEMENTS = join(dirname(createRequire(import.meta.url).resolve('@open-agent-artifacts/elements/package.json')), 'dist')
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
 
 // 宿主的“登录”：演示用 cookie 里的 demo_user（没有就是 alice）。真的服务换成自己的会话。
 const USERS = { alice: { id: 'alice', name: 'Alice 王', email: 'alice@example.com' }, bob: { id: 'bob', name: 'Bob 李', email: 'bob@example.com' } }
 const userOf = (req) => USERS[/(?:^|;\s*)demo_user=([a-z]+)/.exec(req.headers.cookie ?? '')?.[1]] ?? USERS.alice
 
-// 后端自己调 Open Agent Docs：同一个 JWT 密钥，withUser 替当前用户签
+// 后端自己调 Open Agent Artifacts：同一个 JWT 密钥，withUser 替当前用户签
 const admin = createClient({ baseUrl: OAD.origin, jwtSecret: SECRET, jwtTtl: 600 })
 let shared = null // 演示：大家用同一页、同一个库（第一次有人来时建）
 async function demoPage(user) {
@@ -151,11 +151,11 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(r.statusCode ?? 502, r.headers)
         r.pipe(res)
       })
-      up.on('error', () => send(res, 502, 'Open Agent Docs 连不上', 'text/plain'))
+      up.on('error', () => send(res, 502, 'Open Agent Artifacts 连不上', 'text/plain'))
       return req.pipe(up)
     }
     if (url.pathname.startsWith('/oad/')) {
-      if (!existsSync(join(ELEMENTS, 'elements.js'))) return send(res, 500, '先 pnpm --filter @open-agent-docs/elements build', 'text/plain')
+      if (!existsSync(join(ELEMENTS, 'elements.js'))) return send(res, 500, '先 pnpm --filter @open-agent-artifacts/elements build', 'text/plain')
       return serveFile(res, ELEMENTS, decodeURIComponent(url.pathname.slice('/oad/'.length)))
     }
     if (url.pathname === '/' || url.pathname === '/index.html') return send(res, 200, readFileSync(join(here, 'index.html'), 'utf8'), TYPES['.html'])

@@ -2,11 +2,11 @@
 import { makeT } from './i18n'
 
 export const zh = {
-  appName: 'Open Agent Docs',
+  appName: 'Open Agent Artifacts',
   loading: '正在打开…',
   // 登录
   loginTitle: '登录',
-  loginSubtitle: '人和 Agent 一起写的文档',
+  loginSubtitle: '团队和 AI agent 共用的作品库',
   email: '邮箱',
   password: '密码',
   login: '登录',
@@ -14,7 +14,7 @@ export const zh = {
   loginFailed: '邮箱或密码不对',
   needsAdminTitle: '这台服务器上还没有账号',
   needsAdminBody: '账号要建在服务器正在用的数据目录里。在终端运行：',
-  needsAdminCmd: 'open-agent-docs user add --email 你的邮箱 --role owner --data-dir 数据目录',
+  needsAdminCmd: 'open-agent-artifacts user add --email 你的邮箱 --role owner --data-dir 数据目录',
   needsAdminAfter: '服务器启动日志里写着它的数据目录。建好直接在这里登录，不用重启。',
   logout: '退出登录',
   // 侧栏
@@ -685,10 +685,10 @@ export type AppStrings = typeof zh
 
 /** 英文 */
 export const en: AppStrings = {
-  appName: 'Open Agent Docs',
+  appName: 'Open Agent Artifacts',
   loading: 'Opening…',
   loginTitle: 'Log in',
-  loginSubtitle: 'Docs that people and agents write together',
+  loginSubtitle: 'An artifact library shared by teams and AI agents',
   email: 'Email',
   password: 'Password',
   login: 'Log in',
@@ -696,7 +696,7 @@ export const en: AppStrings = {
   loginFailed: 'Wrong email or password',
   needsAdminTitle: 'This server has no accounts yet',
   needsAdminBody: 'Accounts must be created in the data directory the server is using. In a terminal, run:',
-  needsAdminCmd: 'open-agent-docs user add --email you@example.com --role owner --data-dir DATA_DIR',
+  needsAdminCmd: 'open-agent-artifacts user add --email you@example.com --role owner --data-dir DATA_DIR',
   needsAdminAfter: "The server's startup log shows its data directory. Then sign in here; no restart needed.",
   logout: 'Log out',
   pages: 'Pages',
@@ -1340,4 +1340,4 @@ export const en: AppStrings = {
 }
 
 export const t = makeT<AppStrings>({ zh, en })
-// 编辑器自己的文字在 @open-agent-docs/editor 的 strings.ts，换语言时 setEditorLocale 一起换
+// 编辑器自己的文字在 @open-agent-artifacts/editor 的 strings.ts，换语言时 setEditorLocale 一起换

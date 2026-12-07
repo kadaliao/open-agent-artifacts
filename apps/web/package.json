@@ -1,5 +1,5 @@
 {
-  "name": "@open-agent-docs/web",
+  "name": "@open-agent-artifacts/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,10 +14,10 @@
     "e2e:artifacts": "vite build && playwright test -c playwright.artifacts.config.ts"
   },
   "dependencies": {
-    "@open-agent-docs/artifact-runtime": "workspace:*",
-    "@open-agent-docs/client": "workspace:*",
-    "@open-agent-docs/db": "workspace:*",
-    "@open-agent-docs/editor": "workspace:*",
+    "@open-agent-artifacts/artifact-runtime": "workspace:*",
+    "@open-agent-artifacts/client": "workspace:*",
+    "@open-agent-artifacts/db": "workspace:*",
+    "@open-agent-artifacts/editor": "workspace:*",
     "@tanstack/react-virtual": "^3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

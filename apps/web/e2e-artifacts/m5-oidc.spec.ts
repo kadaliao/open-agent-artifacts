@@ -1,6 +1,6 @@
 // M5 验收：OIDC 登录（docs/m5-contract.md §3）。真服务器 + 模拟提供方（e2e-artifacts/oidc-mock.mjs，端口 OAD_PORT+3）。
 // 登录页有 SSO 按钮（网页那一路做的）就点它；没有就直接打开 /api/v1/auth/oidc/start。
-// pnpm --filter @open-agent-docs/web e2e:artifacts -- m5-oidc
+// pnpm --filter @open-agent-artifacts/web e2e:artifacts -- m5-oidc
 import { expect, test, type Page } from '@playwright/test'
 import { OIDC } from '../playwright.artifacts.config'
 

@@ -3,7 +3,7 @@
 // 浏览器里打开 1000 段页面、打字、1 万行数据库在 apps/web/e2e 的 perf.spec.ts / db-perf.spec.ts 里量。
 //
 //   uv run bench/gen-corpus.py /tmp/corpus.json
-//   node bench/bench-new.mjs --bin target/release/open-agent-docs --corpus /tmp/corpus.json --out /tmp/oad-new [--rounds 3] [--only coldstart,search,unfurl]
+//   node bench/bench-new.mjs --bin target/release/open-agent-artifacts --corpus /tmp/corpus.json --out /tmp/oad-new [--rounds 3] [--only coldstart,search,unfurl]
 //
 // 每项跑 --rounds 轮，结果里每轮的数都留着，再给中位数；每项前后记 load average（机器忙不忙）。不打印 token。
 import { spawn } from 'node:child_process'
@@ -54,7 +54,7 @@ async function start(data, env = {}) {
   const t0 = now()
   const proc = spawn(BIN, ['serve', '--port', String(port)], {
     // 限流关掉：灌 10 万段、跑几百次查询会超过默认的每分钟 1200 次
-    env: { ...process.env, OAD_AUTH: 'none', OAD_DATA_DIR: data, RUST_LOG: 'warn', OAD_RATE_LIMIT: '0', ...env },
+    env: { ...process.env, OAA_AUTH: 'none', OAA_DATA_DIR: data, RUST_LOG: 'warn', OAA_RATE_LIMIT: '0', ...env },
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   let err = ''
@@ -130,7 +130,7 @@ if (only.has('footprint')) {
   })()
   let image = null
   try {
-    image = MB(Number(execFileSync('docker', ['image', 'inspect', 'open-agent-docs:bench', '--format', '{{.Size}}'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()))
+    image = MB(Number(execFileSync('docker', ['image', 'inspect', 'open-agent-artifacts:bench', '--format', '{{.Size}}'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()))
   } catch {
     /* 没有镜像 */
   }

@@ -1,5 +1,5 @@
 {
-  "name": "@open-agent-docs/example-embed-elements",
+  "name": "@open-agent-artifacts/example-embed-elements",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,8 +8,8 @@
     "smoke:artifact": "node smoke-artifact.mjs"
   },
   "dependencies": {
-    "@open-agent-docs/client": "workspace:*",
-    "@open-agent-docs/elements": "workspace:*"
+    "@open-agent-artifacts/client": "workspace:*",
+    "@open-agent-artifacts/elements": "workspace:*"
   },
   "devDependencies": {
     "playwright-core": "1.65.1"

@@ -1,8 +1,8 @@
-// 冒烟测试：起一个 JWT 登录的 Open Agent Docs 和宿主的 server.mjs，用浏览器打开纯 HTML 的宿主页（另一个端口，元素直连服务器：CORS）：
+// 冒烟测试：起一个 JWT 登录的 Open Agent Artifacts 和宿主的 server.mjs，用浏览器打开纯 HTML 的宿主页（另一个端口，元素直连服务器：CORS）：
 // <oad-editor>、<oad-viewer>、<oad-database> 都发了 oad-ready（token 是元素自己用 getToken 要的），编辑器和只读视图里的图片显示出来（签名地址），
 // 在编辑器里写字，oad-change 收到，刷新只读视图看到刚写的字；Bob 打开同一页看到 Alice 写的；最后把编辑器从页面上拿掉，WebSocket 断开。
 // 再用第二种写法（PROXY=1，宿主转发 /api）起一次，只读视图和图片照样出来。
-//   OAD_BINARY=/path/to/open-agent-docs node smoke.mjs      （不给就找仓库里 target/release、target/debug 下编好的）
+//   OAA_BINARY=/path/to/open-agent-artifacts node smoke.mjs      （不给就找仓库里 target/release、target/debug 下编好的）
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,11 +12,11 @@ import { chromium } from 'playwright-core'
 const here = new URL('.', import.meta.url).pathname
 const root = join(here, '../..')
 const bin =
-  process.env.OAD_BINARY ?? process.env.OAD_BIN ?? [join(root, 'target/release/open-agent-docs'), join(root, 'target/debug/open-agent-docs')].find(existsSync) ?? 'open-agent-docs'
-const OAD_PORT = 18894
+  process.env.OAA_BINARY ?? process.env.OAD_BIN ?? [join(root, 'target/release/open-agent-artifacts'), join(root, 'target/debug/open-agent-artifacts')].find(existsSync) ?? 'open-agent-artifacts'
+const OAA_PORT = 18894
 const PORT = 5184
 const PROXY_PORT = 5185
-const OAD = `http://127.0.0.1:${OAD_PORT}`
+const OAD = `http://127.0.0.1:${OAA_PORT}`
 const SECRET = 'demo-jwt-secret-' + Math.random().toString(36).slice(2)
 const kids = []
 const stop = () => kids.forEach((k) => k.kill())
@@ -37,39 +37,39 @@ const wait = async (url, ms = 30_000) => {
 
 // 0. 要用到的包先打好（client 的 node 入口、elements 的 dist）
 for (const [pkg, file] of [
-  ['@open-agent-docs/client', 'packages/client/dist/node.js'],
-  ['@open-agent-docs/elements', 'packages/elements/dist/elements.js'],
+  ['@open-agent-artifacts/client', 'packages/client/dist/node.js'],
+  ['@open-agent-artifacts/elements', 'packages/elements/dist/elements.js'],
 ])
   if (!existsSync(join(root, file)) || process.env.REBUILD) {
     const r = spawnSync('pnpm', ['--filter', pkg, 'build'], { cwd: root, stdio: 'inherit' })
     if (r.status) throw new Error(pkg + ' 打包失败')
   }
 
-// 1. Open Agent Docs（JWT 登录）
+// 1. Open Agent Artifacts（JWT 登录）
 kids.push(
-  spawn(bin, ['serve', '--port', String(OAD_PORT)], {
+  spawn(bin, ['serve', '--port', String(OAA_PORT)], {
     env: {
       ...process.env,
-      OAD_AUTH: 'jwt',
-      OAD_JWT_SECRET: SECRET,
+      OAA_AUTH: 'jwt',
+      OAA_JWT_SECRET: SECRET,
       // 宿主页面在另一个端口：允许它跨域（CORS、WebSocket 的 Origin 检查）
-      OAD_ALLOWED_ORIGINS: `http://localhost:${PORT}`,
-      OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-elements-')),
+      OAA_ALLOWED_ORIGINS: `http://localhost:${PORT}`,
+      OAA_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-elements-')),
       RUST_LOG: 'warn',
     },
     stdio: 'inherit',
   }),
 )
-await wait(`http://127.0.0.1:${OAD_PORT}/api/v1/auth/config`)
+await wait(`http://127.0.0.1:${OAA_PORT}/api/v1/auth/config`)
 
 // 2. 宿主
 const host = (port, proxy) =>
-  kids.push(spawn(process.execPath, ['server.mjs'], { cwd: here, env: { ...process.env, PORT: String(port), OAD_URL: OAD, OAD_JWT_SECRET: SECRET, PROXY: proxy ? '1' : '' }, stdio: 'inherit' }))
+  kids.push(spawn(process.execPath, ['server.mjs'], { cwd: here, env: { ...process.env, PORT: String(port), OAA_URL: OAD, OAA_JWT_SECRET: SECRET, PROXY: proxy ? '1' : '' }, stdio: 'inherit' }))
 host(PORT, false)
 await wait(`http://127.0.0.1:${PORT}/`)
 
 // 没有 JWT 直接打服务器：进不去
-const anon = await fetch(`http://127.0.0.1:${OAD_PORT}/api/v1/me`)
+const anon = await fetch(`http://127.0.0.1:${OAA_PORT}/api/v1/me`)
 if (anon.status !== 401) throw new Error('没带 JWT 也进去了：' + anon.status)
 
 // 没装 Playwright 自带的 Chromium 时用本机的 Chrome（不下载浏览器）；OAA_E2E_CHANNEL 可以指定
@@ -84,7 +84,7 @@ const channel = process.env.OAA_E2E_CHANNEL || (bundled ? undefined : 'chrome')
 const browser = await chromium.launch(channel ? { channel } : {})
 const ctx = await browser.newContext({ baseURL: `http://localhost:${PORT}` })
 const page = await ctx.newPage()
-// 接口、WebSocket 都直连 Open Agent Docs，不经过宿主
+// 接口、WebSocket 都直连 Open Agent Artifacts，不经过宿主
 const viaHost = []
 const direct = []
 page.on('request', (q) => {
@@ -170,7 +170,7 @@ await closed
 
 if (viaHost.length) throw new Error('有请求走了宿主：' + viaHost.slice(0, 3).join(', '))
 if (!direct.some((u) => u.includes('/api/v1/files/sign'))) throw new Error('没签图片地址')
-if (!sync[0].url().startsWith(`ws://127.0.0.1:${OAD_PORT}/`)) throw new Error('WebSocket 没直连：' + sync[0].url())
+if (!sync[0].url().startsWith(`ws://127.0.0.1:${OAA_PORT}/`)) throw new Error('WebSocket 没直连：' + sync[0].url())
 
 // 9. 第二种写法：宿主转发 /api（base-url 不给，同源）
 host(PROXY_PORT, true)

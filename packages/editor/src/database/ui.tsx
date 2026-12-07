@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { getLocale } from '../i18n'
 import { usePortalRoot } from '../react/context'
-import type { Color, Prop, PropType, SelectOption } from '@open-agent-docs/client'
+import type { Color, Prop, PropType, SelectOption } from '@open-agent-artifacts/client'
 
 // ---------- 浮层 ----------
 export interface Anchor {

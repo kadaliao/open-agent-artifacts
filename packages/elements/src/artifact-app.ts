@@ -17,8 +17,8 @@ import {
   type ArtifactHost,
   type HostAdapter,
   type Person,
-} from '@open-agent-docs/artifact-runtime/host'
-import { ApiError, type Artifact, type ArtifactTicket, type EventsHandle } from '@open-agent-docs/client/core'
+} from '@open-agent-artifacts/artifact-runtime/host'
+import { ApiError, type Artifact, type ArtifactTicket, type EventsHandle } from '@open-agent-artifacts/client/core'
 import type { ArtifactApp, ArtifactHostContext } from './artifact.ts'
 import type { ElementHost } from './base.ts'
 import type { OaaDownloadDetail, OaaReadyDetail, OaaVersionDetail } from './types.ts'

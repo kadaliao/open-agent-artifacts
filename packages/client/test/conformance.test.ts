@@ -1,6 +1,6 @@
 // 统一测试（docs/sdk-contract.md §14）：S1–S15 里 JS 能做的那些。每个场景自己一个临时数据目录、自己一个服务器。
-// 服务器从哪来：设了 OAD_BINARY 就用它起子进程（S1 优先进程内的 @open-agent-docs/server）；没设就用进程内的；都没有就跳过（S10、S11、S14 不要服务器，照常跑）。
-//   OAD_BINARY=target/debug/open-agent-docs pnpm --filter @open-agent-docs/client test conformance
+// 服务器从哪来：设了 OAA_BINARY（旧名字 OAD_BINARY 也认）就用它起子进程（S1 优先进程内的 @open-agent-artifacts/server）；没设就用进程内的；都没有就跳过（S10、S11、S14 不要服务器，照常跑）。
+//   OAA_BINARY=target/debug/open-agent-artifacts pnpm --filter @open-agent-artifacts/client test conformance
 import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -24,7 +24,7 @@ import {
 } from '../src/node.ts'
 
 const vectors = JSON.parse(readFileSync(new URL('../../../sdks/conformance/vectors.json', import.meta.url), 'utf8'))
-const BINARY = process.env.OAD_BINARY
+const BINARY = process.env.OAA_BINARY || process.env.OAD_BINARY
 
 // ---------- 起服务器 ----------
 interface Server {
@@ -49,7 +49,7 @@ const freePort = () =>
     })
   })
 
-/** 起一个服务器：opts 是 OAD_* 配置的驼峰名（dataDir、auth、headerSecret……）；prefer 说先试哪一种 */
+/** 起一个服务器：opts 是 OAA_* 配置的驼峰名（dataDir、auth、headerSecret……）；prefer 说先试哪一种 */
 async function start(opts: Record<string, string>, prefer: 'inprocess' | 'binary' = BINARY ? 'binary' : 'inprocess'): Promise<Server> {
   const dir = mkdtempSync(join(tmpdir(), 'oad-conf-js-'))
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
@@ -57,10 +57,10 @@ async function start(opts: Record<string, string>, prefer: 'inprocess' | 'binary
     const s = await inprocess({ dataDir: dir, ...opts })
     return { url: s.url, how: 'inprocess', close: () => s.close().finally(cleanup) }
   }
-  // 子进程：<binary> serve，参数转成 OAD_<大写> 环境变量；等 /api/v1/auth/config 回 200（最多 30 秒）
+  // 子进程：<binary> serve，参数转成 OAA_<大写> 环境变量；等 /api/v1/auth/config 回 200（最多 30 秒）
   const port = await freePort()
-  const env: Record<string, string> = { ...(process.env as Record<string, string>), RUST_LOG: 'warn', OAD_DATA_DIR: dir }
-  for (const [k, v] of Object.entries(opts)) env['OAD_' + k.replace(/[A-Z]/g, (c) => '_' + c).toUpperCase()] = v
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), RUST_LOG: 'warn', OAA_DATA_DIR: dir }
+  for (const [k, v] of Object.entries(opts)) env['OAA_' + k.replace(/[A-Z]/g, (c) => '_' + c).toUpperCase()] = v
   const kid = spawn(BINARY!, ['serve', '--port', String(port)], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''
   kid.stderr!.on('data', (d) => (stderr = (stderr + d).slice(-4000)))

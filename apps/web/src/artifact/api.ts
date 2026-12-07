@@ -1,4 +1,4 @@
-// 作品的接口（docs/m1-contract.md §3）。@open-agent-docs/client 还没有这些方法（M5 才加进 SDK），这里用 client.request 自己拼。
+// 作品的接口（docs/m1-contract.md §3）。@open-agent-artifacts/client 还没有这些方法（M5 才加进 SDK），这里用 client.request 自己拼。
 // 侧栏的“上传 HTML / zip”也用这个文件，所以它要小：不引宿主桥和界面。
 import { API, ApiError, authHeaders, client, type Page } from '../api'
 import { getLocale } from '../i18n'

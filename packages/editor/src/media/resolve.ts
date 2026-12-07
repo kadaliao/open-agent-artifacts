@@ -41,7 +41,7 @@ export interface SignResult {
 export interface UrlResolverOptions {
   /** 服务器地址（`https://docs.example.com`）；同域给 ''。根相对的地址拼在它后面 */
   baseUrl?: string
-  /** 签名：@open-agent-docs/client 的 signFileUrls。不给就只拼地址、不签（同域 cookie 登录、跨子域带 cookie 时） */
+  /** 签名：@open-agent-artifacts/client 的 signFileUrls。不给就只拼地址、不签（同域 cookie 登录、跨子域带 cookie 时） */
   sign?: ((urls: string[]) => Promise<SignResult>) | null
   /** 现在（毫秒），测试用 */
   now?: () => number
@@ -158,7 +158,7 @@ export function resolveDeep<T>(value: T, resolve: UrlResolver | null | undefined
   return Promise.all(entries.map(async ([k, r]) => [k, await Promise.resolve(r).catch(() => k)] as [string, string])).then((e) => build(new Map(e)))
 }
 
-/** 客户端（@open-agent-docs/client）用 token 登录、或者服务器在别的域名时用的钩子；同域 cookie 登录给 null（不用换）。 */
+/** 客户端（@open-agent-artifacts/client）用 token 登录、或者服务器在别的域名时用的钩子；同域 cookie 登录给 null（不用换）。 */
 export function clientUrlResolver(
   client: { baseUrl: string; signFileUrls?: (urls: string[]) => Promise<SignResult> },
   o: { token?: boolean } = {},

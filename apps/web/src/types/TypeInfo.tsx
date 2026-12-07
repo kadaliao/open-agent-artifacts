@@ -14,7 +14,7 @@ let md: Promise<MdModule | null> | null = null
 
 /** Markdown → HTML；WASM 不可用（占位模块）时 null，调用方显示原文 */
 export async function markdownToHtml(text: string): Promise<string | null> {
-  md ??= import('@open-agent-docs/markdown').then(
+  md ??= import('@open-agent-artifacts/markdown').then(
     async (m: MdModule) => {
       if (m.available === false || typeof m.toHtml !== 'function') return null
       // wasm-bindgen 打的包要先 init（已经 init 过的再调一次直接返回）

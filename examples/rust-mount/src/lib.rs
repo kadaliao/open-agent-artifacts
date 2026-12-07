@@ -1,4 +1,4 @@
-//! 把 Open Agent Docs 挂进自己的 axum 服务：自己的路由（这里是 `/` 和 `/login`）+ `oad_server::router`，
+//! 把 Open Agent Artifacts 挂进自己的 axum 服务：自己的路由（这里是 `/` 和 `/login`）+ `oad_server::router`，
 //! 登录用自己的 [`AuthProvider`]：宿主已经知道用户是谁（这里用一个演示用的 cookie `demo_user`，真实服务换成自己的会话）。
 use async_trait::async_trait;
 use axum::Router;
@@ -34,7 +34,7 @@ impl AuthProvider for DemoAuth {
         else {
             return Ok(None);
         };
-        // 宿主的用户 → Open Agent Docs 的用户：按外部 id 找，没有就建，并加进默认工作区
+        // 宿主的用户 → Open Agent Artifacts 的用户：按外部 id 找，没有就建，并加进默认工作区
         let ext = format!("demo:{name}");
         let user = match self.storage.user_by_external(&ext).await? {
             Some(u) => u,
@@ -80,7 +80,7 @@ async fn login(Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
     )
 }
 
-/// 建好整个服务：宿主的路由在 `/host`、`/login`，Open Agent Docs 的接口和网页在其余路径。
+/// 建好整个服务：宿主的路由在 `/host`、`/login`，Open Agent Artifacts 的接口和网页在其余路径。
 pub async fn app(data_dir: &Path) -> Result<(Router, Arc<Core>), String> {
     std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
     let storage: Arc<dyn Storage> =

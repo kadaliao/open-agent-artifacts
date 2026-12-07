@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../src/index.ts'
 import { OaaArtifactElement } from '../src/index.ts'
 import type { OaaDownloadDetail, OaaErrorDetail, OaaReadyDetail, OaaVersionDetail } from '../src/types.ts'
-import type { HttpAdapterOptions } from '@open-agent-docs/artifact-runtime/host'
+import type { HttpAdapterOptions } from '@open-agent-artifacts/artifact-runtime/host'
 
 // 记下元素建适配器时给的选项（测试里替服务器调 onRoomClosed：jsdom 里页面不跑，room 连不起来）
 const adapterOpts = vi.hoisted(() => [] as HttpAdapterOptions[])
-vi.mock('@open-agent-docs/artifact-runtime/host', async (importOriginal) => {
-  const m = await importOriginal<typeof import('@open-agent-docs/artifact-runtime/host')>()
+vi.mock('@open-agent-artifacts/artifact-runtime/host', async (importOriginal) => {
+  const m = await importOriginal<typeof import('@open-agent-artifacts/artifact-runtime/host')>()
   return {
     ...m,
     createHttpAdapter: (o: HttpAdapterOptions) => {

@@ -1,5 +1,5 @@
 // <oad-editor> 的界面（React）：标题 + 协作编辑器（+ 评论栏）。按需加载，元素本身在 editor.ts。
-import type { Me, OadClient, Page, PageConn } from '@open-agent-docs/client/core'
+import type { Me, OadClient, Page, PageConn } from '@open-agent-artifacts/client/core'
 import {
   OadComments,
   OadEditor,
@@ -15,15 +15,15 @@ import {
   type CommentAnchor,
   type Editor,
   type Uploaded,
-} from '@open-agent-docs/editor'
-import { getLocale, onLocale } from '@open-agent-docs/editor/i18n'
-// 编辑器的样式：@open-agent-docs/editor 的入口是“无副作用”的，它里面的 import './style.css' 打包时会被摇掉，这里显式引
+} from '@open-agent-artifacts/editor'
+import { getLocale, onLocale } from '@open-agent-artifacts/editor/i18n'
+// 编辑器的样式：@open-agent-artifacts/editor 的入口是“无副作用”的，它里面的 import './style.css' 打包时会被摇掉，这里显式引
 // （打包时变成 addCss，进 Shadow DOM）
-import '@open-agent-docs/editor/style.css'
+import '@open-agent-artifacts/editor/style.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ElementHost } from './base.ts'
-import type { UrlResolver } from '@open-agent-docs/editor/resolve'
+import type { UrlResolver } from '@open-agent-artifacts/editor/resolve'
 
 // 编辑器自己的文字（斜杠菜单、格式菜单）跟着界面语言：同样是编辑器入口里会被摇掉的那几行
 setEditorLocale(getLocale())

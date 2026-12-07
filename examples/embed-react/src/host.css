@@ -1,4 +1,4 @@
-/* 宿主自己的样式。Open Agent Docs 组件的颜色、字体都是 CSS 变量，在这里改就能换成宿主的主题： */
+/* 宿主自己的样式。Open Agent Artifacts 组件的颜色、字体都是 CSS 变量，在这里改就能换成宿主的主题： */
 :root {
   --oad-accent: #7c3aed;
   --oad-accent-soft: rgba(124, 58, 237, 0.14);

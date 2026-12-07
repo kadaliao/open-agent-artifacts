@@ -1,5 +1,5 @@
-// @open-agent-docs/elements：Open Agent Docs 的 Web Components，宿主不用 React。
-//   <script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-docs/elements@0.2.0/dist/elements.js"></script>
+// @open-agent-artifacts/elements：Open Agent Artifacts 的 Web Components，宿主不用 React。
+//   <script type="module" src="https://cdn.jsdelivr.net/npm/@open-agent-artifacts/elements@0.2.0/dist/elements.js"></script>
 //   <oad-editor base-url="https://docs.example.com" page-id="…" token="…"></oad-editor>
 //   <oad-viewer base-url="…" page-id="…"></oad-viewer>        只读，最轻（不连 WebSocket）
 //   <oad-database base-url="…" db-id="…"></oad-database>      数据库视图

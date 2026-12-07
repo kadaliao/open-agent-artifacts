@@ -1,4 +1,4 @@
-// @open-agent-docs/server：在 Node 进程里起 Open Agent Docs 服务器。服务器跑在它自己的线程和 tokio 运行时上，不占 Node 的事件循环。
+// @open-agent-artifacts/server：在 Node 进程里起 Open Agent Artifacts 服务器。服务器跑在它自己的线程和 tokio 运行时上，不占 Node 的事件循环。
 import http from 'node:http'
 import net from 'node:net'
 import { createRequire } from 'node:module'
@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url)
 const native = loadNative()
 
 /** 原生模块：开发时是包里编出来的 oad-server.<平台>-<架构>.node；从 npm 装的在按平台拆开的包里
- *  （@open-agent-docs/server-darwin-arm64 之类，optionalDependencies，npm 只装当前平台那个）。 */
+ *  （@open-agent-artifacts/server-darwin-arm64 之类，optionalDependencies，npm 只装当前平台那个）。 */
 function loadNative() {
   const plat = `${process.platform}-${process.arch}`
   try {
@@ -16,17 +16,17 @@ function loadNative() {
     if (e?.code !== 'MODULE_NOT_FOUND') throw e
   }
   try {
-    return require(`@open-agent-docs/server-${plat}`)
+    return require(`@open-agent-artifacts/server-${plat}`)
   } catch (e) {
     if (e?.code !== 'MODULE_NOT_FOUND') throw e
     throw new Error(
-      `@open-agent-docs/server 没有 ${plat} 的版本（有 darwin-arm64、darwin-x64、linux-x64、linux-arm64）。` +
+      `@open-agent-artifacts/server 没有 ${plat} 的版本（有 darwin-arm64、darwin-x64、linux-x64、linux-arm64）。` +
         '别的平台请单独跑服务器（Docker 或发布页的二进制）。',
     )
   }
 }
 
-/** 配置项：和命令行一样的 OAD_* 名字，也可以写成 dataDir、auth、port 这样；值转成字符串。 */
+/** 配置项：和命令行一样的 OAA_* 名字（旧名字 OAD_* 也认），也可以写成 dataDir、auth、port 这样；值转成字符串。 */
 function toOptions(opts = {}) {
   const out = {}
   for (const [k, v] of Object.entries(opts)) {
@@ -41,7 +41,9 @@ function toOptions(opts = {}) {
  * @returns {Promise<{ url: string, port: number, close(): Promise<void>, handler: Function, upgrade: Function }>}
  */
 export async function start(opts = {}) {
-  const o = toOptions({ port: 0, ...opts })
+  // 不给端口（port、OAA_PORT、OAD_PORT 都没有）时随便挑一个空端口
+  const hasPort = Object.entries(opts).some(([k, v]) => v != null && /^(OA[AD]_)?PORT$/i.test(k))
+  const o = toOptions(hasPort ? opts : { port: 0, ...opts })
   const s = await native.start(o)
   const target = new URL(s.url)
   let closed = false

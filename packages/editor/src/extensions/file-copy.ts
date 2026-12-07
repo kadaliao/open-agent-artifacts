@@ -165,7 +165,7 @@ export const FileCopy = Extension.create({
   },
 })
 
-/** 用 @open-agent-docs/client 复制文件到 pageId：给 OadEditor 的 media.copyFile 用 */
+/** 用 @open-agent-artifacts/client 复制文件到 pageId：给 OadEditor 的 media.copyFile 用 */
 export function clientFileCopier(client: { copyFile: (id: string, pageId: string) => Promise<unknown> }, pageId: string) {
   return (id: string) => client.copyFile(id, pageId) as Promise<import('../media/types').Uploaded>
 }

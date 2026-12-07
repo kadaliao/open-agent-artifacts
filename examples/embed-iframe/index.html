@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>用 iframe 嵌入 Open Agent Docs</title>
+    <title>用 iframe 嵌入 Open Agent Artifacts</title>
     <style>
       body { margin: 0; font: 14px/1.5 -apple-system, 'PingFang SC', sans-serif; background: #f3f4f6; color: #111827; }
       header { display: flex; gap: 12px; align-items: center; padding: 12px 20px; background: #111827; color: #fff; }
@@ -25,11 +25,11 @@
       <button id="zh">中文</button>
     </header>
     <main>
-      <iframe id="oad" title="Open Agent Docs" allow="clipboard-write"></iframe>
+      <iframe id="oad" title="Open Agent Artifacts" allow="clipboard-write"></iframe>
       <div id="log"></div>
     </main>
     <script>
-      // Open Agent Docs 在哪：?oad=http://127.0.0.1:8848（默认这个）；?page=<页面 id> 一打开就嵌这一页
+      // Open Agent Artifacts 在哪：?oad=http://127.0.0.1:8848（默认这个）；?page=<页面 id> 一打开就嵌这一页
       const q = new URLSearchParams(location.search)
       const OAD = (q.get('oad') || 'http://127.0.0.1:8848').replace(/\/$/, '')
       const frame = document.getElementById('oad')

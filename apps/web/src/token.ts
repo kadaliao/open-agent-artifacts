@@ -1,7 +1,7 @@
 // iframe 跨域嵌入时的登录（JWT）。只在嵌入模式（地址带 ?embed=1）里生效，别的时候什么都不做，照常用 cookie。
 //   - 地址里的 #token=<jwt>：读出来只放内存（不进 localStorage），马上用 history.replaceState 从地址栏抹掉；
 //     之后接口带 Authorization: Bearer，WebSocket 带 ?token=（见 api.ts、conn.ts）。
-//   - 宿主发来 { type: 'oad:token', token }：换新的。只认 /auth/config 的 allowed_origins（OAD_ALLOWED_ORIGINS）里的 origin，
+//   - 宿主发来 { type: 'oad:token', token }：换新的。只认 /auth/config 的 allowed_origins（OAA_ALLOWED_ORIGINS）里的 origin，
 //     和同源的；而且得是嵌着我们的那个窗口发的。
 //   - 发给宿主 { type: 'oad:auth-required', reason }：接口回 401（reason: 'unauthorized'），或者 token 离过期不到 60 秒（'expiring'）。
 //     同一个 token 每种原因只发一次，宿主回 oad:token。
@@ -88,7 +88,7 @@ export function takeHashToken(loc: Pick<Location, 'hash' | 'pathname' | 'search'
   return t || null
 }
 
-/** 宿主的 origin 能不能给我们 token：同源的，或者在 allowed 里（OAD_ALLOWED_ORIGINS，已经规范化成小写、没有结尾的 /） */
+/** 宿主的 origin 能不能给我们 token：同源的，或者在 allowed 里（OAA_ALLOWED_ORIGINS，已经规范化成小写、没有结尾的 /） */
 export function originAllowed(origin: string, allowed: readonly string[], self = location.origin) {
   if (!origin || origin === 'null') return false
   if (origin === self) return true
@@ -106,7 +106,7 @@ export async function handleTokenMessage(
   if (!d || typeof d !== 'object' || d.type !== 'oad:token' || typeof d.token !== 'string' || !d.token) return false
   if (e.source !== parent) return false
   if (!originAllowed(e.origin, await allowed())) {
-    console.warn(`[oad] 不认 ${e.origin} 发来的 token：把它加进 OAD_ALLOWED_ORIGINS`)
+    console.warn(`[oad] 不认 ${e.origin} 发来的 token：把它加进 OAA_ALLOWED_ORIGINS`)
     return false
   }
   setToken(d.token)

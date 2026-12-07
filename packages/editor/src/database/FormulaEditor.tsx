@@ -5,7 +5,7 @@ import { usePortalRoot } from '../react/context'
 import { useDb } from './cells'
 import { FUNCTIONS } from './functions'
 import { t } from './strings'
-import type { Prop } from '@open-agent-docs/client'
+import type { Prop } from '@open-agent-artifacts/client'
 import { TypeIcon } from './ui'
 
 interface Item {

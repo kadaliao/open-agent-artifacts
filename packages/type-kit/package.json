@@ -1,5 +1,5 @@
 {
-  "name": "@open-agent-docs/type-kit",
+  "name": "@open-agent-artifacts/type-kit",
   "version": "0.0.0",
   "private": true,
   "description": "Shared helpers for the built-in artifact types (copied into types/<id>/kit.js and kit.css), plus unit tests for the types' pure logic",

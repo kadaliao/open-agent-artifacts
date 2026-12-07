@@ -6,7 +6,7 @@ import { defaultClientConditions, defineConfig, type Plugin } from 'vite'
 
 // WASM 版 oad-markdown（packages/markdown-wasm）还没编出来时，用占位模块
 const wasm = fileURLToPath(new URL('../../packages/markdown-wasm', import.meta.url))
-const markdownAlias = { '@open-agent-docs/markdown': existsSync(wasm + '/dist/oad_markdown.js') ? wasm + '/dist/oad_markdown.js' : fileURLToPath(new URL('./src/markdown-fallback.ts', import.meta.url)) }
+const markdownAlias = { '@open-agent-artifacts/markdown': existsSync(wasm + '/dist/oad_markdown.js') ? wasm + '/dist/oad_markdown.js' : fileURLToPath(new URL('./src/markdown-fallback.ts', import.meta.url)) }
 
 const target = process.env.OAD_SERVER ?? 'http://localhost:8848'
 
@@ -29,7 +29,7 @@ function artifactRuntime(): Plugin {
 
 export default defineConfig({
   plugins: [react(), artifactRuntime()],
-  // 工作区里的包（@open-agent-docs/client、@open-agent-docs/editor）直接用源码，不用先打包
+  // 工作区里的包（@open-agent-artifacts/client、@open-agent-artifacts/editor）直接用源码，不用先打包
   resolve: { alias: { ...markdownAlias }, conditions: ['oad-source', ...defaultClientConditions] },
   server: {
     port: 5173,

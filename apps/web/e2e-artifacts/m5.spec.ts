@@ -1,12 +1,12 @@
 // M5 验收（docs/m5-contract.md §8 第 2–5 条）：真服务器、真浏览器、agent 走 MCP、模拟 OIDC 提供方（OAD_PORT+3）。
 //   2. 管理员建组；A 把一页设成“仅指定的人”只给设计组：组外的人在侧栏、搜索、链接卡片里都看不到，直接打开是“不存在”，组内的人能改；
 //      agent 进组能用 MCP 读、出组读不到；正打开这一页的人被收回后 2 秒内看到“你已没有权限”；
-//   3. SSO 按钮登录、第一次自动加入、组同步（进了设计组就看得到）、OAD_OIDC_ONLY（另起一个服务器，要 OAD_BIN）；
+//   3. SSO 按钮登录、第一次自动加入、组同步（进了设计组就看得到）、OAA_OIDC_ONLY（另起一个服务器，要 OAD_BIN）；
 //   4. 上面这些在审计页里查得到，能按动作筛、导出 CSV；
 //   5. 改内容 CSP 白名单后作品能从新来源加载脚本（本机静态服务 OAD_PORT+5）；改模型配置后 sample 用新的
 //      （第二个假模型 OAD_PORT+6），key 读不出来。
 // 截图（亮色、暗色）在 test-results/m5/，录屏在 test-results/m5/videos/（helpers.recordContext，系统 ffmpeg）。
-// pnpm --filter @open-agent-docs/web e2e:artifacts -- m5.spec
+// pnpm --filter @open-agent-artifacts/web e2e:artifacts -- m5.spec
 import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -255,7 +255,7 @@ test.describe.serial('M5 访问控制、SSO、审计、管理员设置', () => {
     await g.close()
   })
 
-  test('4. SSO：点按钮登录，第一次自动加入，按 groups 进了设计组，看得到设计稿；OAD_OIDC_ONLY 时登录页只有 SSO', async ({ browser }) => {
+  test('4. SSO：点按钮登录，第一次自动加入，按 groups 进了设计组，看得到设计稿；OAA_OIDC_ONLY 时登录页只有 SSO', async ({ browser }) => {
     const q = new URLSearchParams({ email: 'sso-designer@example.com', email_verified: 'true', groups: 'design,unknown', name: 'SSO 设计师', sub: '', error: '' })
     expect((await fetch(`${OIDC.issuer}/__set?${q}`)).ok).toBe(true)
     const ctx = await browser.newContext({ viewport: { width: 1320, height: 900 } })
@@ -279,9 +279,9 @@ test.describe.serial('M5 访问控制、SSO、审计、管理员设置', () => {
     await ctx.close()
     await fetch(`${OIDC.issuer}/__reset`)
 
-    // OAD_OIDC_ONLY：另起一个服务器（同一个二进制、同一个模拟提供方）
+    // OAA_OIDC_ONLY：另起一个服务器（同一个二进制、同一个模拟提供方）
     const bin = process.env.OAD_BIN
-    test.skip(!bin, '没有 OAD_BIN：OAD_OIDC_ONLY 要另起一个服务器')
+    test.skip(!bin, '没有 OAD_BIN：OAA_OIDC_ONLY 要另起一个服务器')
     const data = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'oad-m5-only-'))
     const srv = spawn(bin!, ['serve', '--port', String(onlyPort)], {
       cwd: root,
@@ -290,16 +290,16 @@ test.describe.serial('M5 访问控制、SSO、审计、管理员设置', () => {
         PATH: process.env.PATH ?? '',
         HOME: process.env.HOME ?? '',
         TMPDIR: process.env.TMPDIR ?? tmpdir(),
-        OAD_AUTH: 'local',
-        OAD_DATA_DIR: data,
-        OAD_WEB_DIR: process.env.OAD_WEB_DIR ?? join(root, 'apps/web/dist'),
-        OAD_ADMIN_EMAIL: ADMIN.email,
-        OAD_ADMIN_PASSWORD: ADMIN.password,
-        OAD_OIDC_ISSUER: OIDC.issuer,
-        OAD_OIDC_CLIENT_ID: 'oad-e2e',
-        OAD_OIDC_CLIENT_SECRET: 'e2e-secret',
-        OAD_OIDC_LABEL: OIDC.label,
-        OAD_OIDC_ONLY: '1',
+        OAA_AUTH: 'local',
+        OAA_DATA_DIR: data,
+        OAA_WEB_DIR: process.env.OAA_WEB_DIR ?? join(root, 'apps/web/dist'),
+        OAA_ADMIN_EMAIL: ADMIN.email,
+        OAA_ADMIN_PASSWORD: ADMIN.password,
+        OAA_OIDC_ISSUER: OIDC.issuer,
+        OAA_OIDC_CLIENT_ID: 'oad-e2e',
+        OAA_OIDC_CLIENT_SECRET: 'e2e-secret',
+        OAA_OIDC_LABEL: OIDC.label,
+        OAA_OIDC_ONLY: '1',
         RUST_LOG: 'warn',
       },
     })

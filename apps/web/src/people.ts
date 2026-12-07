@@ -1,5 +1,5 @@
-// 工作区里认识的人和 Agent：用 @open-agent-docs/editor 的（绑上网页的客户端）。
-import { loadAgents as load, useAgents as use, usePeople as usePeopleOf, type Candidate } from '@open-agent-docs/editor'
+// 工作区里认识的人和 Agent：用 @open-agent-artifacts/editor 的（绑上网页的客户端）。
+import { loadAgents as load, useAgents as use, usePeople as usePeopleOf, type Candidate } from '@open-agent-artifacts/editor'
 import { client, type Me, type Person, type Thread } from './api'
 
 export type { Candidate }

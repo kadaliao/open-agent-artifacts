@@ -1,9 +1,9 @@
-// 跨域 iframe + JWT：宿主（http://localhost:<端口>）嵌 Open Agent Docs（http://127.0.0.1:<另一个端口>，OAD_AUTH=jwt），
+// 跨域 iframe + JWT：宿主（http://localhost:<端口>）嵌 Open Agent Artifacts（http://127.0.0.1:<另一个端口>，OAA_AUTH=jwt），
 // 第三方 cookie 用不上，全靠 #token= 和 postMessage。
 //   - #token= 读走后地址栏里没有了；接口带 Bearer、WebSocket 带 ?token=，打字存得上；
 //   - 一开始给的 token 不对：iframe 发 oad:auth-required（unauthorized），宿主回 oad:token，iframe 用它登录上；
 //   - token 快过期（不到 60 秒）：iframe 发 oad:auth-required（expiring），宿主回新的，接着用。
-// 这个测试自己起一个 jwt 模式的服务器（不用 playwright.config 里那个不登录的）：OAD_BIN 或 target/debug/open-agent-docs。
+// 这个测试自己起一个 jwt 模式的服务器（不用 playwright.config 里那个不登录的）：OAD_BIN 或 target/debug/open-agent-artifacts。
 import { expect, test, type Frame, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHmac } from 'node:crypto'
@@ -14,7 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const bin = process.env.OAD_BIN ?? [join(root, 'target/debug/open-agent-docs'), join(root, 'target/release/open-agent-docs')].find(existsSync)
+const bin = process.env.OAD_BIN ?? [join(root, 'target/debug/open-agent-artifacts'), join(root, 'target/release/open-agent-artifacts')].find(existsSync)
 const OAD_PORT = 18871
 const HOST_PORT = 18872
 const OAD = `http://127.0.0.1:${OAD_PORT}`
@@ -72,11 +72,11 @@ test.beforeAll(async () => {
   oad = spawn(bin!, ['serve', '--port', String(OAD_PORT)], {
     env: {
       ...process.env,
-      OAD_AUTH: 'jwt',
-      OAD_JWT_SECRET: SECRET,
-      OAD_ALLOWED_ORIGINS: HOST,
-      OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-e2e-jwt-')),
-      OAD_WEB_DIR: join(root, 'apps/web/dist'),
+      OAA_AUTH: 'jwt',
+      OAA_JWT_SECRET: SECRET,
+      OAA_ALLOWED_ORIGINS: HOST,
+      OAA_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-e2e-jwt-')),
+      OAA_WEB_DIR: join(root, 'apps/web/dist'),
       RUST_LOG: 'warn',
     },
     stdio: ['ignore', 'ignore', 'inherit'],

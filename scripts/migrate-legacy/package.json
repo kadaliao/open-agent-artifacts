@@ -1,13 +1,13 @@
 {
-  "name": "@open-agent-docs/migrate-legacy",
+  "name": "@open-agent-artifacts/migrate-legacy",
   "private": true,
   "type": "module",
-  "description": "把旧版（Python）Open Agent Docs 的数据导进新版",
+  "description": "把旧版（Python 版）的数据导进 Open Agent Artifacts",
   "bin": {
     "oad-migrate-legacy": "./migrate.mjs"
   },
   "scripts": {
-    "prepare-client": "pnpm --filter @open-agent-docs/client build",
+    "prepare-client": "pnpm --filter @open-agent-artifacts/client build",
     "migrate": "node migrate.mjs",
     "test": "node --test 'test/*.test.mjs'",
     "e2e": "node test-e2e.mjs"
@@ -16,6 +16,6 @@
     "node": ">=22.5"
   },
   "dependencies": {
-    "@open-agent-docs/client": "workspace:*"
+    "@open-agent-artifacts/client": "workspace:*"
   }
 }

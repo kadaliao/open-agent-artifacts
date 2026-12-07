@@ -1,4 +1,4 @@
-// @open-agent-docs/artifact-runtime/host：网页 import 这个（dist/host.js）；公开链接页面用 IIFE 版（dist/host.iife.js → window.OaaHost）。
+// @open-agent-artifacts/artifact-runtime/host：网页 import 这个（dist/host.js）；公开链接页面用 IIFE 版（dist/host.iife.js → window.OaaHost）。
 export {
   capabilityInfo,
   createArtifactHost,

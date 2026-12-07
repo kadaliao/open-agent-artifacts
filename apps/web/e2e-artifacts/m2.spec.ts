@@ -1,6 +1,6 @@
 // M2 验收（docs/m2-contract.md §8）：报名表（db）、看板（databases）、多人页面（room）、叫 agent（agent）、sample。
 // 真服务器、真浏览器、agent 走 MCP；sample 指向 e2e-artifacts/fake-llm.mjs。
-// pnpm --filter @open-agent-docs/web e2e:artifacts
+// pnpm --filter @open-agent-artifacts/web e2e:artifacts
 import { expect, request as pwRequest, test, type APIRequestContext, type BrowserContext } from '@playwright/test'
 import { ADMIN } from '../playwright.artifacts.config'
 import { contextFor, frame, idOf, invite, login, makeAgent, openArtifact, type Mcp } from './helpers'

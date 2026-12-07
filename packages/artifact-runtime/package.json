@@ -1,15 +1,15 @@
 {
-  "name": "@open-agent-docs/artifact-runtime",
+  "name": "@open-agent-artifacts/artifact-runtime",
   "version": "0.4.0",
   "description": "Runtime and host bridge for sandboxed HTML artifacts: window.oaa inside the page (runtime.js), createArtifactHost + HTTP adapters for the embedding app (host.js)",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kadaliao/open-agent-docs.git",
+    "url": "git+https://github.com/kadaliao/open-agent-artifacts.git",
     "directory": "packages/artifact-runtime"
   },
-  "homepage": "https://github.com/kadaliao/open-agent-docs#readme",
-  "bugs": "https://github.com/kadaliao/open-agent-docs/issues",
+  "homepage": "https://github.com/kadaliao/open-agent-artifacts#readme",
+  "bugs": "https://github.com/kadaliao/open-agent-artifacts/issues",
   "type": "module",
   "types": "./dist/oaa.d.ts",
   "exports": {

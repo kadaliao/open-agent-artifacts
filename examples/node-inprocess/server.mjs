@@ -1,9 +1,9 @@
-// Express 宿主：Open Agent Docs 在同一个进程里跑（@open-agent-docs/server），宿主自己的路由在前面，其余请求转给它。
-// 宿主用 header 登录告诉 Open Agent Docs 是谁（这里演示用一个固定的用户；真实服务从自己的会话里取）。
+// Express 宿主：Open Agent Artifacts 在同一个进程里跑（@open-agent-artifacts/server），宿主自己的路由在前面，其余请求转给它。
+// 宿主用 header 登录告诉 Open Agent Artifacts 是谁（这里演示用一个固定的用户；真实服务从自己的会话里取）。
 import express from 'express'
-import { start } from '@open-agent-docs/server'
+import { start } from '@open-agent-artifacts/server'
 
-const SECRET = process.env.OAD_HEADER_SECRET ?? 'demo-secret-change-me'
+const SECRET = process.env.OAA_HEADER_SECRET ?? 'demo-secret-change-me'
 
 export async function createApp({ dataDir = './data-node-inprocess' } = {}) {
   const oad = await start({ dataDir, auth: 'header', headerSecret: SECRET })

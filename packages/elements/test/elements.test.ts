@@ -5,7 +5,7 @@ import { jwtExp, type OadBaseElement } from '../src/base.ts'
 import { addCss, toShadowCss } from '../src/styles.ts'
 import { OadDatabaseElement, OadEditorElement, OadViewerElement } from '../src/index.ts'
 
-vi.mock('@open-agent-docs/markdown', () => ({
+vi.mock('@open-agent-artifacts/markdown', () => ({
   default: async () => {},
   toHtml: (md: string) => `<div class="oad-content"><p>转出来的：${md}</p></div>`,
 }))

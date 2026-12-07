@@ -1,11 +1,11 @@
-"""冒烟测试：起 FastAPI 宿主（Open Agent Docs 跟着起来）、两个用户各自经宿主建页面、按各自的身份读回来、关掉。"""
+"""冒烟测试：起 FastAPI 宿主（Open Agent Artifacts 跟着起来）、两个用户各自经宿主建页面、按各自的身份读回来、关掉。"""
 import os
 import tempfile
 
 import httpx
 from fastapi.testclient import TestClient
 
-import open_agent_docs as oad
+import open_agent_artifacts as oad
 
 
 def test_smoke():
@@ -16,7 +16,7 @@ def test_smoke():
         host.DATA_DIR = d
         with TestClient(host.app) as c:
             server = host.app.state.oad
-            assert server.mode == "inprocess"  # 装了 open-agent-docs[server]：进程内
+            assert server.mode == "inprocess"  # 装了 open-agent-artifacts[server]：进程内
             assert c.get("/host").json()["message"] == "宿主自己的接口"
 
             alice = {"x-demo-user": "alice"}

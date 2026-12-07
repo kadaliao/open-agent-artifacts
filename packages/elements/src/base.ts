@@ -1,8 +1,8 @@
 // 三个元素共用的部分：Shadow DOM 和样式、登录（token 属性 / el.token / el.getToken）、客户端、事件、属性变了重连、移除时释放。
 // 只引客户端的 core 和编辑器的 i18n（很小）：<oad-viewer> 用不到 React 编辑器，编辑器、数据库视图的代码在 start() 里按需加载。
-import { createClient, isApiError, type OadClient } from '@open-agent-docs/client/core'
-import { setLocale } from '@open-agent-docs/editor/i18n'
-import { clientUrlResolver, type UrlResolver } from '@open-agent-docs/editor/resolve'
+import { createClient, isApiError, type OadClient } from '@open-agent-artifacts/client/core'
+import { setLocale } from '@open-agent-artifacts/editor/i18n'
+import { clientUrlResolver, type UrlResolver } from '@open-agent-artifacts/editor/resolve'
 import { adoptStyles, releaseStyles } from './styles.ts'
 import type { OadErrorDetail, OadNavigateDetail, TokenProvider } from './types.ts'
 
@@ -122,7 +122,7 @@ export abstract class OadBaseElement extends HTMLElement {
   set theme(v: string) {
     this.setAttribute('theme', v)
   }
-  /** 这个元素用的客户端（@open-agent-docs/client）：想自己调接口时拿来用，登录方式和元素一样 */
+  /** 这个元素用的客户端（@open-agent-artifacts/client）：想自己调接口时拿来用，登录方式和元素一样 */
   get client(): OadClient {
     return (this._client ??= this.makeClient())
   }

@@ -1,6 +1,6 @@
-/* 只读 HTML（GET /pages/{id}/content?format=html、@open-agent-docs/markdown 的 toHtml）的样式。只在 .oad-content 里生效，不碰宿主的别的东西。
+/* 只读 HTML（GET /pages/{id}/content?format=html、@open-agent-artifacts/markdown 的 toHtml）的样式。只在 .oad-content 里生效，不碰宿主的别的东西。
    长相照着编辑器（packages/editor/src/style.css 的 .oad-prose）抄的：字号、行高、间距、颜色一样。
-   服务器 GET /embed/content.css 和 @open-agent-docs/markdown/content.css 都是这一份（crates/oad-markdown/content.css）。
+   服务器 GET /embed/content.css 和 @open-agent-artifacts/markdown/content.css 都是这一份（crates/oad-markdown/content.css）。
    颜色、字体用 --oad-* 变量换（和编辑器同名），在 .oad-content 或它的任何祖先上设都行。
    明暗：跟系统；祖先或它自己上放 data-theme="light|dark" 就按那个。 */
 

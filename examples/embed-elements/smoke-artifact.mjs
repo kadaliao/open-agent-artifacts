@@ -1,12 +1,12 @@
-// 冒烟测试：<oaa-artifact>（docs/m5-contract.md §6）。起一个 JWT 登录的 Open Agent Docs 和宿主的 server.mjs，用浏览器打开 /artifact：
+// 冒烟测试：<oaa-artifact>（docs/m5-contract.md §6）。起一个 JWT 登录的 Open Agent Artifacts 和宿主的 server.mjs，用浏览器打开 /artifact：
 //   1. 显示：oaa-ready，iframe 里的作品画出来了（sandbox、票据地址在服务器上）；
 //   2. 共享状态投票：Alice 投、Bob 打开看到，Bob 投、Alice 那边实时变；
 //   3. 自动高度：作品里展开一段，iframe 跟着变高，不出滚动条；
 //   4. token 续上：开头给一个 62 秒的 JWT，元素过期前 60 秒自己换；再换成一个服务器不认的，投票时 401 → getToken → 重发成功；
 //   5. 没权限：不在任何工作区的 guest 看同一个作品，oaa-error，界面上写一行；
 // 另外：主题、语言马上传给页面；downloads → oaa-download 和浏览器下载；follow="live" 时后端发新版本，元素自动换上。
-//   OAD_BINARY=/path/to/open-agent-docs node smoke-artifact.mjs
-// 服务器的作品运行时（/c/…/__oaa/runtime.js）来自网页的构建产物：OAD_WEB_DIR 不给时用仓库里的 apps/web/dist（要有 resize 的新运行时）。
+//   OAA_BINARY=/path/to/open-agent-artifacts node smoke-artifact.mjs
+// 服务器的作品运行时（/c/…/__oaa/runtime.js）来自网页的构建产物：OAA_WEB_DIR 不给时用仓库里的 apps/web/dist（要有 resize 的新运行时）。
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import net from 'node:net'
@@ -17,8 +17,8 @@ import { chromium } from 'playwright-core'
 const here = new URL('.', import.meta.url).pathname
 const root = join(here, '../..')
 const bin =
-  process.env.OAD_BINARY ?? process.env.OAD_BIN ?? [join(root, 'target/release/open-agent-docs'), join(root, 'target/debug/open-agent-docs')].find(existsSync) ?? 'open-agent-docs'
-const webDir = process.env.OAD_WEB_DIR ?? join(root, 'apps/web/dist')
+  process.env.OAA_BINARY ?? process.env.OAD_BIN ?? [join(root, 'target/release/open-agent-artifacts'), join(root, 'target/debug/open-agent-artifacts')].find(existsSync) ?? 'open-agent-artifacts'
+const webDir = process.env.OAA_WEB_DIR ?? join(root, 'apps/web/dist')
 const shots = process.env.SHOTS ?? tmpdir()
 // 空闲的端口（同一台机器上可能还有别的服务在跑）
 const freePort = () =>
@@ -29,9 +29,9 @@ const freePort = () =>
     })
     srv.on('error', reject)
   })
-const OAD_PORT = Number(process.env.OAD_PORT) || (await freePort())
+const OAA_PORT = Number(process.env.OAA_PORT) || (await freePort())
 const PORT = Number(process.env.PORT) || (await freePort())
-const OAD = `http://127.0.0.1:${OAD_PORT}`
+const OAD = `http://127.0.0.1:${OAA_PORT}`
 const SECRET = 'demo-jwt-secret-' + Math.random().toString(36).slice(2)
 const kids = []
 const stop = () => kids.forEach((k) => k.kill())
@@ -55,8 +55,8 @@ const fail = (msg) => {
 
 // 0. 要用到的包先打好（client 的 node 入口要有作品的方法，elements 要有 <oaa-artifact>）
 for (const [pkg, file, needle] of [
-  ['@open-agent-docs/client', 'packages/client/dist/node.js', 'publishDir'],
-  ['@open-agent-docs/elements', 'packages/elements/dist/elements.js', 'oaa-artifact'],
+  ['@open-agent-artifacts/client', 'packages/client/dist/node.js', 'publishDir'],
+  ['@open-agent-artifacts/elements', 'packages/elements/dist/elements.js', 'oaa-artifact'],
 ]) {
   const f = join(root, file)
   if (!existsSync(f) || process.env.REBUILD || !readFileSync(f, 'utf8').includes(needle)) {
@@ -64,19 +64,19 @@ for (const [pkg, file, needle] of [
     if (r.status) fail(pkg + ' 打包失败')
   }
 }
-if (!existsSync(join(webDir, '_oaa/runtime.js'))) fail(`${webDir}/_oaa/runtime.js 不存在：先 pnpm --filter @open-agent-docs/web build，或者设 OAD_WEB_DIR`)
+if (!existsSync(join(webDir, '_oaa/runtime.js'))) fail(`${webDir}/_oaa/runtime.js 不存在：先 pnpm --filter @open-agent-artifacts/web build，或者设 OAA_WEB_DIR`)
 if (!readFileSync(join(webDir, '_oaa/runtime.js'), 'utf8').includes('resize')) fail(`${webDir}/_oaa/runtime.js 是旧的（没有 resize）：重新 build 网页`)
 
-// 1. Open Agent Docs（JWT 登录，允许宿主的源：CORS、内容的 frame-ancestors）
+// 1. Open Agent Artifacts（JWT 登录，允许宿主的源：CORS、内容的 frame-ancestors）
 kids.push(
-  spawn(bin, ['serve', '--port', String(OAD_PORT)], {
+  spawn(bin, ['serve', '--port', String(OAA_PORT)], {
     env: {
       ...process.env,
-      OAD_AUTH: 'jwt',
-      OAD_JWT_SECRET: SECRET,
-      OAD_ALLOWED_ORIGINS: `http://localhost:${PORT}`,
-      OAD_DATA_DIR: mkdtempSync(join(process.env.TMPDIR_OAD ?? tmpdir(), 'oad-embed-artifact-')),
-      OAD_WEB_DIR: webDir,
+      OAA_AUTH: 'jwt',
+      OAA_JWT_SECRET: SECRET,
+      OAA_ALLOWED_ORIGINS: `http://localhost:${PORT}`,
+      OAA_DATA_DIR: mkdtempSync(join(process.env.TMPDIR_OAD ?? tmpdir(), 'oad-embed-artifact-')),
+      OAA_WEB_DIR: webDir,
       RUST_LOG: 'warn',
     },
     stdio: 'inherit',
@@ -85,7 +85,7 @@ kids.push(
 await wait(`${OAD}/api/v1/auth/config`)
 
 // 2. 宿主
-kids.push(spawn(process.execPath, ['server.mjs'], { cwd: here, env: { ...process.env, PORT: String(PORT), OAD_URL: OAD, OAD_JWT_SECRET: SECRET }, stdio: 'inherit' }))
+kids.push(spawn(process.execPath, ['server.mjs'], { cwd: here, env: { ...process.env, PORT: String(PORT), OAA_URL: OAD, OAA_JWT_SECRET: SECRET }, stdio: 'inherit' }))
 await wait(`http://127.0.0.1:${PORT}/`)
 
 // 没装 Playwright 自带的 Chromium 时用本机的 Chrome（不下载浏览器）；OAA_E2E_CHANNEL 可以指定

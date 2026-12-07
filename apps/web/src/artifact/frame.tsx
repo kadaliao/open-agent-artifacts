@@ -14,7 +14,7 @@ import {
   type ArtifactHost,
   type Peer,
   type Person,
-} from '@open-agent-docs/artifact-runtime/host'
+} from '@open-agent-artifacts/artifact-runtime/host'
 import { useEffect, useRef, useState } from 'react'
 import { authHeaders, type Me } from '../api'
 import { EMBED, post } from '../embed'

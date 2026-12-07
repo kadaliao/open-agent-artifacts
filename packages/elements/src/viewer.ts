@@ -1,21 +1,21 @@
 // <oad-viewer page-id="…" base-url="…" token="…">：只读的正文。不用 React、不连 WebSocket，打开最快。
 // 正文用服务器的 GET /pages/{id}/content?format=html（{ html, version }，标签和属性是白名单过的）；
-// 服务器还没有 format=html（旧版本）时，取 Markdown 用 @open-agent-docs/markdown 在浏览器里转（WASM，用到才下载）。
+// 服务器还没有 format=html（旧版本）时，取 Markdown 用 @open-agent-artifacts/markdown 在浏览器里转（WASM，用到才下载）。
 // 样式：服务器的 /embed/content.css（content-css 属性可以换成别的地址）。
-import { isApiError } from '@open-agent-docs/client/core'
+import { isApiError } from '@open-agent-artifacts/client/core'
 import { OadBaseElement } from './base.ts'
 import type { OadViewerElement as Api } from './types.ts'
 
-/** 旧服务器的退路：Markdown → HTML。@open-agent-docs/markdown 有 toHtml 就用它（和服务器同一份代码），没有就原样显示 */
+/** 旧服务器的退路：Markdown → HTML。@open-agent-artifacts/markdown 有 toHtml 就用它（和服务器同一份代码），没有就原样显示 */
 export async function markdownToHtml(md: string): Promise<string> {
   try {
-    const m = (await import('@open-agent-docs/markdown')) as unknown as { default?: () => Promise<unknown>; toHtml?: (md: string) => string }
+    const m = (await import('@open-agent-artifacts/markdown')) as unknown as { default?: () => Promise<unknown>; toHtml?: (md: string) => string }
     if (typeof m.toHtml === 'function') {
       await m.default?.()
       return m.toHtml(md)
     }
   } catch (e) {
-    console.warn('[oad] @open-agent-docs/markdown 加载失败，按纯文本显示', e)
+    console.warn('[oad] @open-agent-artifacts/markdown 加载失败，按纯文本显示', e)
   }
   return `<div class="oad-content"><pre style="white-space:pre-wrap">${escapeHtml(md)}</pre></div>`
 }

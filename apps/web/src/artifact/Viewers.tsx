@@ -1,7 +1,7 @@
 // 作品顶栏上正在看的人（docs/m2-contract.md §7，来自 room）：头像叠在一起，最多 5 个，多的显示 +N，悬停显示名字。
 // 同一个人几个标签页只算一次，自己不显示（和文档页顶栏的“正在看”一样，人数里算上自己）。
 // 别闪：有人换版本、重新加载页面时，他的房间连接会先断再连，在别人这里是“走了又回来”；走了的人多留一会儿再去掉。
-import type { Peer } from '@open-agent-docs/artifact-runtime/host'
+import type { Peer } from '@open-agent-artifacts/artifact-runtime/host'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getLocale, useLocale } from '../i18n'
 import { colorFor, initials } from '../lib'

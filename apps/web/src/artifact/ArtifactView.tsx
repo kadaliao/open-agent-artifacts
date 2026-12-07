@@ -3,8 +3,8 @@
 // 另有 ArtifactFull：/p/{id}/full，只有 iframe 和宿主桥（新标签页全屏打开）。
 // 类型作品（docs/m3-contract.md §7）：顶栏显示类型名，“更多 → 类型说明”看 SKILL.md；类型不可用时代替 iframe 显示提示；
 // 内容的新版本由页面自己重读（content.onVersion），不弹“有新版本”。
-import { capabilityInfo, type Peer } from '@open-agent-docs/artifact-runtime/host'
-import { CommentsPanel, usePageComments } from '@open-agent-docs/editor'
+import { capabilityInfo, type Peer } from '@open-agent-artifacts/artifact-runtime/host'
+import { CommentsPanel, usePageComments } from '@open-agent-artifacts/editor'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, authHeaders, client, type Me, type Person, type Thread } from '../api'
 import { ShareDialog } from '../history/Share'

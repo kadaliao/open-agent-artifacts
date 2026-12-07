@@ -1,5 +1,5 @@
 // 登录页：邮箱和密码；服务器配了 SSO（docs/m5-contract.md §3，auth_config.oidc）时上面多一个 SSO 按钮，文字是配置的 label。
-// only（OAD_OIDC_ONLY）时只显示 SSO，下面一个“用密码登录”的小入口（/login?password=1，保底）。
+// only（OAA_OIDC_ONLY）时只显示 SSO，下面一个“用密码登录”的小入口（/login?password=1，保底）。
 // SSO 回调失败会带着错误码（?error=）跳回来：显示成对应的话，不显示提供方的原始报错；读完就从地址栏去掉。
 import { useState } from 'react'
 import { ssoErrorKey, ssoStartUrl } from './access/model'

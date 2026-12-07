@@ -1,5 +1,5 @@
 // 文档 M3 的接口（docs/m3-contract.md §8.4、§10）：修订建议、导出。导入在 importDoc.ts（侧栏用，在主包里，分开免得把这些也带进主包）。
-// @open-agent-docs/client 的类型由服务器那一路重新生成（docs/openapi.json），合并前这里先手写，合并时再换成 client 里的。
+// @open-agent-artifacts/client 的类型由服务器那一路重新生成（docs/openapi.json），合并前这里先手写，合并时再换成 client 里的。
 import { API, authHeaders, client } from '../api'
 import { fail, lang } from './http'
 import { dispositionName, type ExportFormat } from './util'

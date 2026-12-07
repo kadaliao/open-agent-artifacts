@@ -215,9 +215,9 @@ describe('其它', () => {
     expect(((calls[0].body as FormData).get('file') as File).name).toBe('a.txt')
   })
 
-  it('Node 里带 User-Agent: open-agent-docs-js/<版本>', async () => {
+  it('Node 里带 User-Agent: open-agent-artifacts-js/<版本>', async () => {
     const { fetch, calls } = fakeFetch(() => json({}))
     await createClient({ fetch }).me()
-    expect(calls[0].headers['user-agent']).toMatch(/^open-agent-docs-js\/\d+\.\d+\.\d+/)
+    expect(calls[0].headers['user-agent']).toMatch(/^open-agent-artifacts-js\/\d+\.\d+\.\d+/)
   })
 })

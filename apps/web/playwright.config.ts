@@ -1,6 +1,6 @@
-// 端到端测试：默认自己起一个真服务器（cargo run -p oad-bin -- serve，OAD_AUTH=none，临时数据目录），网页用 apps/web/dist。
-// 先 `pnpm --filter @open-agent-docs/web build`。已经有服务器在跑：OAD_URL=http://127.0.0.1:8848 pnpm e2e。
-// 有编好的二进制：OAD_BIN=/path/to/open-agent-docs，省掉 cargo run。
+// 端到端测试：默认自己起一个真服务器（cargo run -p oad-bin -- serve，OAA_AUTH=none，临时数据目录），网页用 apps/web/dist。
+// 先 `pnpm --filter @open-agent-artifacts/web build`。已经有服务器在跑：OAD_URL=http://127.0.0.1:8848 pnpm e2e。
+// 有编好的二进制：OAD_BIN=/path/to/open-agent-artifacts，省掉 cargo run。
 // 本机没装 Playwright 自带的 Chromium 时用系统的 Chrome（OAA_E2E_CHANNEL 可以指定）。
 import { chromium, defineConfig, devices } from '@playwright/test'
 import { existsSync, mkdtempSync } from 'node:fs'
@@ -50,9 +50,9 @@ export default defineConfig({
         stdout: 'ignore',
         stderr: 'pipe',
         env: {
-          OAD_AUTH: 'none',
-          OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-e2e-')),
-          OAD_WEB_DIR: join(root, 'apps/web/dist'),
+          OAA_AUTH: 'none',
+          OAA_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-e2e-')),
+          OAA_WEB_DIR: join(root, 'apps/web/dist'),
           RUST_LOG: 'warn',
         },
       },

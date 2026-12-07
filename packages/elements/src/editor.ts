@@ -1,6 +1,6 @@
 // <oad-editor page-id="…" base-url="…" token="…" comments readonly>：标题 + 协作编辑器（+ 评论栏）。
 // 界面（React、Tiptap、Yjs）在 editor-app.tsx，第一次用到时才加载。
-import type { PageConn } from '@open-agent-docs/client/core'
+import type { PageConn } from '@open-agent-artifacts/client/core'
 import { OadBaseElement } from './base.ts'
 import type { OadEditorElement as Api } from './types.ts'
 

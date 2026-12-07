@@ -1,5 +1,5 @@
 // M5 的接口（docs/m5-contract.md §1.6、§2、§4、§5）：节点的访问设置、用户组、审计日志、工作区设置。
-// @open-agent-docs/client 里还没有（A、B 合并后由合并的人登记、重新生成），先用 client.request 照约定的形状调；
+// @open-agent-artifacts/client 里还没有（A、B 合并后由合并的人登记、重新生成），先用 client.request 照约定的形状调；
 // 响应里拿不准的地方（列表放在哪个键、翻页的游标叫什么）在 normalize* 里都认，记在约定 §9。
 import { API, authHeaders, client, type Role } from '../api'
 import { fail } from '../docs/http'

@@ -1,6 +1,6 @@
 // 发布的东西版本号统一（和 Cargo.toml 的 [workspace.package] version 一样）：检查一遍；`node scripts/versions.mjs 0.3.0` 一起改。
-//   JS 包（packages/*，新加的包自动算进来），@open-agent-docs/client 的 src/version.ts（User-Agent 里的版本）；
-//   Python SDK（pyproject、_version.py、[server] 依赖的版本）、进程内服务器 open-agent-docs-server、Rust SDK、服务器的 Cargo workspace。
+//   JS 包（packages/*，新加的包自动算进来），@open-agent-artifacts/client 的 src/version.ts（User-Agent 里的版本）；
+//   Python SDK（pyproject、_version.py、[server] 依赖的版本）、进程内服务器 open-agent-artifacts-server、Rust SDK、服务器的 Cargo workspace。
 // Go SDK 的版本由 go generate 从 docs/openapi.json 的 info.version 来：改完版本号要重新生成 openapi.json 和各 SDK 的代码（见 docs/sdk-contract.md §15）。
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,8 +15,8 @@ const others = [
   ['Cargo.toml', new RegExp(`(?<=\\[workspace\\.package\\][^\\[]*?\\nversion = ")${V}(?=")`)],
   ['sdks/rust/Cargo.toml', new RegExp(`(?<=\\[workspace\\.package\\][^\\[]*?\\nversion = ")${V}(?=")`)],
   ['sdks/python/pyproject.toml', new RegExp(`(?<=\\nversion = ")${V}(?=")`)],
-  ['sdks/python/pyproject.toml', new RegExp(`(?<="open-agent-docs-server==)${V}(?=")`)],
-  ['sdks/python/src/open_agent_docs/_version.py', new RegExp(`(?<=__version__ = ")${V}(?=")`)],
+  ['sdks/python/pyproject.toml', new RegExp(`(?<="open-agent-artifacts-server==)${V}(?=")`)],
+  ['sdks/python/src/open_agent_artifacts/_version.py', new RegExp(`(?<=__version__ = ")${V}(?=")`)],
   ['crates/oad-py/pyproject.toml', new RegExp(`(?<=\\nversion = ")${V}(?=")`)],
   ['packages/client/src/version.ts', new RegExp(`(?<=export const VERSION = ')${V}(?=')`)],
 ]
@@ -73,7 +73,7 @@ if (want) {
   for (const p of pkgs)
     for (const k of ['dependencies', 'peerDependencies'])
       for (const [n, v] of Object.entries(p.j[k] ?? {}))
-        if (n.startsWith('@open-agent-docs/') && v !== 'workspace:*') {
+        if (n.startsWith('@open-agent-artifacts/') && v !== 'workspace:*') {
           console.error(`✗ ${p.j.name} 的 ${k}.${n} 应该是 workspace:*`)
           bad = true
         }

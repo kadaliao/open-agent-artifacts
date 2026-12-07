@@ -315,7 +315,7 @@ export function taskRows(n: number, people: string[], opts: { ids?: string[]; mo
     if (rnd() < 0.9) props.est = Math.round(rnd() * 40) + 1
     if (rnd() < 0.7) props.cost = Math.round(rnd() * 5000) * 10
     if (rnd() < 0.4) props.ok = true
-    if (rnd() < 0.3) props.link = `https://github.com/kadaliao/open-agent-docs/issues/${100 + i}`
+    if (rnd() < 0.3) props.link = `https://github.com/kadaliao/open-agent-artifacts/issues/${100 + i}`
     if (opts.images?.length && rnd() < 0.85) props.files = [{ url: pick(opts.images), name: 'cover.svg' }]
     out.push({ id: opts.ids?.[i], props, created_at: Date.now() - i * 3_600_000 })
   }

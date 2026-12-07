@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>跨域 + JWT 嵌入 Open Agent Docs</title>
+    <title>跨域 + JWT 嵌入 Open Agent Artifacts</title>
     <style>
       body { margin: 0; font: 14px/1.5 -apple-system, 'PingFang SC', sans-serif; background: #f3f4f6; color: #111827; }
       header { display: flex; gap: 12px; align-items: center; padding: 12px 20px; background: #111827; color: #fff; }
@@ -13,9 +13,9 @@
     </style>
   </head>
   <body>
-    <header><b>我的产品</b><span>（另一个域名，用 JWT 登录 Open Agent Docs）</span></header>
+    <header><b>我的产品</b><span>（另一个域名，用 JWT 登录 Open Agent Artifacts）</span></header>
     <main>
-      <iframe id="oad" title="Open Agent Docs" allow="clipboard-write"></iframe>
+      <iframe id="oad" title="Open Agent Artifacts" allow="clipboard-write"></iframe>
       <div id="log"></div>
     </main>
     <script type="module">
@@ -34,7 +34,7 @@
         if (e.origin !== OAD || !e.data || typeof e.data.type !== 'string' || !e.data.type.startsWith('oad:')) return
         window.__oadMessages.push(e.data)
         log('← ' + JSON.stringify(e.data))
-        // 401 或者 token 快过期了：要个新的发过去（targetOrigin 写死成 Open Agent Docs 的地址，别用 '*'）
+        // 401 或者 token 快过期了：要个新的发过去（targetOrigin 写死成 Open Agent Artifacts 的地址，别用 '*'）
         if (e.data.type === 'oad:auth-required') {
           frame.contentWindow.postMessage({ type: 'oad:token', token: await getToken() }, OAD)
           window.__oadRefreshed = (window.__oadRefreshed || 0) + 1
@@ -44,7 +44,7 @@
 
       const r = await fetch('/token')
       if (!r.ok) {
-        log('宿主没设 OAD_JWT_SECRET：OAD_JWT_SECRET=<和服务器一样的> pnpm start')
+        log('宿主没设 OAA_JWT_SECRET：OAA_JWT_SECRET=<和服务器一样的> pnpm start')
       } else {
         const page = q.get('page') || (await (await fetch('/demo-page')).json()).id
         // token 放在 # 后面：不进服务器日志、不进 Referer；iframe 读走后会从地址栏抹掉

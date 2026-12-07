@@ -1,19 +1,19 @@
-// 宿主的 Node 服务（示意）：宿主自己管登录，转发给 Open Agent Docs 时带上“这是谁”。
-// Open Agent Docs 用 header 登录跑：OAD_AUTH=header OAD_HEADER_SECRET=<密钥> open-agent-docs serve
+// 宿主的 Node 服务（示意）：宿主自己管登录，转发给 Open Agent Artifacts 时带上“这是谁”。
+// Open Agent Artifacts 用 header 登录跑：OAA_AUTH=header OAA_HEADER_SECRET=<密钥> open-agent-artifacts serve
 //
-//   浏览器 ──► 本服务（:5180）── /api/* 加上 X-OAD-User-* 和 X-OAD-Secret ──► Open Agent Docs（:8848）
+//   浏览器 ──► 本服务（:5180）── /api/* 加上 X-OAD-User-* 和 X-OAD-Secret ──► Open Agent Artifacts（:8848）
 //              └ 其余路径：宿主自己的页面（dist/）
 //
-// 环境变量：PORT（默认 5180）、OAD_URL（默认 http://127.0.0.1:8848）、OAD_HEADER_SECRET（必填，和服务器一样）
+// 环境变量：PORT（默认 5180）、OAA_URL（默认 http://127.0.0.1:8848）、OAA_HEADER_SECRET（必填，和服务器一样）
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import { extname, join } from 'node:path'
 
 const PORT = Number(process.env.PORT ?? 5180)
-const OAD = new URL(process.env.OAD_URL ?? 'http://127.0.0.1:8848')
-const SECRET = process.env.OAD_HEADER_SECRET
-if (!SECRET) throw new Error('要设 OAD_HEADER_SECRET（和 Open Agent Docs 服务器的一样）')
+const OAD = new URL(process.env.OAA_URL ?? 'http://127.0.0.1:8848')
+const SECRET = process.env.OAA_HEADER_SECRET
+if (!SECRET) throw new Error('要设 OAA_HEADER_SECRET（和 Open Agent Artifacts 服务器的一样）')
 const DIST = new URL('./dist', import.meta.url).pathname
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' }
 
@@ -48,7 +48,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(r.statusCode ?? 502, r.headers)
       r.pipe(res)
     })
-    up.on('error', () => res.writeHead(502).end('Open Agent Docs 连不上'))
+    up.on('error', () => res.writeHead(502).end('Open Agent Artifacts 连不上'))
     return req.pipe(up)
   }
   let f = join(DIST, decodeURIComponent(req.url.split('?')[0]))

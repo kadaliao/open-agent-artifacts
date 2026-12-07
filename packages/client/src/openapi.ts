@@ -1,4 +1,4 @@
-// 由 scripts/gen-types.mjs 从 docs/openapi.json 生成，不要手改（pnpm --filter @open-agent-docs/client gen:types）
+// 由 scripts/gen-types.mjs 从 docs/openapi.json 生成，不要手改（pnpm --filter @open-agent-artifacts/client gen:types）
 export interface paths {
     "/agent/notifications": {
         parameters: {
@@ -198,7 +198,7 @@ export interface paths {
         put?: never;
         /**
          * 新建一行。
-         * @description 新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAD_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
+         * @description 新建一行（rev = 1，created_by 是调用者）。给的 id 已经有了：409 `row_exists`，`error.current` 是现有那一行（读不到时 null）。一行超过 64 KB、作品合计超过 `OAA_DB_MAX_MB`：413 too_large；集合数（50）、行数（10 万）到上限：409 `limit_reached`。
          */
         post: operations["insert_artifact_row"];
         delete?: never;
@@ -323,8 +323,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {"text":"…"}`，结束 `event: done` / `data: {"text":"全文"}`，出错 `event: error` / `data: {"code","message"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。
-         * @description 让服务器配置的模型（OpenAI 兼容，`OAD_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {"text":"…"}`，结束 `event: done` / `data: {"text":"全文"}`，出错 `event: error` / `data: {"code","message"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAD_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。
+         * 让服务器配置的模型（OpenAI 兼容，`OAA_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {"text":"…"}`，结束 `event: done` / `data: {"text":"全文"}`，出错 `event: error` / `data: {"code","message"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAA_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。
+         * @description 让服务器配置的模型（OpenAI 兼容，`OAA_LLM_*`）写一段。`stream: true` 时用 SSE 逐段返回：`event: delta` / `data: {"text":"…"}`，结束 `event: done` / `data: {"text":"全文"}`，出错 `event: error` / `data: {"code","message"}`。网页会话要求作品声明了 sample。每人每分钟最多 `OAA_LLM_RATE` 次（默认 20），超了 429 `rate_limited`；没配置 503 `not_configured`；上游出错 502 `upstream_error`。
          */
         post: operations["sample_artifact"];
         delete?: never;
@@ -554,8 +554,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。
-         * @description 注册（本地登录模式）。OAD_SIGNUP：invite（默认，要凭邀请）、open、off。
+         * 注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。
+         * @description 注册（本地登录模式）。OAA_SIGNUP：invite（默认，要凭邀请）、open、off。
          */
         post: operations["signup"];
         delete?: never;
@@ -1652,7 +1652,7 @@ export interface paths {
         put?: never;
         /**
          * 上传：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头。边读边数，超过上限就停。
-         * @description 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAD_MAX_UPLOAD。图片会算宽高和 blurhash，音视频算时长。
+         * @description 上传文件：`multipart/form-data` 的 `file` 字段，或者原始正文 + `X-Filename` 头（文件名按网址规则编码）。大小上限见 OAA_MAX_UPLOAD_MB。图片会算宽高和 blurhash，音视频算时长。
          */
         post: operations["upload"];
         delete?: never;
@@ -2506,7 +2506,7 @@ export interface components {
         /** @description 登录方式和站点设置。 */
         AuthConfigBody: {
             /**
-             * @description 允许跨源嵌入的宿主（`OAD_ALLOWED_ORIGINS`，加上 `OAD_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
+             * @description 允许跨源嵌入的宿主（`OAA_ALLOWED_ORIGINS`，加上 `OAA_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
              *     iframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段
              */
             allowed_origins?: string[];
@@ -2514,7 +2514,7 @@ export interface components {
             mode: components["schemas"]["AuthMode"];
             /**
              * @description 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
-             *     （`open-agent-docs user add`，或设 `OAD_ADMIN_EMAIL` / `OAD_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
+             *     （`open-agent-artifacts user add`，或设 `OAA_ADMIN_EMAIL` / `OAA_ADMIN_PASSWORD` 后重启）。配了 OIDC 时不算（第一个用 SSO 登录的人
              *     是所有者）。旧版服务器没有这个字段
              */
             needs_admin?: boolean;
@@ -2604,7 +2604,7 @@ export interface components {
             doc?: components["schemas"]["DocNode"] | null;
             /**
              * @description 只读 HTML（`?format=html`）：外面包 `<div class="oad-content">`，配 `/embed/content.css` 显示。
-             *     只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAD_PUBLIC_URL` 时文件、页面链接是完整地址。
+             *     只有白名单里的标签和属性；公式、链接卡片是带 `data-*` 的占位；设了 `OAA_PUBLIC_URL` 时文件、页面链接是完整地址。
              *     调用者看得到的图片、文件地址带签名（`?exp=&sig=`），不登录也打得开，过期时间见 `assets_expire_at`
              */
             html?: string | null;
@@ -2889,7 +2889,7 @@ export interface components {
         ExportFormat: "md" | "html" | "docx";
         /** @description 服务器这边配没配的功能。 */
         Features: {
-            /** @description 配了模型（`OAD_LLM_*`），`sample` 能用 */
+            /** @description 配了模型（`OAA_LLM_*`），`sample` 能用 */
             sample: boolean;
         };
         /** @description 发布时的一个文件：`content`（文本）和 `content_base64`（二进制）恰好给一个。 */
@@ -3192,9 +3192,9 @@ export interface components {
         Notify: boolean | string[];
         /** @description 登录页的 SSO 按钮。 */
         OidcInfo: {
-            /** @description 按钮上的字（`OAD_OIDC_LABEL`，默认 `SSO`） */
+            /** @description 按钮上的字（`OAA_OIDC_LABEL`，默认 `SSO`） */
             label: string;
-            /** @description 登录页只显示 SSO（`OAD_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进 */
+            /** @description 登录页只显示 SSO（`OAA_OIDC_ONLY`）；密码登录仍可用 `/login?password=1` 进 */
             only: boolean;
         };
         Page: {
@@ -3643,7 +3643,7 @@ export interface components {
         SignedFileUrls: {
             /**
              * Format: int64
-             * @description 签名什么时候过期（毫秒时间戳）。有效期是 `OAD_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）
+             * @description 签名什么时候过期（毫秒时间戳）。有效期是 `OAA_SIGNED_URL_TTL`（默认 24 小时），往后凑整到一个刻度（最多一小时）
              */
             expires_at: number;
             /**
@@ -3654,7 +3654,7 @@ export interface components {
         };
         SignupBody: {
             email: string;
-            /** @description 邀请的 token（OAD_SIGNUP=invite 时必须有），注册完直接加入那个工作区 */
+            /** @description 邀请的 token（OAA_SIGNUP=invite 时必须有），注册完直接加入那个工作区 */
             invite?: string | null;
             /** @description 显示的名字；不给就用邮箱 @ 前面那段 */
             name?: string;
@@ -3971,11 +3971,11 @@ export interface components {
         };
         /** @description 工作区的设置。 */
         WsSettingsBody: {
-            /** @description 服务器的默认（`OAD_CONTENT_CSP_SOURCES`） */
+            /** @description 服务器的默认（`OAA_CONTENT_CSP_SOURCES`） */
             content_csp_default: string[];
             /** @description 作品页面能加载脚本、样式、字体的来源；null = 用服务器的默认（`content_csp_default`） */
             content_csp_sources?: string[] | null;
-            /** @description `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAD_LLM_*`）；key 读不出来，只给 `api_key_set` */
+            /** @description `sample` 能力用的模型：实际生效的配置（没设的项用服务器的 `OAA_LLM_*`）；key 读不出来，只给 `api_key_set` */
             sample: components["schemas"]["SampleView"];
             /** @description 谁能装、卸类型 */
             types_install: components["schemas"]["TypesInstall"];

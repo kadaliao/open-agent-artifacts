@@ -1,7 +1,7 @@
 // 打印视图 /p/{id}/print（docs/m3-contract.md §10 的 PDF）：只读的标题 + 正文，没有侧栏、顶栏、评论；
 // 打印样式见 docs.css（A4 边距、代码块不截断、表格行不拆开、图片不超宽）。内容、图片、字体都到了以后自动打印一次。
 // 修订建议和占位块按“全部拒绝”打（和服务器的导出一样）：插入的不打，删除的照原文，占位块不打。
-import { OadEditor, type Editor, type OadUser } from '@open-agent-docs/editor'
+import { OadEditor, type Editor, type OadUser } from '@open-agent-artifacts/editor'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Me } from '../api'
 import { closePage, takeConn } from '../conn'

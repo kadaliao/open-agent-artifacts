@@ -1,11 +1,11 @@
 // <oad-database> 的界面（React）：数据库视图（表格、看板、日历、画廊、列表）。按需加载，元素本身在 database.ts。
-import { registerPlugin, type Me, type OadClient, type Page } from '@open-agent-docs/client/core'
-import { databasePlugin } from '@open-agent-docs/client/db'
-import { OadDatabaseView, OadPortalRoot, OadProvider } from '@open-agent-docs/editor'
+import { registerPlugin, type Me, type OadClient, type Page } from '@open-agent-artifacts/client/core'
+import { databasePlugin } from '@open-agent-artifacts/client/db'
+import { OadDatabaseView, OadPortalRoot, OadProvider } from '@open-agent-artifacts/editor'
 import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ElementHost } from './base.ts'
-import type { UrlResolver } from '@open-agent-docs/editor/resolve'
+import type { UrlResolver } from '@open-agent-artifacts/editor/resolve'
 
 // 元素用的是 client/core 的客户端：本地数据库（WASM 引擎）在这里登记
 registerPlugin('database', databasePlugin)

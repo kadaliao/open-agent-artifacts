@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>宿主应用 · 用 Web Components 嵌入 Open Agent Docs</title>
-    <!-- 真实项目里换成 CDN：https://cdn.jsdelivr.net/npm/@open-agent-docs/elements@<版本>/dist/elements.js -->
+    <title>宿主应用 · 用 Web Components 嵌入 Open Agent Artifacts</title>
+    <!-- 真实项目里换成 CDN：https://cdn.jsdelivr.net/npm/@open-agent-artifacts/elements@<版本>/dist/elements.js -->
     <script type="module" src="/oad/elements.js"></script>
     <style>
       body { margin: 0; font: 15px/1.6 -apple-system, 'PingFang SC', sans-serif; background: #faf9f7; color: #222; }
@@ -47,7 +47,7 @@
       const getToken = () => fetch('/token').then((r) => r.json()).then((j) => j.token)
       const log = (...a) => (document.getElementById('log').textContent += a.join(' ') + '\n')
 
-      // baseUrl：Open Agent Docs 的地址，浏览器直连（服务器的 OAD_ALLOWED_ORIGINS 里要有这个页面的 origin）；转发 /api 时是空的（同源）
+      // baseUrl：Open Agent Artifacts 的地址，浏览器直连（服务器的 OAA_ALLOWED_ORIGINS 里要有这个页面的 origin）；转发 /api 时是空的（同源）
       const { pageId, dbId, user, baseUrl } = await fetch('/host/page').then((r) => r.json())
       document.getElementById('me').textContent = user.name
 

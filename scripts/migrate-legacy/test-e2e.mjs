@@ -1,17 +1,17 @@
 // 端到端：拿旧版数据（默认是 fixture/docs.db，当初用旧版自己的代码造的），起一个新版服务器，先 --dry-run（不能写任何东西），
 // 再真导一遍、逐项核对，再跑一遍（什么都不该多出来）。
-//   OAD_BIN=/path/to/open-agent-docs node test-e2e.mjs [旧版数据目录]
-// 先 pnpm --filter @open-agent-docs/client build。
+//   OAD_BIN=/path/to/open-agent-artifacts node test-e2e.mjs [旧版数据目录]
+// 先 pnpm --filter @open-agent-artifacts/client build。
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createClient } from '@open-agent-docs/client/core'
+import { createClient } from '@open-agent-artifacts/client/core'
 
 const here = new URL('.', import.meta.url).pathname
 const root = join(here, '../..')
-const bin = process.env.OAD_BIN ?? [join(root, 'target/release/open-agent-docs'), join(root, 'target/debug/open-agent-docs')].find(existsSync) ?? 'open-agent-docs'
+const bin = process.env.OAD_BIN ?? [join(root, 'target/release/open-agent-artifacts'), join(root, 'target/debug/open-agent-artifacts')].find(existsSync) ?? 'open-agent-artifacts'
 const work = mkdtempSync(join(tmpdir(), 'oad-migrate-'))
 let fixture = process.argv[2]
 if (!fixture) {
@@ -21,7 +21,7 @@ if (!fixture) {
 
 const PORT = 18896
 const URL_ = `http://127.0.0.1:${PORT}`
-const srv = spawn(bin, ['serve', '--port', String(PORT)], { env: { ...process.env, OAD_AUTH: 'none', OAD_DATA_DIR: join(work, 'new'), RUST_LOG: 'warn' }, stdio: 'inherit' })
+const srv = spawn(bin, ['serve', '--port', String(PORT)], { env: { ...process.env, OAA_AUTH: 'none', OAA_DATA_DIR: join(work, 'new'), RUST_LOG: 'warn' }, stdio: 'inherit' })
 process.on('exit', () => srv.kill())
 for (let i = 0; ; i++) {
   try {

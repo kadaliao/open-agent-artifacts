@@ -1,5 +1,5 @@
 // 宿主自己的网站：发静态页面（index.html：同域 / 不登录的嵌法；jwt.html：跨域 + JWT 的嵌法）。PORT 默认 5181。
-// 设了 OAD_JWT_SECRET（和 Open Agent Docs 的一样）时，它也是宿主的“后端”：
+// 设了 OAA_JWT_SECRET（和 Open Agent Artifacts 的一样）时，它也是宿主的“后端”：
 //   GET /token  给当前用户签一个短期 JWT（演示里就是一个固定的用户；真的宿主按自己的登录态签）
 //   GET /demo-page  没给页面 id 时，用这个用户建一页演示用的（服务器之间调接口，不经过浏览器，没有跨域的事）
 import { createHmac } from 'node:crypto'
@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs'
 import http from 'node:http'
 
 const PORT = Number(process.env.PORT ?? 5181)
-const OAD = (process.env.OAD_URL ?? 'http://127.0.0.1:8848').replace(/\/$/, '')
-const SECRET = process.env.OAD_JWT_SECRET
+const OAD = (process.env.OAA_URL ?? 'http://127.0.0.1:8848').replace(/\/$/, '')
+const SECRET = process.env.OAA_JWT_SECRET
 // token 多久过期（秒）：演示里故意短一点，能看到快过期时 iframe 来要新的
 const TTL = Number(process.env.TOKEN_TTL ?? 120)
 const pages = { '/': 'index.html', '/index.html': 'index.html', '/jwt.html': 'jwt.html' }
@@ -40,7 +40,7 @@ http
     const path = new URL(req.url, 'http://x').pathname
     if (pages[path]) return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(readFileSync(new URL('./' + pages[path], import.meta.url)))
     if (path === '/token' || path === '/demo-page') {
-      if (!SECRET) return json(res, 404, { error: '宿主没设 OAD_JWT_SECRET' })
+      if (!SECRET) return json(res, 404, { error: '宿主没设 OAA_JWT_SECRET' })
       try {
         return path === '/token' ? json(res, 200, { token: userToken(), ttl: TTL }) : json(res, 200, { id: await ensureDemoPage() })
       } catch (e) {

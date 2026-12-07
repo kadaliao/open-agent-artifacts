@@ -1,5 +1,5 @@
 {
-  "name": "@open-agent-docs/example-node-inprocess",
+  "name": "@open-agent-artifacts/example-node-inprocess",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,8 +7,8 @@
     "smoke": "node smoke.mjs"
   },
   "dependencies": {
-    "@open-agent-docs/client": "workspace:*",
-    "@open-agent-docs/server": "workspace:*",
+    "@open-agent-artifacts/client": "workspace:*",
+    "@open-agent-artifacts/server": "workspace:*",
     "express": "^5.1.0"
   }
 }

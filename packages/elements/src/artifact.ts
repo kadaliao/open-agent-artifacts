@@ -1,8 +1,8 @@
 // <oaa-artifact artifact="…" server="…" token="…">：把一个作品嵌进宿主页面（docs/m5-contract.md §6）。
-// 入口里只有这个类（属性、样式、出错的样子）；拿票据、建宿主桥（@open-agent-docs/artifact-runtime/host）、接 SSE 在 artifact-app.ts，
+// 入口里只有这个类（属性、样式、出错的样子）；拿票据、建宿主桥（@open-agent-artifacts/artifact-runtime/host）、接 SSE 在 artifact-app.ts，
 // 第一次用到时才下载。登录和别的元素一样：token 属性 / el.token / el.getToken，快过期、401 时自动换。
-import { isApiError, isConnectionError } from '@open-agent-docs/client/core'
-import { getLocale } from '@open-agent-docs/editor/i18n'
+import { isApiError, isConnectionError } from '@open-agent-artifacts/client/core'
+import { getLocale } from '@open-agent-artifacts/editor/i18n'
 import { OadBaseElement } from './base.ts'
 import type { OaaArtifactElement as Api } from './types.ts'
 

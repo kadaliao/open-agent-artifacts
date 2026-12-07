@@ -1,4 +1,4 @@
-// @open-agent-docs/client/node：webhook 验签、签 JWT（sdks/conformance/vectors.json 的用例）、withUser。
+// @open-agent-artifacts/client/node：webhook 验签、签 JWT（sdks/conformance/vectors.json 的用例）、withUser。
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { createClient, OadConfigError, signJwt, verifyWebhook, WebhookVerificationError, withUser } from '../src/node'
@@ -95,20 +95,41 @@ describe('withUser', () => {
     expect(() => withUser({ headerSecret: 'a' }, 'u', { workspaces: ['w'] })).toThrow(OadConfigError)
   })
 
-  it('baseUrl 默认 OAD_BASE_URL，再没有 http://127.0.0.1:8848；token 默认 OAD_TOKEN', async () => {
+  it('baseUrl 默认 OAA_BASE_URL，再没有 http://127.0.0.1:8848；token 默认 OAA_TOKEN', async () => {
     const { fetch, calls } = fakeFetch(() => json({}))
-    const old = { b: process.env.OAD_BASE_URL, t: process.env.OAD_TOKEN }
+    const old = { b: process.env.OAA_BASE_URL, t: process.env.OAA_TOKEN }
     try {
-      delete process.env.OAD_BASE_URL
-      process.env.OAD_TOKEN = 'oad_env'
+      delete process.env.OAA_BASE_URL
+      process.env.OAA_TOKEN = 'oad_env'
       await createClient({ fetch }).me()
-      process.env.OAD_BASE_URL = 'http://env:1'
+      process.env.OAA_BASE_URL = 'http://env:1'
       await createClient({ fetch }).me()
     } finally {
-      for (const [k, v] of [['OAD_BASE_URL', old.b], ['OAD_TOKEN', old.t]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v
+      for (const [k, v] of [['OAA_BASE_URL', old.b], ['OAA_TOKEN', old.t]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v
     }
     expect(calls[0].url).toBe('http://127.0.0.1:8848/api/v1/me')
     expect(calls[0].headers.authorization).toBe('Bearer oad_env')
     expect(calls[1].url).toBe('http://env:1/api/v1/me')
+  })
+
+  it('旧名字 OAD_BASE_URL / OAD_TOKEN 继续认；新旧都设时用新的', async () => {
+    const { fetch, calls } = fakeFetch(() => json({}))
+    const keys = ['OAA_BASE_URL', 'OAA_TOKEN', 'OAD_BASE_URL', 'OAD_TOKEN'] as const
+    const old = Object.fromEntries(keys.map((k) => [k, process.env[k]]))
+    try {
+      for (const k of keys) delete process.env[k]
+      process.env.OAD_BASE_URL = 'http://old:1'
+      process.env.OAD_TOKEN = 'oad_old'
+      await createClient({ fetch }).me()
+      process.env.OAA_BASE_URL = 'http://new:1'
+      process.env.OAA_TOKEN = 'oad_new'
+      await createClient({ fetch }).me()
+    } finally {
+      for (const k of keys) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]
+    }
+    expect(calls[0].url).toBe('http://old:1/api/v1/me')
+    expect(calls[0].headers.authorization).toBe('Bearer oad_old')
+    expect(calls[1].url).toBe('http://new:1/api/v1/me')
+    expect(calls[1].headers.authorization).toBe('Bearer oad_new')
   })
 })

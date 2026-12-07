@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 
-/** 配置项：OAD_* 名字（OAD_DATA_DIR）或者驼峰（dataDir），见 docs/zh/configuration.md。 */
+/** 配置项：OAA_* 名字（OAA_DATA_DIR；旧名字 OAD_* 也认）或者驼峰（dataDir），见 docs/zh/configuration.md。 */
 export interface StartOptions {
   /** 不给时随便挑一个空端口 */
   port?: number

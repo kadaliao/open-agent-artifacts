@@ -1,6 +1,6 @@
-// 冒烟测试：起一个 header 登录的 Open Agent Docs、打包宿主页面、起宿主的代理，用浏览器以 Alice 新建一页、写字，
+// 冒烟测试：起一个 header 登录的 Open Agent Artifacts、打包宿主页面、起宿主的代理，用浏览器以 Alice 新建一页、写字，
 // 再换成 Bob 打开同一页看到她写的字、接着写，最后经代理读回正文（两个人的字都在，作者是宿主给的名字）。
-//   OAD_BIN=/path/to/open-agent-docs node smoke.mjs      （不给就找仓库里 target/release、target/debug 下编好的）
+//   OAD_BIN=/path/to/open-agent-artifacts node smoke.mjs      （不给就找仓库里 target/release、target/debug 下编好的）
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const here = new URL('.', import.meta.url).pathname
-const bin = process.env.OAD_BIN ?? [join(here, '../../target/release/open-agent-docs'), join(here, '../../target/debug/open-agent-docs')].find(existsSync) ?? 'open-agent-docs'
-const OAD_PORT = 18893
+const bin = process.env.OAD_BIN ?? [join(here, '../../target/release/open-agent-artifacts'), join(here, '../../target/debug/open-agent-artifacts')].find(existsSync) ?? 'open-agent-artifacts'
+const OAA_PORT = 18893
 const PORT = 5183
 const SECRET = 'demo-secret-' + Math.random().toString(36).slice(2)
 const kids = []
@@ -29,23 +29,23 @@ const wait = async (url, ms = 30_000) => {
   }
 }
 
-// 1. Open Agent Docs（header 登录）
+// 1. Open Agent Artifacts（header 登录）
 kids.push(
-  spawn(bin, ['serve', '--port', String(OAD_PORT)], {
-    env: { ...process.env, OAD_AUTH: 'header', OAD_HEADER_SECRET: SECRET, OAD_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-react-')), RUST_LOG: 'warn' },
+  spawn(bin, ['serve', '--port', String(OAA_PORT)], {
+    env: { ...process.env, OAA_AUTH: 'header', OAA_HEADER_SECRET: SECRET, OAA_DATA_DIR: mkdtempSync(join(tmpdir(), 'oad-embed-react-')), RUST_LOG: 'warn' },
     stdio: 'inherit',
   }),
 )
-await wait(`http://127.0.0.1:${OAD_PORT}/api/v1/auth/config`)
+await wait(`http://127.0.0.1:${OAA_PORT}/api/v1/auth/config`)
 
 // 2. 宿主页面打包、起代理
 const build = spawnSync('npx', ['vite', 'build', '--logLevel', 'warn'], { cwd: here, stdio: 'inherit' })
 if (build.status) throw new Error('打包失败')
-kids.push(spawn(process.execPath, ['server.mjs'], { cwd: here, env: { ...process.env, PORT: String(PORT), OAD_URL: `http://127.0.0.1:${OAD_PORT}`, OAD_HEADER_SECRET: SECRET }, stdio: 'inherit' }))
+kids.push(spawn(process.execPath, ['server.mjs'], { cwd: here, env: { ...process.env, PORT: String(PORT), OAA_URL: `http://127.0.0.1:${OAA_PORT}`, OAA_HEADER_SECRET: SECRET }, stdio: 'inherit' }))
 await wait(`http://127.0.0.1:${PORT}/`)
 
 // 不经代理直接打服务器：没有密钥应该进不去
-const direct = await fetch(`http://127.0.0.1:${OAD_PORT}/api/v1/me`, { headers: { 'x-oad-user-id': 'mallory' } })
+const direct = await fetch(`http://127.0.0.1:${OAA_PORT}/api/v1/me`, { headers: { 'x-oad-user-id': 'mallory' } })
 if (direct.status !== 401) throw new Error('没带密钥也进去了：' + direct.status)
 
 const browser = await chromium.launch()

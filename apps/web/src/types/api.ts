@@ -1,4 +1,4 @@
-// 类型和作品库的接口（docs/m3-contract.md §2、§5、§7）。@open-agent-docs/client 的类型由服务器那一路重新生成（docs/openapi.json），
+// 类型和作品库的接口（docs/m3-contract.md §2、§5、§7）。@open-agent-artifacts/client 的类型由服务器那一路重新生成（docs/openapi.json），
 // 合并前这里先手写，用 client.request；要发 zip 请求体、要读 error.count 的地方自己 fetch。纯函数和类型在 util.ts。
 // 新建菜单在侧栏（主包）里用这个文件，所以它要小：不引界面。
 import { API, ApiError, authHeaders, client } from '../api'
