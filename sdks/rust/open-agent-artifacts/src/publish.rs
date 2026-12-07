@@ -122,8 +122,10 @@ impl PublishDirOptions {
 /// 读出目录里要发的文件（规则见 [`Client::publish_dir`]），按路径排。读文件是同步的。
 pub fn read_artifact_dir(dir: impl AsRef<Path>, max_file_size: u64) -> Result<Vec<FileInput>> {
     fn walk(abs: &Path, rel: &str, max: u64, out: &mut Vec<FileInput>) -> Result<()> {
-        for entry in std::fs::read_dir(abs)? {
-            let entry = entry?;
+        // 按名字排着走：几个文件都超大时报哪个不随文件系统变（Go、JS 的遍历本来就是这个顺序）
+        let mut entries = std::fs::read_dir(abs)?.collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
                 continue;

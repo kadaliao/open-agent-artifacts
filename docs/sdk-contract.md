@@ -137,9 +137,9 @@ u.pages.list(u.default_workspace())
   `upload: body`（请求体就是文件）：Python `content`（bytes、文字、路径、打开的文件）加可选的 `content_type`（不给按路径的扩展名猜，给的是路径时 `filename` / `name` 查询参数也用文件名）；
   Go `body io.Reader, contentType string`（空字符串是 `application/octet-stream`）；Rust `data` 加链式的 `.content_type(..)`；JS 收 `Blob | ArrayBuffer | Uint8Array | string`。
 - **把目录发布成作品**：`publish_dir`（Python `oad.publish_dir(client, dir, ...)` / `publish_dir_async`，Go `client.PublishDir(ctx, dir, PublishDirParams)`，
-  Rust `client.publish_dir(dir, PublishDirOptions)`，JS `publishDir(client, dir, o)`（`@open-agent-docs/client` 的 Node 入口）），四种语言行为一样：
+  Rust `client.publish_dir(dir, PublishDirOptions)`，JS `publishDir(client, dir, o)`（`@open-agent-artifacts/client` 的 Node 入口）），四种语言行为一样：
   跳过 `.` 开头的文件和目录、符号链接；html、css、js、json、svg、md……按 UTF-8 文本发（不是 UTF-8 的按二进制），别的按 base64；
-  单个文件超过上限（默认 100 MB）时不发请求，报“文件太大”（带路径、大小、上限）；不给作品 id 就新建（可给 `type`、`title`、`parent_id`、工作区、`label`、`capabilities`）；
+  单个文件超过上限（默认 100 MB）时不发请求，报“文件太大”（带路径、大小、上限；按路径顺序检查，报第一个超的）；不给作品 id 就新建（可给 `type`、`title`、`parent_id`、工作区、`label`、`capabilities`）；
   给了就带 `base_version` 发新版本（默认 `mode: replace`），冲突时 409 `version_conflict` 的 `details.live_version` 是最新版本号；返回发布后的作品。
 
 ## 7. 错误

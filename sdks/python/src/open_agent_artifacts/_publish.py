@@ -49,8 +49,9 @@ def read_artifact_dir(path: Union[str, "os.PathLike[str]"], max_file_size: int =
     out: List[Dict[str, str]] = []
 
     def walk(abs_dir: str, rel: str) -> None:
+        # 按名字排着走：几个文件都超大时报哪个不随文件系统变（Go、JS 的遍历本来就是这个顺序）
         with os.scandir(abs_dir) as it:
-            entries = list(it)
+            entries = sorted(it, key=lambda e: e.name)
         for e in entries:
             if e.name.startswith("."):
                 continue
