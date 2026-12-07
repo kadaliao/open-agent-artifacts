@@ -156,8 +156,8 @@ who can see what is the same as before. Some of the changes below apply right aw
 - **A file belongs to the page it was uploaded to.** It can be read by the uploader, workspace admins, and people who can see that
   page. Before, access followed the pages that referenced the file, so writing the URL of someone else's private file into your
   own page let you read it; that hole is closed.
-- **On its first start after the upgrade, the server finds a home for existing files** before it starts taking requests, which
-  can take a moment if there are many. A file goes to a page that references it and that the uploader created or edited. Files
+- **On its first start after the upgrade, the server finds a home for existing files** before it starts taking requests. It reads
+  every page's content to see which pages reference which files, so this can take a moment on a large workspace. A file goes to a page that references it and that the uploader created or edited. Files
   without such a page can then only be read by the uploader and admins: an admin can list them on the server with
   `open-agent-artifacts file unowned` and, once they know where one belongs, run
   `open-agent-artifacts file claim <file id> <node id>`. See [Deployment · Upgrading](deployment.md#upgrading).
