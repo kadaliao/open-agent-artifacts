@@ -387,6 +387,50 @@ async fn authors_cannot_be_forged() {
     s.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn read_page_suggestion_in_bold_is_markdown() {
+    // 建议改了粗体里的字：read_page 照文档里的 CriticMarkup 写法给 Markdown（**…**），不吐 <strong>
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path(), AuthConfig::None, fast_hub()).await;
+    let c = http();
+    let ws = s.ws_id();
+    let page = page_with(
+        &s,
+        &c,
+        "Launch checklist",
+        "The new pricing page goes live on **Monday, December 14**. Everything below has to be done by Friday.\n",
+    )
+    .await;
+    let b1 = block_id(&s.server_doc(&page).await, 0);
+    let agents = s.api(&format!("/workspaces/{ws}/agents"));
+    let (_, token, _) = make_agent(c.post(&agents), "Claude", "write", None).await;
+    let m = mcp_client(&s, &token).await.unwrap();
+    let (t, err) = call(
+        &m,
+        "edit_page",
+        json!({ "page_id": page, "mode": "suggest", "ops": [{ "op": "replace", "block": b1,
+            "markdown": "The new pricing page goes live on **Tuesday, December 15**, after the billing freeze. Everything below has to be done by Friday." }] }),
+    )
+    .await;
+    assert!(!err, "{t}");
+    let sid = sid_of(&t);
+    let (t, err) = call(&m, "read_page", json!({ "page_id": page })).await;
+    assert!(!err, "{t}");
+    assert!(!t.contains("<strong>"), "{t}");
+    let want = format!(
+        "The new pricing page goes live on {{--**Monday**--}}[^s:{sid}]{{++**Tuesday**++}}[^s:{sid}]**, December {{--14--}}[^s:{sid}]{{++15++}}[^s:{sid}]**{{++, after the billing freeze++}}[^s:{sid}]. Everything below"
+    );
+    assert!(t.contains(&want), "{t}");
+    // 不连着的几处插入在列表的摘要里用 … 隔开
+    let list = suggestions(&s, &c, &page).await;
+    assert_eq!(
+        list[0]["inserted"],
+        "Tuesday … 15, after the billing freeze"
+    );
+    assert_eq!(list[0]["deleted"], "Monday … 14");
+    s.stop().await;
+}
+
 async fn search(s: &Server, c: &reqwest::Client, q: &str) -> Vec<Value> {
     let (st, v) = json(
         c.get(s.api(&format!("/workspaces/{}/search", s.ws_id())))

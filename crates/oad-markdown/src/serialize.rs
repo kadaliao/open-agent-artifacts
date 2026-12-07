@@ -662,6 +662,24 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
             Kind::Break => Some(' '),
         }
     };
+    // 建议的记号（`{++`、`++}[^s:…]`）是实打实写出来的字：挨着别的记号时，两侧的字符按它们算，
+    // 不然 `{++**周二**++}[^s:a]**, 12 月**` 里第二段粗体前面会被当成“二”，判成不能开头、退成 <strong>
+    let critic_edge = |t: &Tok, last: bool| -> Option<char> {
+        let (Tok::Open(id) | Tok::Close(id)) = t else {
+            return None;
+        };
+        let m = &opens[*id];
+        if !suggest::is_mark(&m.ty) {
+            return None;
+        }
+        let sign = if m.ty == suggest::INSERT { '+' } else { '-' };
+        Some(match (t, last) {
+            (Tok::Open(_), false) => '{',
+            (Tok::Open(_), true) | (Tok::Close(_), false) => sign,
+            _ if m.attr_str("id").is_some_and(crate::parse::valid_sid) => ']',
+            _ => '}',
+        })
+    };
     let char_before = |pos: usize| -> Option<char> {
         toks[..pos]
             .iter()
@@ -670,7 +688,7 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
                 if let Tok::Piece(i) = t {
                     Some(last_char(&pieces[*i]))
                 } else {
-                    None
+                    critic_edge(t, true).map(Some)
                 }
             })
             .flatten()
@@ -682,7 +700,7 @@ fn inline_with(nodes: &[Node], cx: Ctx, all_html: bool) -> (String, Vec<Node>, b
                 if let Tok::Piece(i) = t {
                     Some(first_char(&pieces[*i]))
                 } else {
-                    None
+                    critic_edge(t, false).map(Some)
                 }
             })
             .flatten()
