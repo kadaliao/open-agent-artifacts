@@ -67,6 +67,17 @@ use std::sync::{Arc, Mutex};
 pub const DEFAULT_WORKSPACE: &str = "默认工作区";
 
 /// 对作品做文档的操作。
+/// 对调用者不一定看得到的节点（删除、彻底删除时挪走、拆出来的子树）做的操作出错时，换成不带编号的说法
+/// （M5 安全修复第二轮：错误里不能出现调用者看不到的节点编号）。
+pub(crate) fn conceal(e: Error) -> Error {
+    match e {
+        Error::NotFound(_) | Error::BadRequest(_) | Error::Conflict(_) | Error::Forbidden(_) => {
+            Error::Conflict("页面树刚被改过，请重试".into())
+        }
+        e => e,
+    }
+}
+
 pub fn not_a_document(id: &str) -> Error {
     Error::coded(
         409,
@@ -610,14 +621,22 @@ impl Core {
         // 不能编辑的子树不删（M5 安全修复，第二轮从“看不到”改成“不能编辑”）：挪到被删节点原来的上级下面。
         // 它们自己有访问设置（上级能编辑、它不能才会这样），挪了谁能看到、谁能改都不变。
         // 删的是一行也一样：行下面可以建页面（第二轮）
-        let tops = self.protected_tops(&page, who).await?;
+        // 已经单独进了回收站的（有自己的 trash_root）不挪、不报错，直接跳过：删除本来就不碰回收站里的（第二轮）
+        let tops: Vec<Page> = self
+            .protected_tops(&page, who)
+            .await?
+            .into_iter()
+            .filter(|h| h.deleted_at.is_none())
+            .collect();
         if !tops.is_empty() {
             let ix = self.access_index(&page.workspace_id).await?;
             for h in tops {
+                // 调用者可能看不到它：出错时错误里不带它的编号
                 let moved = self
                     .storage
                     .move_page(&h.id, page.parent_id.clone(), Placement::Last)
-                    .await?;
+                    .await
+                    .map_err(conceal)?;
                 ix.note(&moved.id, moved.parent_id.as_deref());
                 self.events.page(EventKind::Moved, moved);
             }

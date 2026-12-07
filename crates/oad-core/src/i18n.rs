@@ -1251,6 +1251,10 @@ Finally mark the thread resolved with comment(thread_id: \"{thread}\", resolve: 
     // M5：访问控制、用户组
     ("要有完全权限（full）", "Full access is required"),
     (
+        "页面树刚被改过，请重试",
+        "The page tree just changed; please try again",
+    ),
+    (
         "没有原来上级的编辑权限，不能移走",
         "You can't move it out: you can't edit its current parent",
     ),

@@ -163,10 +163,17 @@ impl Core {
         if !tops.is_empty() {
             let ix = self.access_index(&p.workspace_id).await?;
             for h in tops {
+                // 调用者可能看不到它：出错时错误里不带它的编号
                 if h.deleted_at.is_some() {
-                    self.storage.split_trash(&h.id, None).await?;
+                    self.storage
+                        .split_trash(&h.id, None)
+                        .await
+                        .map_err(crate::conceal)?;
                 } else {
-                    self.storage.move_page(&h.id, None, Placement::Last).await?;
+                    self.storage
+                        .move_page(&h.id, None, Placement::Last)
+                        .await
+                        .map_err(crate::conceal)?;
                 }
                 ix.note(&h.id, None);
             }
