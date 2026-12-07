@@ -384,6 +384,9 @@ function renderCard(w, id = w?.id) {
   const titleH = card.querySelector('.card-title')
   setText(titleH, typeof w?.title === 'string' ? w.title : '')
   titleH.hidden = !ctx.editable && !w?.title
+  // KPI 的标题只占一行，放不下时是省略号：完整的字放在悬停提示里
+  if (kind === 'kpi' && typeof w?.title === 'string' && w.title) titleH.title = w.title
+  else titleH.removeAttribute('title')
   titleH.dataset.placeholder = t({ zh: '添加标题', en: 'Add a title' })
   // 来源标记
   const srcSlot = card.querySelector('.src-slot')
