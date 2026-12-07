@@ -332,6 +332,32 @@ pub static CORE: Table = &[
     ("数据库地址不对：{e}", "Invalid database URL: {e}"),
     ("schema 名不合法：{s}", "Invalid schema name: {s}"),
     ("建 {path}：{e}", "Create {path}: {e}"),
+    // 单进程锁（storage::instance）
+    (
+        "另一个服务器进程正在用这个数据库（库 {db}，schema {schema}）。一个数据库只支持一个服务器进程：先停掉另一个进程再启动",
+        "Another server process is already using this database (database {db}, schema {schema}). Only one server process per database is supported: stop the other process first",
+    ),
+    (
+        "另一个服务器进程正在用这个数据目录（{dir}）。一个数据库只支持一个服务器进程：先停掉另一个进程再启动",
+        "Another server process is already using this data directory ({dir}). Only one server process per database is supported: stop the other process first",
+    ),
+    (
+        "服务器进程正在用这个数据库，库的表结构是第 {have} 版，这个程序要第 {want} 版：用和服务器同一个版本的程序运行这个命令，或者先停掉服务器",
+        "A server process is using this database, whose schema is at version {have} while this program needs version {want}: run this command with the same version as the server, or stop the server first",
+    ),
+    (
+        "和数据库的连接断了，这个进程不再拿着库 {db}（schema {schema}）的单进程锁，已停止写入：重启服务器进程",
+        "The connection to the database was lost, so this process no longer holds the single-process lock on database {db} (schema {schema}) and has stopped writing: restart the server process",
+    ),
+    (
+        "打不开锁文件 {path}：{e}",
+        "Can't open lock file {path}: {e}",
+    ),
+    ("锁不上 {path}：{e}", "Can't lock {path}: {e}"),
+    (
+        "拿单进程锁的线程退出了",
+        "The thread taking the single-process lock exited",
+    ),
     // 登录、成员、邀请
     (
         "当前登录方式不支持密码登录",

@@ -166,6 +166,65 @@ pub async fn join_default(
     Ok(role)
 }
 
+/// 默认工作区：第一个；还没有就建一个。
+pub async fn default_workspace(storage: &dyn Storage) -> Result<Workspace> {
+    match storage.workspaces().await?.into_iter().next() {
+        Some(w) => Ok(w),
+        None => storage.create_workspace(DEFAULT_WORKSPACE).await,
+    }
+}
+
+/// 建内置账号用户（带密码），加进工作区：给了 role 就是这个角色，否则按 [`join_default`]。返回用户和角色。
+/// 只用存储（不记审计，审计由调用方记 `member.joined`）：命令行 `user add` 不开 `Core`，服务器在跑时也能用。
+pub async fn add_user(
+    storage: &dyn Storage,
+    workspace_id: &str,
+    email: &str,
+    name: &str,
+    password: &str,
+    role: Option<Role>,
+) -> Result<(User, Role)> {
+    let email = email.trim();
+    if email.is_empty() || !email.contains('@') {
+        return Err(Error::BadRequest("邮箱格式不对".into()));
+    }
+    if password.len() < 8 {
+        return Err(Error::BadRequest("密码至少 8 位".into()));
+    }
+    let user = storage
+        .create_user(NewUser {
+            name: if name.is_empty() {
+                email.split('@').next().unwrap_or(email).into()
+            } else {
+                name.into()
+            },
+            email: Some(email.into()),
+            password_hash: Some(auth::hash_password(password).await?),
+            external_id: None,
+            kind: PrincipalKind::User,
+        })
+        .await
+        .map_err(|e| match e {
+            Error::Conflict(_) => Error::Conflict(format!("邮箱 {email} 已经注册过")),
+            e => e,
+        })?;
+    let role = match role {
+        Some(r) => {
+            storage.set_member(workspace_id, &user.id, r).await?;
+            r
+        }
+        None => join_default(storage, workspace_id, &user.id).await?,
+    };
+    Ok((user, role))
+}
+
+/// [`add_user`] 之后记的审计（`member.joined`，`via: admin`）。
+pub fn user_added(workspace_id: &str, user: &User, role: Role) -> audit::Entry {
+    audit::Entry::new(workspace_id, "member.joined")
+        .target("user", &user.id, Some(&user.name))
+        .detail(serde_json::json!({ "via": "admin", "role": role.as_str() }))
+}
+
 pub struct Core {
     pub storage: Arc<dyn Storage>,
     pub hub: DocHub,
@@ -251,10 +310,7 @@ impl Core {
         notify: NotifyConfig,
         media_cfg: MediaConfig,
     ) -> Result<Arc<Core>> {
-        let default_workspace = match storage.workspaces().await?.into_iter().next() {
-            Some(w) => w,
-            None => storage.create_workspace(DEFAULT_WORKSPACE).await?,
-        };
+        let default_workspace = default_workspace(storage.as_ref()).await?;
         // 访问索引：JWT 登录按 claims 改了成员角色时也要让它加代次（长连接重新判断）
         let access = Arc::new(access::AccessHub::default());
         let provider: Arc<dyn AuthProvider> = match auth {
@@ -376,45 +432,9 @@ impl Core {
         password: &str,
         role: Option<Role>,
     ) -> Result<User> {
-        let email = email.trim();
-        if email.is_empty() || !email.contains('@') {
-            return Err(Error::BadRequest("邮箱格式不对".into()));
-        }
-        if password.len() < 8 {
-            return Err(Error::BadRequest("密码至少 8 位".into()));
-        }
-        let user = self
-            .storage
-            .create_user(NewUser {
-                name: if name.is_empty() {
-                    email.split('@').next().unwrap_or(email).into()
-                } else {
-                    name.into()
-                },
-                email: Some(email.into()),
-                password_hash: Some(auth::hash_password(password).await?),
-                external_id: None,
-                kind: PrincipalKind::User,
-            })
-            .await
-            .map_err(|e| match e {
-                Error::Conflict(_) => Error::Conflict(format!("邮箱 {email} 已经注册过")),
-                e => e,
-            })?;
-        let role = match role {
-            Some(r) => {
-                self.storage
-                    .set_member(&self.default_workspace.id, &user.id, r)
-                    .await?;
-                r
-            }
-            None => join_default(&*self.storage, &self.default_workspace.id, &user.id).await?,
-        };
-        self.audit(
-            audit::Entry::new(&self.default_workspace.id, "member.joined")
-                .target("user", &user.id, Some(&user.name))
-                .detail(serde_json::json!({ "via": "admin", "role": role.as_str() })),
-        );
+        let ws = &self.default_workspace.id;
+        let (user, role) = add_user(&*self.storage, ws, email, name, password, role).await?;
+        self.audit(user_added(ws, &user, role));
         Ok(user)
     }
 

@@ -1,10 +1,12 @@
 //! open-agent-docs：一个二进制，网页打在里面。
 use clap::{Parser, Subcommand, ValueEnum};
 use oad_bin::Env;
-use oad_core::{AuthConfig, Core, HubConfig, Role};
+use oad_core::storage::InstanceLock;
+use oad_core::{Role, Storage};
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Instant;
 use tracing::{error, info};
 
@@ -173,10 +175,15 @@ impl ServeArgs {
 async fn serve(a: ServeArgs, started: Instant) -> Result<(), String> {
     let mut running = oad_bin::start(&a.env()).await?;
     info!("启动用了 {:.1}ms", started.elapsed().as_secs_f64() * 1000.0);
+    let lost = running.lock_lost();
     tokio::select! {
         r = running.stopped() => {
             // 没收到信号服务就停了：出错
             return r;
+        }
+        _ = lost => {
+            // 单进程锁丢了（和 Postgres 的连接断了）：已经不再写，存不了打开的页面，直接退出让守护进程重启
+            return Err("和数据库的连接断了，单进程锁丢了：退出，重启以后会重新拿锁".into());
         }
         _ = shutdown_signal() => {}
     }
@@ -219,12 +226,22 @@ async fn user_add(
             line.trim_end_matches(['\r', '\n']).to_string()
         }
     };
-    let storage = oad_bin::open_storage(&Env::from_process(), &data_dir, None).await?;
-    let core = Core::open(storage, AuthConfig::Local, HubConfig::default())
+    let storage = open_store(&data_dir).await?;
+    let ws = oad_core::default_workspace(&*storage)
         .await
         .map_err(|e| e.to_string())?;
-    let user = core
-        .add_user(&email, &name, &password, role.map(Role::from))
+    let (user, role) = oad_core::add_user(
+        &*storage,
+        &ws.id,
+        &email,
+        &name,
+        &password,
+        role.map(Role::from),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    storage
+        .add_audit(vec![oad_core::user_added(&ws.id, &user, role).into_row()])
         .await
         .map_err(|e| e.to_string())?;
     println!("已添加用户 {}（{}）", user.name, user.id);
@@ -240,23 +257,28 @@ async fn user_add(
     Ok(())
 }
 
-/// 打开数据目录（或 OAD_DATABASE_URL）里的库。Core 打开时会做完升级的一次性步骤（回填文件的归属）。
-async fn open_core(data_dir: &std::path::Path) -> Result<std::sync::Arc<Core>, String> {
-    let storage = oad_bin::open_storage(&Env::from_process(), data_dir, None).await?;
-    Core::open(storage, AuthConfig::Local, HubConfig::default())
+/// 命令行的一次性命令打开数据目录（或 OAD_DATABASE_URL）里的库：只开存储，不开 `Core`（不起同步中心、搜索、
+/// 投 webhook、清回收站这些后台的东西）。单进程锁只试一次、不等（[`InstanceLock::Shared`]）：服务器在跑时也能用，
+/// 因为这几条命令只读写服务器每次都从库里取的数据（用户、工作区成员、文件的归属），不碰页面树和文件内容；
+/// 这时不升级表结构，程序和服务器的版本不一样就报错。没有服务器在跑时拿着锁，命令跑完就放。
+async fn open_store(data_dir: &std::path::Path) -> Result<Arc<dyn Storage>, String> {
+    oad_bin::open_storage(&Env::from_process(), data_dir, None, InstanceLock::Shared).await
+}
+
+/// 同上，先做完升级的一次性步骤（回填文件的归属；服务器启动时做过就什么也不做）。
+async fn open_files(data_dir: &std::path::Path) -> Result<Arc<dyn Storage>, String> {
+    let storage = open_store(data_dir).await?;
+    oad_core::access::upgrade_file_access(&*storage)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(storage)
 }
 
 async fn file_cmd(cmd: FileCmd) -> Result<(), String> {
     match cmd {
         FileCmd::Unowned { data_dir } => {
-            let core = open_core(&data_dir).await?;
-            let files = core
-                .storage
-                .unowned_files()
-                .await
-                .map_err(|e| e.to_string())?;
+            let storage = open_files(&data_dir).await?;
+            let files = storage.unowned_files().await.map_err(|e| e.to_string())?;
             if files.is_empty() {
                 println!("所有文件都有归属");
                 return Ok(());
@@ -264,7 +286,7 @@ async fn file_cmd(cmd: FileCmd) -> Result<(), String> {
             println!("编号\t文件名\t上传者\t引用它的节点");
             for (f, refs) in &files {
                 let by = match &f.created_by {
-                    Some(u) => match core.storage.user(u).await.map_err(|e| e.to_string())? {
+                    Some(u) => match storage.user(u).await.map_err(|e| e.to_string())? {
                         Some(x) => format!("{}（{u}）", x.name),
                         None => u.clone(),
                     },
@@ -281,7 +303,6 @@ async fn file_cmd(cmd: FileCmd) -> Result<(), String> {
                 "共 {} 个。确认该属于哪一页以后：open-agent-docs file claim <文件编号> <节点编号>",
                 files.len()
             );
-            core.shutdown().await;
             Ok(())
         }
         FileCmd::Claim {
@@ -289,9 +310,8 @@ async fn file_cmd(cmd: FileCmd) -> Result<(), String> {
             node,
             data_dir,
         } => {
-            let core = open_core(&data_dir).await?;
-            let f = core
-                .set_file_home(file.trim(), node.trim())
+            let storage = open_files(&data_dir).await?;
+            let f = oad_core::access::set_file_home(&*storage, file.trim(), node.trim())
                 .await
                 .map_err(|e| e.to_string())?;
             println!(
@@ -300,7 +320,6 @@ async fn file_cmd(cmd: FileCmd) -> Result<(), String> {
                 f.name,
                 f.home_id.unwrap_or_default()
             );
-            core.shutdown().await;
             Ok(())
         }
     }

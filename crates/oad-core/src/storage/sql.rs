@@ -17,6 +17,11 @@ pub trait Engine: Send + Sync + 'static {
     where
         R: Send + 'static,
         F: FnOnce(&mut Conn) -> Result<R> + Send + 'static;
+
+    /// 单进程锁丢了（见 [`super::instance`]；只有 Postgres 会丢）。
+    fn instance_lock_lost(&self) -> bool {
+        false
+    }
 }
 
 /// 存储：引擎 + 共用的 SQL。用 [`super::sqlite::Sqlite`] 或 [`super::pg::Postgres`]。
@@ -217,6 +222,10 @@ fn sql_err(e: DbError) -> Error {
 
 #[async_trait]
 impl<E: Engine> Storage for SqlStore<E> {
+    fn instance_lock_lost(&self) -> bool {
+        self.engine.instance_lock_lost()
+    }
+
     async fn create_user(&self, u: NewUser) -> Result<User> {
         self.write(move |c| {
             let user = User {

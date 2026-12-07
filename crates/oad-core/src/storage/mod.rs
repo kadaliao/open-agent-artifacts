@@ -2,10 +2,14 @@
 //! 驱动的差别收在 [`db`] 里。
 //! 页面树的改动（建、移动、删除）要在一个事务里读同级、算位置、查环，所以做成整体的方法；
 //! 位置和查环的算法在 [`crate::position`] / [`crate::tree`]，各实现共用。
+//! 一个数据库只给一个服务器进程用：打开时拿单进程锁，见 [`instance`]。
 pub mod db;
+pub mod instance;
 pub mod pg;
 pub mod sql;
 pub mod sqlite;
+
+pub use instance::InstanceLock;
 
 use crate::Result;
 use crate::access::{AccessSnapshot, General, GrantRow, Group, GroupPatch, NodeAccessRow};
@@ -14,6 +18,12 @@ use async_trait::async_trait;
 
 #[async_trait]
 pub trait Storage: Send + Sync + 'static {
+    /// 单进程锁丢了（[`instance`]；Postgres 拿着锁的连接断了）：这时写都会失败，要重启进程。
+    /// 没有这种锁的实现（宿主自己的存储）不用管，默认 false。
+    fn instance_lock_lost(&self) -> bool {
+        false
+    }
+
     // 用户
     async fn create_user(&self, u: NewUser) -> Result<User>;
     async fn user(&self, id: &str) -> Result<Option<User>>;
