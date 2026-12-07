@@ -16,9 +16,9 @@ export interface SuggestionInfo {
   id: string
   author: SuggestionAuthor | null
   created_at: number | null
-  /** 插入的字（含整块插入的块里的字），最多 200 字 */
+  /** 插入的字（含整块插入的块里的字），不连着的几段用 “ … ” 隔开，最多 200 字 */
   inserted: string
-  /** 删除的字（含整块删除的块里的字），最多 200 字 */
+  /** 删除的字（同上） */
   deleted: string
   /** 涉及的块编号 */
   blocks: string[]
@@ -51,12 +51,22 @@ const blockSuggestion = (n: PMNode): { id: string; kind: SuggestKind; author: un
 const authorOf = (a: unknown): SuggestionAuthor | null =>
   a && typeof a === 'object' && typeof (a as SuggestionAuthor).name === 'string' ? (a as SuggestionAuthor) : null
 
+/** 不连着的几段插入（或删除）之间的分隔，和服务器的建议列表（inserted / deleted）一样 */
+const SUGGESTION_GAP = ' … '
+
+/** 一组建议里插入或删除的字：连着的拼成一段，不连着的另起一段 */
+interface Parts {
+  segs: string[]
+  /** 上一段文字结束的位置：下一段从这里开始才算连着 */
+  end: number
+}
+
 /** 文档里所有的建议，按第一次出现的顺序 */
 export function collectSuggestions(doc: PMNode): SuggestionInfo[] {
-  const map = new Map<string, SuggestionInfo & { ins: string[]; del: string[] }>()
+  const map = new Map<string, SuggestionInfo & { ins: Parts; del: Parts }>()
   const group = (id: string, pos: number, author: unknown, at: unknown) => {
     let g = map.get(id)
-    if (!g) map.set(id, (g = { id, author: authorOf(author), created_at: toMillis(at), inserted: '', deleted: '', blocks: [], pos, ins: [], del: [] }))
+    if (!g) map.set(id, (g = { id, author: authorOf(author), created_at: toMillis(at), inserted: '', deleted: '', blocks: [], pos, ins: { segs: [], end: -1 }, del: { segs: [], end: -1 } }))
     if (!g.author) g.author = authorOf(author)
     if (g.created_at === null) g.created_at = toMillis(at)
     return g
@@ -70,7 +80,10 @@ export function collectSuggestions(doc: PMNode): SuggestionInfo[] {
       const g = group(bs.id, pos, bs.author, bs.created_at)
       addBlock(g, node.attrs.id)
       const text = node.textContent || (node.type.name === 'pending' ? String(node.attrs.intent ?? '') : '')
-      if (text) (bs.kind === 'delete' ? g.del : g.ins).push(text)
+      // 整块的建议自成一段
+      const p = bs.kind === 'delete' ? g.del : g.ins
+      if (text) p.segs.push(text)
+      p.end = -1
     }
     if (node.isText) {
       for (const m of node.marks) {
@@ -79,13 +92,21 @@ export function collectSuggestions(doc: PMNode): SuggestionInfo[] {
         if (typeof id !== 'string' || !id) continue
         const g = group(id, pos, m.attrs.author, m.attrs.created_at)
         addBlock(g, parent?.attrs.id)
-        ;(m.type.name === SUGGEST_DELETE ? g.del : g.ins).push(node.text ?? '')
+        // 紧挨着上一段（只是格式不同，如一半加粗）就接上，中间隔着别的字就另起一段
+        const p = m.type.name === SUGGEST_DELETE ? g.del : g.ins
+        const text = node.text ?? ''
+        if (p.end === pos && p.segs.length) p.segs[p.segs.length - 1] += text
+        else p.segs.push(text)
+        p.end = pos + node.nodeSize
       }
     }
     return true
   })
-  const cut = (parts: string[]) => {
-    const s = parts.join('').replace(/\s+/g, ' ').trim()
+  const cut = (p: Parts) => {
+    const s = p.segs
+      .map((x) => x.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(SUGGESTION_GAP)
     return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s
   }
   return [...map.values()]

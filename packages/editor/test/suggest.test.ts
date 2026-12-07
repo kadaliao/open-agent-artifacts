@@ -108,6 +108,45 @@ const textNodes = (editor: Editor) => {
   return out
 }
 
+describe('浮层里的摘要（collectSuggestions）', () => {
+  it('同一组里不连着的几段插入 / 删除用 “ … ” 隔开；连着的（只是格式不同）接在一起', () => {
+    const ins = { type: 'suggestInsert', attrs: { id: 's1', author: CLAUDE, created_at: T } }
+    const del = { type: 'suggestDelete', attrs: { id: 's1', author: CLAUDE, created_at: T } }
+    const bold = { type: 'bold' }
+    const doc = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'blkA' },
+          content: [
+            { type: 'text', text: 'Goes live on ' },
+            { type: 'text', text: 'Monday', marks: [bold, del] },
+            { type: 'text', text: 'Tuesday', marks: [bold, ins] },
+            { type: 'text', text: ', December ', marks: [bold] },
+            { type: 'text', text: '14', marks: [bold, del] },
+            { type: 'text', text: '15', marks: [bold, ins] },
+            { type: 'text', text: ', after the freeze', marks: [ins] },
+            { type: 'text', text: '.' },
+          ],
+        },
+        { type: 'paragraph', attrs: { id: 'blkB', suggestion: { id: 's1', kind: 'insert', author: CLAUDE, created_at: T } }, content: [{ type: 'text', text: 'Tell existing customers' }] },
+      ],
+    })
+    expect(collectSuggestions(doc)).toEqual([
+      {
+        id: 's1',
+        author: CLAUDE,
+        created_at: T,
+        inserted: 'Tuesday … 15, after the freeze … Tell existing customers',
+        deleted: 'Monday … 14',
+        blocks: ['blkA', 'blkB'],
+        pos: expect.any(Number),
+      },
+    ])
+  })
+})
+
 describe('Y 文档往返', () => {
   it('服务器写的建议标记、整块建议、占位块读进编辑器都在，属性是对象', () => {
     const ydoc = serverDoc()

@@ -137,9 +137,13 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.sugg-pop-line.is-del .sugg-pop-text {
+.sugg-pop-line.is-del .sugg-pop-seg {
   text-decoration: line-through;
   text-decoration-color: var(--oad-suggest-del, #d1453b);
+}
+/* 不连着的几段之间的 … */
+.sugg-pop-gap {
+  color: var(--oad-fg-3);
 }
 .sugg-pop-actions {
   display: flex;
