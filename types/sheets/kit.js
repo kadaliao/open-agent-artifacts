@@ -168,6 +168,32 @@ export function merge3(base, mine, theirs) {
 // ---------- 内容文件的协同编辑 ----------
 
 /**
+ * 没有 content 能力时（公开链接的访客拿不到它）的替身：和 content 能力同样的形状，只读。
+ * 内容文件和类型的页面在同一个作品地址下，用相对路径直接取（docs/m3-contract.md：页面退回用相对路径 fetch 内容文件）。
+ * 交给 liveDoc 就得到一份只读文档（status 是 'readonly'，改了也不存）。version 给宿主说的版本号（info.artifact.version）。
+ */
+export function fileContent(version = 0) {
+  return {
+    version,
+    editable: false,
+    async read(path) {
+      const r = await fetch(String(path).replace(/^\/+/, ''))
+      if (!r.ok) throw Object.assign(new Error(`${path}: HTTP ${r.status}`), { code: 'not_found' })
+      return r.text()
+    },
+    async list() {
+      return []
+    },
+    async save() {
+      throw Object.assign(new Error('read only'), { code: 'read_only' })
+    },
+    onVersion() {
+      return () => {}
+    },
+  }
+}
+
+/**
  * 打开一个内容文件：本地先改、自动保存；冲突时读最新版、三方合并、再存；别人存了新版本时合进来；撤销重做只管自己的改动。
  * opts.path 必填（类型的主内容文件，如 'content/board.json'）。
  */

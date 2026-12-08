@@ -9,7 +9,7 @@
 //   别人那边实时看到过程，松手后由拖的人的自动保存落盘。
 // - 几何、数据、排版、导出、消息格式在 geom.js / model.js / text.js / render.js / export.js / room.js，都是纯函数。
 
-import { boot, t, onLang, liveDoc, uid, toast, statusBadge, fatal, download } from './kit.js'
+import { boot, t, onLang, liveDoc, fileContent, uid, toast, statusBadge, fatal, download } from './kit.js'
 import * as G from './geom.js'
 import { normalize, newElement, moveSet, applyMove, removeElements, duplicate, reorder, textOf, bound, round, TEXT_SIZES, COLORS, LIMITS } from './model.js'
 import { layoutOf, textBox, renderElement, s, FONT, noteMax, shapeMax, shapeTextBox } from './render.js'
@@ -154,6 +154,7 @@ const S = {
 
 let env = null
 let caps = {}
+let content = null // content 能力；公开链接没有它，用只读的替身（直接读内容文件）
 let doc = null
 let room = null
 let me = null
@@ -228,13 +229,13 @@ document.head.appendChild(styleTag)
 async function start() {
   env = await boot(['content', 'room', 'assets', 'downloads', 'user'])
   caps = env.caps
-  if (!caps.content) throw Object.assign(new Error('content capability is missing'), { code: 'not_granted' })
+  content = caps.content ?? fileContent(env.info?.artifact?.version ?? 0)
   try {
-    doc = await liveDoc(caps.content, { path: INDEX })
+    doc = await liveDoc(content, { path: INDEX })
   } catch (e) {
     // 文件不是 JSON：给看得懂的错误和原文，有了新版本再试
     await showBroken(e)
-    caps.content.onVersion(() => location.reload())
+    content.onVersion(() => location.reload())
     return
   }
   editable = doc.editable
@@ -316,7 +317,7 @@ let brokenBox = null
 async function showBroken(err) {
   let raw = ''
   try {
-    raw = await caps.content.read(INDEX)
+    raw = await content.read(INDEX)
   } catch {
     /* 读不到原文就不给 */
   }
@@ -333,7 +334,7 @@ async function showBroken(err) {
   )
   app.appendChild(brokenBox)
   app.classList.add('is-broken')
-  statusEl.textContent = `ready v${caps.content.version} broken`
+  statusEl.textContent = `ready v${content.version} broken`
   app.removeAttribute('aria-busy')
 }
 function hideBroken() {
@@ -483,7 +484,7 @@ function renderProblems() {
 async function openSource() {
   let raw = ''
   try {
-    raw = await caps.content.read(INDEX)
+    raw = await content.read(INDEX)
   } catch (e) {
     raw = String(e?.message ?? e)
   }

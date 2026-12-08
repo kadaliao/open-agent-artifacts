@@ -1,7 +1,7 @@
 // 类型工具包：三方合并、内容文件的协同编辑（自动保存、冲突合并、别人的版本、只读、撤销重做）、zip、文案。
 import { crc32 } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { equal, liveDoc, merge3, t, uid, zip } from '../src/kit.js'
+import { equal, fileContent, liveDoc, merge3, t, uid, zip } from '../src/kit.js'
 
 describe('merge3', () => {
   const cases = [
@@ -263,6 +263,39 @@ describe('liveDoc', () => {
     expect(doc.data.elements.map((e) => e.x)).toEqual([2, 9])
     await settle(150)
     expect(f.json().elements.map((e) => e.x)).toEqual([2, 9])
+  })
+})
+
+describe('fileContent（公开链接没有 content 能力时的替身）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('用相对路径读内容文件，交给 liveDoc 是只读文档：改了不存', async () => {
+    const urls = []
+    vi.stubGlobal('fetch', async (u) => {
+      urls.push(u)
+      return { ok: true, status: 200, text: async () => JSON.stringify({ title: 'B', elements: [] }) }
+    })
+    const content = fileContent(7)
+    expect(content.editable).toBe(false)
+    expect(content.version).toBe(7)
+    const doc = await liveDoc(content, { path: 'content/board.json' })
+    expect(urls).toEqual(['content/board.json'])
+    expect(doc.editable).toBe(false)
+    expect(doc.status).toBe('readonly')
+    expect(doc.version).toBe(7)
+    expect(doc.data.title).toBe('B')
+    await expect(content.save([{ path: 'content/board.json', content: '{}' }])).rejects.toMatchObject({ code: 'read_only' })
+    expect(typeof content.onVersion(() => {})).toBe('function')
+  })
+
+  it('路径前面的 / 去掉（还是相对作品地址）；读不到给 not_found', async () => {
+    const urls = []
+    vi.stubGlobal('fetch', async (u) => {
+      urls.push(u)
+      return { ok: false, status: 404, text: async () => '' }
+    })
+    await expect(fileContent().read('/content/x.json')).rejects.toMatchObject({ code: 'not_found' })
+    expect(urls).toEqual(['content/x.json'])
   })
 })
 

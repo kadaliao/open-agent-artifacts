@@ -2,7 +2,7 @@
 // 样式、冻结、合并；多人（liveDoc 按格子合并，room 显示别人的选区，别人改的格子闪一下）；导出 CSV / XLSX。
 // 公式在 formula.js / engine.js，数字格式在 format.js，工作簿的改动在 workbook.js。docs/m4-contract.md §6。
 
-import { boot, download, fatal, getLang, liveDoc, merge3, onLang, statusBadge, t, toast } from './kit.js'
+import { boot, download, fatal, fileContent, getLang, liveDoc, merge3, onLang, statusBadge, t, toast } from './kit.js'
 import { addr, colName, FUNCTION_NAMES, isoOf, lex, MAX_COLS, MAX_ROWS, normalizeFormula, numStr, parseAddr, parseRange, quoteSheet, rangeStr, refsOf } from './formula.js'
 import { Engine } from './engine.js'
 import { autoText, defaultAlign, display, editText, localeOf, parseFmt, parseInput, themeColor } from './format.js'
@@ -237,11 +237,8 @@ async function start() {
     fatal(e, appEl)
     return
   }
-  if (!caps.content) {
-    appEl.removeAttribute('aria-busy')
-    fatal(Object.assign(new Error('content capability is missing'), { code: 'unavailable' }), appEl)
-    return
-  }
+  // 公开链接没有 content 能力：用只读的替身，直接读内容文件
+  const content = caps.content ?? fileContent(info?.artifact?.version ?? 0)
   const parse = (text) => {
     rawText = text
     const r = normalize(text)
@@ -249,7 +246,7 @@ async function start() {
     return r.wb
   }
   try {
-    doc = await liveDoc(caps.content, {
+    doc = await liveDoc(content, {
       path: INDEX,
       parse,
       serialize,
@@ -283,7 +280,7 @@ async function start() {
     paintSide()
   })
   setupRoom()
-  caps.content.onVersion?.(({ by }) => {
+  content.onVersion?.(({ by }) => {
     lastBy = by
   })
   appEl.removeAttribute('aria-busy')
