@@ -241,7 +241,7 @@ with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server
 - 关键字参数转成环境变量：`data_dir` → `OAA_DATA_DIR`、`auth` → `OAA_AUTH`……（和命令行一样，见 docs/zh/configuration.md）；不给 `port` 挑一个空端口。
 - 装了 `open-agent-artifacts[server]` 就在进程里跑（Rust，自己的线程，不占 GIL）。
 - 没装就跑二进制：`binary=` → 环境变量 `OAA_BINARY` → 缓存（`~/Library/Caches/open-agent-artifacts/v<版本>/`、`~/.cache/open-agent-artifacts/v<版本>/`）→
-  从 GitHub 发布页下载（用同一个 release 的 `SHA256SUMS` 校验）。支持 macOS 11+（arm64、x86_64）和 Linux（x86_64、aarch64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+），更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)。`[server]` 的进程内服务器要求一样；更老的 Linux 上 pip 找不到能装的包。
+  从 GitHub 发布页下载（用同一个 release 的 `SHA256SUMS` 校验）。支持 macOS 11+（arm64、x86_64）和 Linux（x86_64、aarch64，glibc 2.17 起：CentOS / RHEL 7+、Ubuntu 16.04+、Debian 9+、Amazon Linux 2+），更老的系统和别的平台用 Docker，见[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)。`[server]` 的进程内服务器要求一样；更老的 Linux 上 pip 找不到能装的包。
 
 ## 错误
 

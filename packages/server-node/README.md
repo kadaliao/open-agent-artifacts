@@ -3,7 +3,7 @@ English | [简体中文](https://github.com/kadaliao/open-agent-artifacts/blob/m
 # @open-agent-artifacts/server
 
 Run an [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts) server inside your Node process (Rust via napi-rs). The server runs on its own threads and runtime,
-so it doesn't use Node's event loop. Supports macOS 11+ (arm64, x64) and Linux (arm64, x64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+);
+so it doesn't use Node's event loop. Supports macOS 11+ (arm64, x64) and Linux (arm64, x64, glibc 2.17+: CentOS / RHEL 7+, Ubuntu 16.04+, Debian 9+, Amazon Linux 2+);
 on install, npm only downloads the native module for your platform. [System requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements)
 
 ```sh
@@ -28,6 +28,6 @@ await server.close()                    // resolves once all pages are saved
 ```
 
 Options are the same as on the command line (`OAA_*`; `dataDir`, `auth` and so on work too), see [configuration](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/configuration.md).
-On older Linux (glibc below 2.34), Windows and the like, run the server separately with the Docker image `ghcr.io/kadaliao/open-agent-artifacts` (the binaries on the releases page have the same requirements as this package).
+On older Linux (glibc below 2.17), Windows and the like, run the server separately with the Docker image `ghcr.io/kadaliao/open-agent-artifacts` (the binaries on the releases page have the same requirements as this package).
 
 More: [Embedding in your own app](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/embedding.md) · [SDKs](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/sdks.md) · [简体中文文档](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/embedding.md)

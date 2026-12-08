@@ -283,7 +283,7 @@ server.shutdown().await?;   // SIGTERM, waits for pages to be saved; dropping al
 
 Any `set("rate_limit", "0")` becomes the environment variable `OAA_RATE_LIMIT`. The binary is looked up in order:
 `.binary(path)` → `OAA_BINARY` → cache (`<user cache dir>/open-agent-artifacts/v<version>/`) → downloaded from the GitHub release
-and checked against `SHA256SUMS`. Prebuilt for macOS 11+ and Linux (x86_64, aarch64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+); use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements)).
+and checked against `SHA256SUMS`. Prebuilt for macOS 11+ and Linux (x86_64, aarch64, glibc 2.17+: CentOS / RHEL 7+, Ubuntu 16.04+, Debian 9+, Amazon Linux 2+); use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements)).
 
 ## Development
 

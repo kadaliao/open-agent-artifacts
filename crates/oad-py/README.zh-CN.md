@@ -27,7 +27,7 @@ with open_agent_artifacts_server.start(data_dir="./data", auth="none") as server
     print(server.url)   # http://127.0.0.1:<端口>
 ```
 
-提供 macOS 11+（arm64、x86_64）和 Linux（x86_64、aarch64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+）的 wheel。更老的系统和 Windows 请用 Docker 跑服务器，
+提供 macOS 11+（arm64、x86_64）和 Linux（x86_64、aarch64，glibc 2.17 起：CentOS / RHEL 7+、Ubuntu 16.04+、Debian 9+、Amazon Linux 2+）的 wheel。更老的系统和 Windows 请用 Docker 跑服务器，
 见[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)。
 
 - [Python SDK](https://pypi.org/project/open-agent-artifacts/)（[English](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/python/README.md)）
