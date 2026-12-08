@@ -21,8 +21,9 @@
 
 声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。`state`（写入规则）、`db`、`databases` 要带设置时只能用对象的写法（见各节）。
 公开链接的访客只有 `user`（匿名访客）、只读的 `state`、只读的 `db`（只有 `read: "all"` 的集合）、`downloads`，
-和只读的 `databases`（只有声明了、又在同一个分享里的库）；拿不到 `content`，
-要在公开链接里显示内容的页面，`use('content')` 是 `null` 时用 `fetch('content/…')`（相对路径）读当前这一版的文件。
+只读的 `databases`（只有声明了、又在同一个分享里的库），和只读的 `content`（`read()` 读最新版，`list()` 是空的，没有 `save`）。
+公开链接里的页面也是活的：访客开着页面时，`state`、`db`、`databases` 的订阅和 `content.onVersion` 照样回调（`by` 都是 null）。
+旧的服务器上公开链接里 `use('content')` 是 `null`：退回用 `fetch('content/…')`（相对路径）读，读到的是打开时的那一版。
 
 ## user
 
@@ -284,7 +285,8 @@ interface RoomCap {
 - 只能打开声明里列出的库；看的人自己没权限的库，`open()` 给 `null`。
 - 公开链接里只读：`open()` 只打开声明了、又在同一个分享里的库（带子页面分享一个同时放着作品和库的页面；只分享作品，库不会跟着公开），
   别的给 `null`；`add`、`update` 抛 `read_only`。人、创建人、编辑人这几种列（和用到它们的公式、汇总）没有值，也不能按它们筛选、排序；
-  关联到分享范围外的库的列没有值；`url` 是这一行的公开页面；`updated_at` 是 0；`subscribe` 不会触发。
+  关联到分享范围外的库的列没有值；`url` 是这一行的公开页面；`updated_at` 是 0。访客看得到的东西变了 `subscribe` 会回调
+  （只改了不给看的列不回调），那里的 `seq` 是另数的。
 - 声明时服务器检查**声明的人**（你）能读这些库（`write: true` 时要能写），而且库和作品在同一个工作区，否则 `invalid_capabilities`。
   注意页面可以把读到的东西写进 `state` 给别人看，所以只列需要的库。
 - `DbRow.props` 按属性的 key 给，值是存的样子：select / status 是选项 id（用 `schema()` 里属性的 `options` 换成名字），
@@ -405,7 +407,8 @@ interface SampleCap {
 - `read()` 不给路径：类型作品读主内容文件（类型的 `content.index`），自由作品读 `index.html`。读的是最新版（看旧版本时读那一版）。
 - `save(files, { remove?, label? })` 在页面手里的那一版（`content.version`）上发一个新版本，没提到的文件保留，作者是看页面的人。
   有人先发了新版本时抛 `conflict`，`e.current` 是最新版本号：重新 `read()`、合并、再存。类型有 schema 时，主内容文件不符合抛 `invalid`。
-- `editable`：看的人能不能保存（对作品有编辑权限，而且看的是最新版）。只读成员 `save` 抛 `not_granted`，公开链接里没有 `content`。
+- `editable`：看的人能不能保存（对作品有编辑权限，而且看的是最新版）。只读成员 `save` 抛 `not_granted`；公开链接里 `content` 只能读
+  （`read()` 读最新版，`list()` 是空的），`onVersion` 照样回调。
 - `onVersion(cb)`：作品有了新版本就回调（别人存的、agent 发的、这个页面自己存的都算），`by` 是谁发的。收到后重新 `read()`。
 - 你（agent）改内容：`publish_artifact` / `edit_artifact` 带 `base_version` 改内容文件，打开着的页面会收到 `onVersion`。
 

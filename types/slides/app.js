@@ -21,6 +21,7 @@ const app = document.getElementById('app')
 let doc = null // liveDoc，或者只读时的一个假的
 let caps = {}
 let info = null
+let visitor = false // 公开链接的访客（匿名）：不看演讲者备注
 let problems = [] // 内容不合格式的地方（有的话只读）
 let shown = null // 画在页上的内容：合格式时就是 doc.data，否则是整理过的
 let curId = null
@@ -81,6 +82,7 @@ async function main() {
   }
   caps = k?.caps ?? {}
   info = k?.info ?? null
+  visitor = !caps.content || (await caps.user?.me().catch(() => null))?.kind === 'anonymous'
   try {
     if (caps.content) {
       try {
@@ -826,8 +828,8 @@ function renderStage(force) {
   const i = curIndex()
   const has = !!s
   $.wrap.hidden = !has
-  // 公开链接的访客（拿不到 content）不看演讲者备注：那是讲的人自己的话
-  $.notesBox.hidden = !has || (!editable() && !s?.notes) || !caps?.content
+  // 公开链接的访客不看演讲者备注：那是讲的人自己的话
+  $.notesBox.hidden = !has || (!editable() && !s?.notes) || visitor
   $.empty.hidden = has
   if (!has) {
     $.canvas.replaceChildren()

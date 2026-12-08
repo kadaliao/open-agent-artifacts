@@ -20,7 +20,7 @@ import type {
   UploadedAsset,
 } from '../types.ts'
 import { AdapterError } from './errors.ts'
-import type { HostAdapter, PushedDbChange, PushedStateChange, PushedVersion, RoomConnection, RoomEvent } from './host.ts'
+import type { ArtifactHost, HostAdapter, PushedDbChange, PushedStateChange, PushedVersion, RoomConnection, RoomEvent } from './host.ts'
 
 type Fetch = typeof fetch
 type Json = any // 服务器的 JSON，逐个字段转换
@@ -431,38 +431,32 @@ function openRoom(
   }
 }
 
-/** sample 的 SSE：`event: delta` 每段调 onToken，`event: done` 是全文，`event: error` 抛错。 */
-async function readSample(body: ReadableStream<Uint8Array>, onToken: (t: string) => void): Promise<string> {
+/** SSE 的一段（空行隔开的几行）→ 事件名和 JSON 数据；没有数据、不是 JSON 的是 null。 */
+function sseBlock(b: string): { event: string; data: Json } | null {
+  let event = 'message'
+  const data: string[] = []
+  for (const line of b.split(/\r?\n/)) {
+    if (!line || line.startsWith(':')) continue
+    const i = line.indexOf(':')
+    const field = i < 0 ? line : line.slice(0, i)
+    let v = i < 0 ? '' : line.slice(i + 1)
+    if (v.startsWith(' ')) v = v.slice(1)
+    if (field === 'event') event = v
+    else if (field === 'data') data.push(v)
+  }
+  if (!data.length) return null
+  try {
+    return { event, data: JSON.parse(data.join('\n')) }
+  } catch {
+    return null
+  }
+}
+
+/** 读 SSE：每个事件调一次 onEvent，返回 true 就不读了。读完（流结束）返回 false。 */
+async function readSse(body: ReadableStream<Uint8Array>, onEvent: (event: string, data: Json) => boolean | void): Promise<boolean> {
   const reader = body.getReader()
   const dec = new TextDecoder()
   let buf = ''
-  let soFar = ''
-  let done: string | undefined
-  const block = (b: string) => {
-    let ev = 'message'
-    const data: string[] = []
-    for (const line of b.split(/\r?\n/)) {
-      if (!line || line.startsWith(':')) continue
-      const i = line.indexOf(':')
-      const field = i < 0 ? line : line.slice(0, i)
-      let v = i < 0 ? '' : line.slice(i + 1)
-      if (v.startsWith(' ')) v = v.slice(1)
-      if (field === 'event') ev = v
-      else if (field === 'data') data.push(v)
-    }
-    if (!data.length) return
-    let j: Json
-    try {
-      j = JSON.parse(data.join('\n'))
-    } catch {
-      return
-    }
-    if (ev === 'delta' && typeof j?.text === 'string' && j.text) {
-      soFar += j.text
-      onToken(j.text)
-    } else if (ev === 'done') done = typeof j?.text === 'string' ? j.text : soFar
-    else if (ev === 'error') throw new AdapterError(String(j?.code ?? 'failed'), String(j?.message ?? 'the model failed'))
-  }
   try {
     for (;;) {
       const { value, done: end } = await reader.read()
@@ -470,14 +464,29 @@ async function readSample(body: ReadableStream<Uint8Array>, onToken: (t: string)
       const parts = buf.split(/\r?\n\r?\n/)
       buf = end ? '' : parts.pop()!
       for (const p of parts) {
-        block(p)
-        if (done !== undefined) return done
+        const e = sseBlock(p)
+        if (e && onEvent(e.event, e.data)) return true
       }
-      if (end) break
+      if (end) return false
     }
   } finally {
     reader.cancel().catch(() => {})
   }
+}
+
+/** sample 的 SSE：`event: delta` 每段调 onToken，`event: done` 是全文，`event: error` 抛错。 */
+async function readSample(body: ReadableStream<Uint8Array>, onToken: (t: string) => void): Promise<string> {
+  let soFar = ''
+  let done: string | undefined
+  await readSse(body, (ev, j) => {
+    if (ev === 'delta' && typeof j?.text === 'string' && j.text) {
+      soFar += j.text
+      onToken(j.text)
+    } else if (ev === 'done') done = typeof j?.text === 'string' ? j.text : soFar
+    else if (ev === 'error') throw new AdapterError(String(j?.code ?? 'failed'), String(j?.message ?? 'the model failed'))
+    return done !== undefined
+  })
+  if (done !== undefined) return done
   throw new AdapterError('failed', 'the model stream ended early')
 }
 
@@ -766,6 +775,145 @@ export function createShareAdapter(opts: ShareAdapterOptions): HostAdapter {
       const { body, offset } = queryBody(q)
       const [j, tk] = await Promise.all([req('POST', `${dbUrl(id)}/query${query({ page: pg })}`, body), tks.of(id)])
       return toRowPage(j, offset, (r) => rowOf(r, tk))
+    },
+    // content（只读）：服务器只给最新版的、作品自己的文件（类型作品只有 content.root 下的），version 不看；
+    // 不列文件（list 是空的）。没有 contentSave：宿主给的 content 能力 editable 是 false
+    async contentRead(path) {
+      const r = await go(opts.fetch, `${share}/_/content/${path.split('/').map(enc).join('/')}${query({ page: pg })}`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { accept: '*/*' },
+      })
+      const text = await r.text()
+      if (!r.ok) throw failure(r, text)
+      return text
+    },
+    async contentList() {
+      return []
+    },
+  }
+}
+
+/** connectShareEvents 的参数。 */
+export interface ShareEventsOptions {
+  /** `/s/{token}` 里的 token */
+  shareToken: string
+  /** 带子页面的分享里的作品：它的 id */
+  page?: string
+  /** 服务器的地址；不给 = 同源 */
+  baseUrl?: string
+  /** 事件推给它（createArtifactHost 建的宿主） */
+  host: Pick<ArtifactHost, 'pushState' | 'pushDb' | 'pushDatabase' | 'pushVersion' | 'pushResync'>
+  /** 页面打开时的版本（作品页给的 `artifact.version`）：比它新的版本来了才调 onVersion */
+  version?: number
+  /** 作品有了比 `version` 新的版本（标题栏提示“有新版本”用） */
+  onVersion?: (version: number) => void
+  fetch?: Fetch
+  /** 第 n 次重连前等多久（毫秒）；默认 1 秒起翻倍、最多 30 秒，加一点随机 */
+  backoff?: (attempt: number) => number
+}
+
+export interface ShareEvents {
+  /** 断开，不再重连 */
+  close(): void
+}
+
+const backoffMs = (n: number) => Math.min(30_000, 1000 * 2 ** Math.min(n, 5)) * (0.75 + Math.random() * 0.5)
+
+/**
+ * 公开链接的实时事件（`GET /s/{token}/_/events?page=`，SSE）连到宿主：状态、作品数据、库、新版本推给页面
+ * （`state.subscribe`、`db.subscribe`、`databases` 的 `subscribe`、`content.onVersion`）。事件里只有“什么变了”
+ * （键、行、库、版本号），没有值、没有是谁：宿主经公开接口自己重读（读到的照样是遮过的）。
+ * 断了自动重连（重连后让宿主把订阅的都重读一遍，`pushResync`）；连满了（429）按 `Retry-After` 再来；
+ * 分享没了（404）就不连了。
+ */
+export function connectShareEvents(opts: ShareEventsOptions): ShareEvents {
+  const url = `${trim(opts.baseUrl)}/s/${enc(opts.shareToken)}/_/events${query({ page: opts.page })}`
+  const h = opts.host
+  const wait = opts.backoff ?? backoffMs
+  let known = Number(opts.version) || 0
+  // database 事件的 seq：服务器不给库自己的（那是库总共改了几次），这里自己数，只增不减
+  let seq = 0
+  let closed = false
+  let ctl: AbortController | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let attempt = 0
+  let connected = false
+
+  function onEvent(name: string, d: Json) {
+    switch (name) {
+      case 'version': {
+        const v = Number(d?.version)
+        if (!Number.isFinite(v) || v <= 0) return
+        h.pushVersion({ version: v, by: null })
+        if (v > known) {
+          known = v
+          opts.onVersion?.(v)
+        }
+        return
+      }
+      case 'state':
+        if (typeof d?.key === 'string') h.pushState({ key: d.key, by: null })
+        return
+      case 'db':
+        if (typeof d?.collection !== 'string' || typeof d?.id !== 'string') return
+        if (d.deleted) h.pushDb({ collection: d.collection, id: d.id, row: null, by: null })
+        else h.pushDb({ collection: d.collection, id: d.id, ...(typeof d.rev === 'number' ? { rev: d.rev } : {}), by: null })
+        return
+      case 'database':
+        if (typeof d?.id === 'string') h.pushDatabase(d.id, ++seq)
+        return
+      case 'resync':
+        h.pushResync()
+        return
+    }
+  }
+
+  function later(ms: number) {
+    if (closed) return
+    timer = setTimeout(() => {
+      timer = null
+      void connect()
+    }, ms)
+  }
+
+  async function connect() {
+    if (closed) return
+    ctl = new AbortController()
+    let r: Response
+    try {
+      r = await (opts.fetch ?? fetch)(url, { method: 'GET', credentials: 'include', headers: { accept: 'text/event-stream' }, signal: ctl.signal })
+    } catch {
+      return later(wait(attempt++))
+    }
+    if (r.status === 404 || r.status === 410) return void r.body?.cancel().catch(() => {})
+    if (!r.ok || !r.body) {
+      r.body?.cancel().catch(() => {})
+      const after = Number(r.headers.get('retry-after'))
+      return later(Number.isFinite(after) && after > 0 ? after * 1000 : wait(attempt++))
+    }
+    // 重连上了：断开的时候可能落下了事件，让宿主把订阅的都重读一遍
+    if (connected) h.pushResync()
+    connected = true
+    attempt = 0
+    try {
+      await readSse(r.body, (ev, d) => {
+        onEvent(ev, d)
+        return closed
+      })
+    } catch {
+      // 断了
+    }
+    // 服务器结束了这条流（分享撤了、作品不在分享里了也是这样）：再连一次，404 就不连了
+    later(wait(attempt++))
+  }
+
+  void connect()
+  return {
+    close() {
+      closed = true
+      if (timer) clearTimeout(timer)
+      ctl?.abort()
     },
   }
 }

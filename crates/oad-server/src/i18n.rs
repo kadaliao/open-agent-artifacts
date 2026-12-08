@@ -78,6 +78,14 @@ pub static SERVER: Table = &[
         "Hosted on Open Agent Artifacts",
     ),
     ("访客", "Visitor"),
+    (
+        "有新版本，点这里刷新",
+        "A new version is available. Click to refresh",
+    ),
+    (
+        "公开链接的实时更新连得太多了，稍后再试",
+        "Too many live-update connections to public links; try again later",
+    ),
     // 分享页面
     ("服务器出错了", "Something went wrong on the server"),
     ("无标题", "Untitled"),

@@ -192,7 +192,8 @@ whether a model is configured. `OAA_LLM_API_KEY` is only sent in the upstream re
 artifact's own files, `save([{ path, content }], { remove?, label? })` publishes a new version (authored by the viewer, based on the
 version being viewed; if someone published first you get `conflict` with the latest version in `current`), and `onVersion(cb)`
 fires when a new version appears. `editable` says whether the viewer can save: they need edit rights on the artifact and must be
-looking at the latest version; it's `false` for public-link visitors and viewers.
+looking at the latest version; it's `false` for public-link visitors and viewers. On a public link `content` is read-only:
+`read()` reads the latest version, `list()` is empty and there is no `save` (see [Public links](#public-links)).
 
 ### Public links
 
@@ -224,8 +225,44 @@ already shows:
   request, or in the view it starts from) is 400. Files
   only keep their names. `hidden` lists the keys of the properties left out.
 - Anything that doesn't qualify (a database the artifact doesn't declare, one outside the share, an artifact outside it, a
-  revoked link) is 404, the same as a database that doesn't exist. Both requests count toward the per-IP limit of
-  `OAA_RATE_LIMIT`. There are no live updates on a public link: the page shows the figures as of when it was opened.
+  revoked link) is 404, the same as a database that doesn't exist.
+
+`content` is read-only on a public link: `read(path)` returns the artifact's own file from the **latest** version through
+`GET /s/{token}/_/content/{path}?page={artifact}` (served as plain text), `list()` is empty and there is no `save`. Types read
+their content this way, so a whiteboard, sheet, dashboard or deck picks up a new version without a reload.
+
+#### Live updates
+
+A public artifact page stays up to date while it is open. The host page listens to
+`GET /s/{token}/_/events?page={artifact}` (server-sent events) and passes what changed to the page, so `state.subscribe`,
+`db` collection subscriptions, `databases` subscriptions and `content.onVersion` fire as they do for members. Events only
+say *what* changed; the host then re-reads it through the public endpoints above, which apply the same checks and masking:
+
+| Event | Data | When |
+| --- | --- | --- |
+| `version` | `{ version }` | On connect, and when a new version is published |
+| `state` | `{ key }` | A key changed (only when the artifact declares `state`) |
+| `db` | `{ collection, id, rev }` or `{ collection, id, deleted: true }` | A row changed in a `read: all` collection |
+| `database` | `{ id }` | What visitors can see of a shared database changed (schema, views, or a visible value) |
+| `resync` | `{}` | Too much changed at once (or the server fell behind): re-read everything |
+
+No values, and nothing about who made a change (`by` is `null` in the page). Nothing at all, not even an invalidation, is
+sent for other artifacts, databases the artifact doesn't declare, databases outside the share, collections that aren't
+`read: all`, state when the artifact doesn't declare `state`, or edits that only touch what visitors can't see (people,
+relations to databases outside the share, files' links). A free-form artifact that doesn't read `content` shows a
+"new version" link in the title bar instead of reloading by itself.
+
+Revoking the link, deleting the shared page, moving the artifact (or a page between it and the shared page) out of the share
+or giving it its own access settings ends open streams within milliseconds; the page stops reconnecting once the link answers
+404. Each IP address (each /64 for IPv6) can hold 20 streams at a time and the server 1000 in total; past that the request
+gets 429 with `Retry-After: 30`. A comment line every 15 seconds keeps idle streams open through proxies.
+
+#### Rate limits
+
+Every request under `/s/` counts toward `OAA_RATE_LIMIT` (1200 a minute by default): signed-in people per account, visitors
+per IP. Images and files (`/s/{token}/_/files/…`, `/s/{token}/_/media/…`) have their own bucket four times as large, so a
+page with a hundred pictures doesn't use up what the artifact needs for its data. A live-update stream counts once, when it
+connects. Over the limit is 429 with `Retry-After`.
 
 ## Types
 
@@ -332,8 +369,8 @@ for old versions and for public-link visitors.
 - For a dashboard that reads workspace databases, declare them when creating it:
   `create_from_type(type: "dashboard", capabilities: { "databases": { "ids": ["<database id>"] } })`. A viewer who can't read
   that database sees "No access" on those widgets. On a public link, widgets show their figures when the database is part of
-  the same share (share a page with subpages that holds both the dashboard and the database); otherwise visitors see "Sign in
-  to see this". Cited figures always show. See [Public links](#public-links).
+  the same share (share a page with subpages that holds both the dashboard and the database), and keep up with changes;
+  otherwise visitors see "Sign in to see this". Cited figures always show. See [Public links](#public-links).
 - A sheet's file stores formulas, not computed values; an agent that needs values computes them itself or asks someone to look in
   the browser. `INDIRECT`, `OFFSET` and named ranges aren't supported.
 - What each type supports is defined by its `SKILL.md` (`types/<id>/SKILL.md` in the repository).

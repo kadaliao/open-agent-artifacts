@@ -1060,6 +1060,51 @@ impl Core {
         hide: &BTreeSet<String>,
         q: PublicQuery,
     ) -> Result<Value> {
+        self.db_public_rows(page, meta, hide, q, PUBLIC_QUERY_ROWS)
+            .await
+    }
+
+    /// 公开分享里一个库“访客看得到的样子”的摘要（SHA-256，十六进制）：表结构和视图（[`public_db_info`]）、
+    /// 全部行看得到的列（和 [`Core::db_public_query`] 一样遮掉）。公开链接的实时事件只在它变了时才告诉访客这个库变了，
+    /// 只改了访客看不到的列（人、关联到分享范围外的库……）不出声。
+    pub(crate) async fn db_public_digest(
+        &self,
+        page: &Page,
+        meta: &DbMeta,
+        hide: &BTreeSet<String>,
+    ) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(serde_json::to_vec(&public_db_info(page, meta)?).unwrap_or_default());
+        let mut offset = 0;
+        loop {
+            let q = PublicQuery {
+                limit: Some(MAX_QUERY_ROWS),
+                offset: Some(offset),
+                ..Default::default()
+            };
+            let v = self
+                .db_public_rows(page, meta, hide, q, MAX_QUERY_ROWS)
+                .await?;
+            let n = v["rows"].as_array().map_or(0, Vec::len);
+            h.update(serde_json::to_vec(&v).unwrap_or_default());
+            offset += n;
+            if n < MAX_QUERY_ROWS || offset as u64 >= v["total"].as_u64().unwrap_or(0) {
+                break;
+            }
+        }
+        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    }
+
+    /// [`Core::db_public_query`]，一次最多 `max` 行。
+    async fn db_public_rows(
+        &self,
+        page: &Page,
+        meta: &DbMeta,
+        hide: &BTreeSet<String>,
+        q: PublicQuery,
+        max: usize,
+    ) -> Result<Value> {
         let schema = eng::parse_schema(&meta.schema)?;
         let people = self.person_props(page, &schema).await?;
         // 视图自己的筛选、排序也算（没被请求里的盖掉时）：视图名字看得到，“张三的单子”这种视图一样是在说是谁
@@ -1083,7 +1128,7 @@ impl Core {
             view_id: q.view_id,
             filter: q.filter,
             sorts: q.sorts,
-            limit: Some(q.limit.unwrap_or(100).clamp(1, PUBLIC_QUERY_ROWS)),
+            limit: Some(q.limit.unwrap_or(100).clamp(1, max)),
             offset: q.offset,
             ..Default::default()
         };

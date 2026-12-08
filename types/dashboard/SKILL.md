@@ -77,7 +77,7 @@ The artifact has one file of its own: `content/dashboard.json`.
   of the number. On a public link the widget shows its number only when the database is part of the same share (the
   person shares a page with its subpages that holds both the dashboard and the database); otherwise visitors see "Sign
   in to see this". There, person / created-by / last-edited-by properties have no values (grouping or filtering by them
-  doesn't work) and nothing updates live. Numbers you want on a public link whose database won't be shared belong in
+  doesn't work); the numbers still follow changes while the page is open. Numbers you want on a public link whose database won't be shared belong in
   `data` or in the artifact's own data.
 
 ### Source 2: the artifact's own data

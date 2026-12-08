@@ -381,6 +381,10 @@ export interface DbRowPage {
 
 /** Something changed in a watched database: query it again. */
 export interface DatabaseChange {
+  /**
+   * Grows with every change. On a public link it is a counter of the page's own (visitors are not told how often the
+   * database changes, only that what they can see of it did).
+   */
   seq: number
 }
 
@@ -403,7 +407,8 @@ export interface Database {
  * dashboards, boards, entry forms. Capability name: `databases`, declared with the databases it may open:
  * `{ "databases": { "ids": ["<database page id>"], "write": false } }`. On a public link it is read-only and only opens
  * declared databases that are part of the same share (e.g. a page shared with its subpages that holds both the artifact
- * and the database); `add` / `update` throw `read_only`, person properties have no values, and there are no live updates.
+ * and the database); `add` / `update` throw `read_only` and person properties have no values. `subscribe` still fires
+ * there while the page is open, when what visitors can see of the database changes.
  */
 export interface DatabasesCap {
   /** A declared database, or null when it is not declared, the viewer cannot read it, or (on a public link) it isn't shared. */
@@ -483,7 +488,7 @@ export interface ContentInput {
 /** A new version of the artifact, seen by `ContentCap.onVersion`. */
 export interface ContentVersion {
   version: number
-  /** Who published it (a person, or an agent); null when not known. */
+  /** Who published it (a person, or an agent); null when not known, and always on a public link. */
   by: Person | null
 }
 
@@ -495,6 +500,10 @@ export interface ContentVersion {
  *
  * Paths are full paths inside the artifact, without a leading `/`. Concurrency is by version: `save` only works on
  * top of the latest version, so read again after `onVersion` (or after a `conflict`) and save on top of it.
+ *
+ * On a public link it is read-only: `read` gives the artifact's own files of the latest version, `list` is empty,
+ * `save` rejects with `read_only`, and `onVersion` fires (with `by: null`) when a new version is published while the
+ * visitor has the page open. (Servers before 0.6 offer no `content` on public links.)
  */
 export interface ContentCap {
   /** Version of the content this page has: the version being viewed, then the one last read or saved. */

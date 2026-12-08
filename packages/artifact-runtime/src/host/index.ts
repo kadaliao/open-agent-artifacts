@@ -18,6 +18,7 @@ export {
   type StateRules,
 } from './host.ts'
 export {
+  connectShareEvents,
   createHttpAdapter,
   createShareAdapter,
   dbChangeFromEvent,
@@ -27,6 +28,8 @@ export {
   type HttpAdapterOptions,
   type RoomClosed,
   type ShareAdapterOptions,
+  type ShareEvents,
+  type ShareEventsOptions,
 } from './http.ts'
 export { AdapterError } from './errors.ts'
 export { ARTIFACT_ALLOW, ARTIFACT_SANDBOX, hostInfoFromArtifact, pushWorkspaceEvent, type ArtifactViewLike } from './embed.ts'

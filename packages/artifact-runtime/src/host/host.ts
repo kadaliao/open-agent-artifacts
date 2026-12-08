@@ -235,6 +235,11 @@ export interface ArtifactHost {
   /** 收到 SSE `artifact.version` 时调用（`versionChangeFromEvent(e)`）：订阅了 content.onVersion 的页面会收到 */
   pushVersion(change: PushedVersion): void
   /**
+   * 事件可能落下了（事件流断开重连了、服务器说 `resync`）：页面订阅的重读一遍，变了的推给页面。状态按订阅的前缀
+   * 整个重读（删了的也推）；作品数据按订阅的集合读最近改过的 100 行；订阅的库各推一次。推过的同一个 rev 不再推。
+   */
+  pushResync(): void
+  /**
    * 正在看这个作品的人（作品声明了 room、适配器支持时）：和页面共用一条房间连接。已经知道的马上给一次，
    * 之后每次变化再给。返回取消函数；没有 room 时什么都不做。
    */
@@ -1085,6 +1090,37 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
     pushVersion(change) {
       if (disposed || !change) return
       newVersion(Number(change.version), change.by ?? null)
+    },
+    pushResync() {
+      const c = conn
+      if (disposed || !c) return
+      for (const prefix of new Set(c.subs.values())) {
+        adapter.stateList(prefix).then(
+          (list) => {
+            const have = new Set<string>()
+            for (const e of list) {
+              have.add(e.key)
+              deliver(c, { key: e.key, entry: e, by: null })
+            }
+            for (const [k, r] of [...c.seen]) if (r > 0 && k.startsWith(prefix) && !have.has(k)) deliver(c, { key: k, entry: null, by: null })
+          },
+          () => {},
+        )
+      }
+      if (adapter.dbList)
+        for (const col of new Set(c.rowSubs.values())) {
+          adapter.dbList(col, { order: '-updated_at', limit: 100 }).then(
+            (pg) => {
+              for (const row of pg.rows) deliverRow(c, col, { id: row.id, row, by: null })
+            },
+            () => {},
+          )
+        }
+      for (const db of new Set(c.dbSubs.values())) {
+        const n = (c.dbSeen.get(db) ?? 0) + 1
+        c.dbSeen.set(db, n)
+        post(c, { event: 'database', data: { id: db, seq: n } })
+      }
     },
     onPeers(cb) {
       if (disposed || typeof cb !== 'function' || !ensureRoom()) return () => {}

@@ -21,10 +21,21 @@ use utoipa::{OpenApi, ToSchema};
 /// 数据库表格先出几行（往下翻再取）。
 const TABLE_ROWS: usize = 200;
 
-/// `/s` 下面的路由（不在 `/api/v1` 里）。作品读工作区的库（`/_/databases/…`）要算整个库，
-/// 和 `/api/v1` 一样按 IP 限流（`OAA_RATE_LIMIT`）、错误按访客的语言翻、大的 JSON 压缩。
+/// `/s` 下面的路由（不在 `/api/v1` 里）。每个都按 `OAA_RATE_LIMIT` 限流（登录的人按人算，访客按 IP），
+/// 图片、文件单独一个桶（额度是 [`crate::FILES_RATE_FACTOR`] 倍：一个页面常常有上百张图，浏览器缓存一年不重复取；
+/// 和页面、接口挤一个桶，看几页图多的页面就把作品的接口挤掉了）。实时事件流（`/_/events`）只在连上时算一次。
+/// JSON 的错误按访客的语言翻，大的 JSON 压缩。
 pub fn public_routes(state: &AppState) -> Router<AppState> {
-    let databases = Router::new()
+    let errors = || axum::middleware::from_fn_with_state(state.clone(), crate::i18n::errors);
+    let main = Router::new()
+        .route("/{token}", get(root_page))
+        .route("/{token}/{page}", get(child_page))
+        .route("/{token}/_/rows/{db}", get(more_rows))
+        .route("/{token}/_/state", get(public_state))
+        .route("/{token}/_/db/{collection}", get(public_rows))
+        .route("/{token}/_/db/{collection}/{row}", get(public_row))
+        .route("/{token}/_/content/{*path}", get(public_content))
+        .route("/{token}/_/events", get(crate::share_events::events))
         .route("/{token}/_/databases/{db}", get(public_database))
         .route(
             "/{token}/_/databases/{db}/query",
@@ -34,21 +45,17 @@ pub fn public_routes(state: &AppState) -> Router<AppState> {
             state.clone(),
             crate::rate_limit,
         ))
-        .route_layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::i18n::errors,
-        ))
+        .route_layer(errors())
         .route_layer(crate::compress_json());
-    Router::new()
-        .route("/{token}", get(root_page))
-        .route("/{token}/{page}", get(child_page))
+    let files = Router::new()
         .route("/{token}/_/files/{id}/{name}", get(file))
         .route("/{token}/_/media/{hash}", get(media))
-        .route("/{token}/_/rows/{db}", get(more_rows))
-        .route("/{token}/_/state", get(public_state))
-        .route("/{token}/_/db/{collection}", get(public_rows))
-        .route("/{token}/_/db/{collection}/{row}", get(public_row))
-        .merge(databases)
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::rate_limit_files,
+        ))
+        .route_layer(errors());
+    main.merge(files)
 }
 
 /// `/api/v1` 下管分享的接口。
@@ -502,11 +509,22 @@ async fn artifact_page(
     let caps: Vec<&str> = declared
         .into_iter()
         .filter(|c| match *c {
-            "user" | "state" | "db" | "downloads" => true,
+            "user" | "state" | "db" | "downloads" | "content" => true,
             "databases" => !dbs.is_empty(),
             _ => false,
         })
         .collect();
+    // 类型作品：content.read() 不给路径时读主内容文件
+    let pkg = s
+        .core
+        .artifact_pkg(&target.workspace_id, &row)
+        .await
+        .ok()
+        .flatten();
+    let content = match (&pkg, caps.contains(&"content")) {
+        (Some(p), true) => json!({ "index": p.meta.content.index }),
+        _ => Value::Null,
+    };
     let databases = if dbs.is_empty() {
         Value::Null
     } else {
@@ -523,6 +541,9 @@ async fn artifact_page(
         "artifact": { "id": target.id, "title": title, "version": ticket.version, "live": true },
         "capabilities": caps,
         "databases": databases,
+        "content": content,
+        // 页面自己读新版本（类型作品）；别的作品有了新版本在标题栏提示刷新
+        "typed": pkg.is_some(),
         "visitor": t(lang, "访客", &[]),
     });
     let nonce = oad_core::ids::new_token()[..24].to_string();
@@ -545,7 +566,8 @@ async fn artifact_page(
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{robots}\
          <meta name=\"color-scheme\" content=\"light dark\"><title>{t}</title>\
          <meta property=\"og:title\" content=\"{t}\"><style>{ARTIFACT_CSS}</style></head><body>\
-         <header class=\"bar\">{icon}<span class=\"t\">{t}</span><span class=\"by\">{by}</span></header>\
+         <header class=\"bar\">{icon}<span class=\"t\">{t}</span>\
+         <a id=\"oaa-new\" class=\"nv\" href=\"\" hidden>{nv}</a><span class=\"by\">{by}</span></header>\
          <iframe id=\"oaa-frame\" title=\"{t}\" \
          sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\" \
          allow=\"fullscreen; clipboard-write\"></iframe>\
@@ -554,6 +576,7 @@ async fn artifact_page(
         l = lang.as_str(),
         t = esc(&title),
         by = esc(&t(lang, "由 Open Agent Artifacts 托管", &[])),
+        nv = esc(&t(lang, "有新版本，点这里刷新", &[])),
     );
     let mut r = html.into_response();
     set_headers(r.headers_mut(), share.indexable, Some(&nonce));
@@ -693,6 +716,66 @@ async fn public_row(
     public_json(res, lang)
 }
 
+/// 公开分享的作品读自己的文件（content 能力，只读）：作品声明了 content 才有；只给最新版、只给作品自己的文件
+/// （类型作品只有 content.root 下的），和内容地址 `/c/{票据}/…` 用最新的票据给的一样，旧版本读不到。
+/// 一律按纯文本给（`nosniff`、CSP sandbox、附件）：作品的 HTML 不在应用的源里渲染。`version` 参数不看。
+async fn public_content(
+    State(s): State<AppState>,
+    Path((token, path)): Path<(String, String)>,
+    Query(q): Query<PageQuery>,
+    h: HeaderMap,
+) -> Response {
+    let lang = lang_of(&h);
+    let res = async {
+        let target = shared_artifact(&s, &token, q.page.as_deref()).await?;
+        let none = || oad_core::Error::NotFound(format!("作品里没有文件 {path}"));
+        let row = s.core.artifact_row(&target).await?.ok_or_else(none)?;
+        if !oad_core::artifacts::declared(&row.capabilities, "content") {
+            return Err(none());
+        }
+        match s
+            .core
+            .resolve_content(&target.id, row.live_version, &path)
+            .await?
+        {
+            oad_core::types::Content::Own(f) => {
+                let data = s.core.media.read(&f.hash, None).await?;
+                Ok((f, data))
+            }
+            _ => Err(none()),
+        }
+    }
+    .await;
+    match res {
+        Ok((f, data)) => {
+            let mut r = data.into_response();
+            let hs = r.headers_mut();
+            hs.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            );
+            hs.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            hs.insert(
+                "x-content-type-options",
+                HeaderValue::from_static("nosniff"),
+            );
+            hs.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static("sandbox; default-src 'none'"),
+            );
+            hs.insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment"),
+            );
+            if let Ok(v) = HeaderValue::from_str(&format!("\"{}\"", f.hash)) {
+                hs.insert(header::ETAG, v);
+            }
+            r
+        }
+        Err(e) => public_json(Err::<(), _>(e), lang),
+    }
+}
+
 /// 公开分享的作品读工作区的库（databases 能力，只读）：表结构和视图。作品要在分享里、声明了这个库，
 /// 库也要在同一个分享范围里（[`oad_core::Core::share_database`]），不然 404。
 async fn public_database(
@@ -748,10 +831,13 @@ body{display:flex;flex-direction:column}\
 .bar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid #e5e7eb;flex:none}\
 .bar .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
 .bar .by{margin-left:auto;color:#6b7280;font-size:12px;white-space:nowrap}\
+.bar .nv{margin-left:auto;color:#2563eb;font-size:12px;white-space:nowrap}.bar .nv+.by{margin-left:12px}[hidden]{display:none!important}\
 iframe{flex:1;width:100%;border:0;display:block}\
 @media (prefers-color-scheme:dark){html,body{background:#111827;color:#e5e7eb}.bar{border-color:#374151}.bar .by{color:#9ca3af}}";
 
-/// 公开作品页的脚本：用宿主桥（`/_oaa/host.js`，`window.OaaHost`）和只读适配器连上 iframe。
+/// 公开作品页的脚本：用宿主桥（`/_oaa/host.js`，`window.OaaHost`）和只读适配器连上 iframe；连上公开链接的实时事件
+/// （`/s/{token}/_/events`），状态、数据、库、新版本推给页面。类型作品自己读新版本，别的作品有了新版本在标题栏提示刷新。
+/// 先连事件再设 iframe 的地址：页面第一次读数据之前事件流已经在了。
 const ARTIFACT_SCRIPT: &str = r#"(function(){
 var c=window.OAA_SHARE,H=window.OaaHost,f=document.getElementById("oaa-frame");
 var anon={id:"anonymous",name:c.visitor,kind:"anonymous",avatar:null,role:null};
@@ -759,9 +845,11 @@ var mq=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
 if(H&&H.createArtifactHost&&H.createShareAdapter){
 var o={shareToken:c.shareToken};if(c.page)o.page=c.page;
 var host=H.createArtifactHost({iframe:f,channel:c.channel,
-info:{artifact:c.artifact,theme:mq&&mq.matches?"dark":"light",lang:/^zh/i.test(document.documentElement.lang)?"zh":"en",capabilities:c.capabilities,databases:c.databases,viewer:anon,readonly:true},
+info:{artifact:c.artifact,theme:mq&&mq.matches?"dark":"light",lang:/^zh/i.test(document.documentElement.lang)?"zh":"en",capabilities:c.capabilities,databases:c.databases,content:c.content,viewer:anon,readonly:true},
 adapter:H.createShareAdapter(o)});
 if(mq&&mq.addEventListener)mq.addEventListener("change",function(e){host.setTheme(e.matches?"dark":"light");});
+var nv=document.getElementById("oaa-new");
+if(H.connectShareEvents)H.connectShareEvents(Object.assign({host:host,version:c.artifact.version,onVersion:function(){if(!c.typed&&nv)nv.hidden=false;}},o));
 }else console.warn("[oaa] host.js unavailable");
 f.src=c.src;
 })();"#;
