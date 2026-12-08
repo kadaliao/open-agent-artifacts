@@ -46,6 +46,9 @@ jobs:
 
   build:
     needs: web
+    # 只编译、上传构建产物（产物走 runner 自己的凭据，不用 GITHUB_TOKEN）：不给写仓库、推镜像的权限，第三方 action（zig、cargo-zigbuild、rust-cache）在这里跑
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
