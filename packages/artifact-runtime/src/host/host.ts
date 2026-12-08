@@ -125,7 +125,10 @@ export interface HostAdapter {
    */
   contentSave?(files: ContentInput[], opts: { base: number; remove?: string[]; label?: string }): Promise<{ version: number }>
 
-  /** 只读（公开链接的访客）：写的方法一律 read_only；room、databases、agent、sample 不提供 */
+  /**
+   * 只读（公开链接的访客）：写的方法一律 read_only；room、agent、sample 不提供；databases 只能读
+   * （适配器有 dbOpen、dbSchema、dbQuery 时，宿主照 info.databases 给，add / update 回 read_only）
+   */
   readonly?: boolean
 }
 
@@ -420,7 +423,8 @@ export function createArtifactHost(opts: ArtifactHostOptions): ArtifactHost {
       case 'room':
         return !ro && !!a.room
       case 'databases':
-        return !ro && !!(info.databases && Array.isArray(info.databases.ids) && a.dbOpen && a.dbSchema && a.dbQuery)
+        // 只读（公开链接）也给：读的三个方法有就行，写的方法在 run() 里回 read_only
+        return !!(info.databases && Array.isArray(info.databases.ids) && a.dbOpen && a.dbSchema && a.dbQuery)
       case 'agent':
         return !ro && !!(info.agent && a.agentSend && a.agentRequests)
       case 'sample':

@@ -1044,6 +1044,120 @@ impl Core {
             .collect())
     }
 
+    /// 公开分享里查库（作品的 `databases` 能力；不查权限，调用方用 [`Core::share_database`] 确认过）。
+    /// 返回 `{ total, rows: [{ id, props, computed }], hidden }`：
+    /// - `hide` 是分享范围外的关联库（[`Core::share_hidden_dbs`]）：引擎里不装它们，关联到它们的列和因此算出来的列不给值
+    ///   （和分享页的表格写“无权查看”一样，不给对方行的 id，也看不出有没有关联）；
+    /// - “是谁”的列（[`Core::person_props`]）不给值，按它们筛选、排序回 400；
+    /// - 文件只给名字（表格里也只显示名字），按钮不给；
+    /// - 行上不给谁建的、谁改的、什么时候改的，也不给分组、合计。
+    ///
+    /// `hidden` 是这些不给值的列的 key。一次最多 [`PUBLIC_QUERY_ROWS`] 行。
+    pub(crate) async fn db_public_query(
+        &self,
+        page: &Page,
+        meta: &DbMeta,
+        hide: &BTreeSet<String>,
+        q: PublicQuery,
+    ) -> Result<Value> {
+        let schema = eng::parse_schema(&meta.schema)?;
+        let people = self.person_props(page, &schema).await?;
+        // 视图自己的筛选、排序也算（没被请求里的盖掉时）：视图名字看得到，“张三的单子”这种视图一样是在说是谁
+        let view = q
+            .view_id
+            .as_deref()
+            .and_then(|id| find_view(&meta.views, id));
+        let from_view = |k: &str, mine: &Option<Value>| match (mine, view) {
+            (None, Some(v)) => v.get(k).filter(|x| !x.is_null()).cloned(),
+            _ => None,
+        };
+        let (vf, vs) = (from_view("filter", &q.filter), from_view("sorts", &q.sorts));
+        for v in [&q.filter, &q.sorts, &vf, &vs].into_iter().flatten() {
+            if let Some(name) = refers_to(&schema, &people, v) {
+                return Err(Error::BadRequest(format!(
+                    "公开链接里不能按「{name}」筛选、排序：不给看是谁"
+                )));
+            }
+        }
+        let req = QueryReq {
+            view_id: q.view_id,
+            filter: q.filter,
+            sorts: q.sorts,
+            limit: Some(q.limit.unwrap_or(100).clamp(1, PUBLIC_QUERY_ROWS)),
+            offset: q.offset,
+            ..Default::default()
+        };
+        let view = build_view(&meta.views, &req)?;
+        let mask = crate::access::RelMask::new(&schema, hide.clone());
+        let mut withheld: Vec<String> = mask.props.iter().chain(&people).cloned().collect();
+        withheld.sort();
+        withheld.dedup();
+        let of_kind = |k: PropType| -> Vec<String> {
+            schema
+                .props
+                .iter()
+                .filter(|p| p.kind == k)
+                .map(|p| p.key.clone())
+                .collect()
+        };
+        let (files, buttons) = (of_kind(PropType::Files), of_kind(PropType::Button));
+        let c = self.engine_masked(page, meta, &mask.dbs).await?;
+        let r = c.eng.query(&view).map_err(|e| Error::BadRequest(e.msg))?;
+        let mut rows = Vec::with_capacity(r.ids.len());
+        for id in &r.ids {
+            let Some(d) = c.eng.row(id) else { continue };
+            let mut props = d.props.clone();
+            let mut computed = c.eng.computed(id);
+            for k in withheld.iter().chain(&buttons) {
+                props.remove(k);
+                computed.remove(k);
+            }
+            for k in &files {
+                if let Some(v) = props.get_mut(k) {
+                    *v = file_names(v);
+                }
+            }
+            rows.push(json!({ "id": id, "props": props, "computed": computed }));
+        }
+        Ok(json!({ "total": r.total, "rows": rows, "hidden": withheld }))
+    }
+
+    /// 给出“是谁”的列：人、创建人、编辑人；用到它们的公式（名字或 key 写在公式里就算）；
+    /// 汇总对方库里这类列的汇总（对方库里经公式用到的也算），再往下用到这些汇总的公式。
+    pub(crate) async fn person_props(
+        &self,
+        page: &Page,
+        schema: &oad_db::schema::Schema,
+    ) -> Result<std::collections::HashSet<String>> {
+        let mut out = person_props_local(schema);
+        for p in &schema.props {
+            let Some(r) = &p.rollup else { continue };
+            let Some(rel) = schema.find(&r.relation).and_then(|x| x.relation.as_ref()) else {
+                continue;
+            };
+            let theirs = if rel.db_id == page.id {
+                Some(schema.clone())
+            } else {
+                match self.storage.database(&rel.db_id).await? {
+                    // 读不出对方的表结构：当它是
+                    Some(m) => eng::parse_schema(&m.schema).ok(),
+                    None => continue,
+                }
+            };
+            let hit = match theirs {
+                Some(t) => t
+                    .find(&r.prop)
+                    .is_some_and(|x| person_props_local(&t).contains(&x.key)),
+                None => true,
+            };
+            if hit {
+                out.insert(p.key.clone());
+            }
+        }
+        spread_formulas(schema, &mut out);
+        Ok(out)
+    }
+
     // ---- 视图 ----
 
     async fn save_views(&self, page: &Page, meta: &DbMeta, views: Value) -> Result<Value> {
@@ -1156,6 +1270,159 @@ pub struct QueryReq {
 
 /// 查询最多一次给几行。
 pub const MAX_QUERY_ROWS: usize = 10_000;
+
+/// 公开分享里查库一次最多给几行（和宿主桥对页面的上限一样）。
+pub const PUBLIC_QUERY_ROWS: usize = 500;
+
+/// 公开分享里作品查库（`POST /s/{token}/_/databases/{db}/query`）：[`QueryReq`] 里页面用得到的几样，
+/// 别的（分组、合计、搜索）不认。`limit` 默认 100，最多 [`PUBLIC_QUERY_ROWS`]。
+#[derive(Deserialize, Default, Clone, Debug)]
+pub struct PublicQuery {
+    pub view_id: Option<String>,
+    pub filter: Option<Value>,
+    pub sorts: Option<Value>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+/// 公开分享里库的表结构：`{ page: { id, title }, schema: { props }, views }`。属性只给 key、名字、类型、选项、
+/// 显示格式（公式的写法、关联到哪个库、汇总和按钮的设置不给），按钮不列；视图只给 id、名字、类型。
+pub(crate) fn public_db_info(page: &Page, meta: &DbMeta) -> Result<Value> {
+    let schema = eng::parse_schema(&meta.schema)?;
+    let props: Vec<Value> = schema
+        .props
+        .iter()
+        .filter(|p| p.kind != PropType::Button)
+        .map(|p| {
+            let mut o = Map::new();
+            o.insert("key".into(), json!(p.key));
+            o.insert("name".into(), json!(p.name));
+            o.insert("type".into(), json!(p.kind));
+            if !p.options.is_empty() {
+                let opts: Vec<Value> = p
+                    .options
+                    .iter()
+                    .map(|x| {
+                        let mut v = json!({ "id": x.id, "name": x.name, "color": x.color });
+                        if let Some(g) = &x.group {
+                            v["group"] = json!(g);
+                        }
+                        v
+                    })
+                    .collect();
+                o.insert("options".into(), Value::Array(opts));
+            }
+            if let Some(f) = &p.format {
+                o.insert("format".into(), json!(f));
+            }
+            if let Some(n) = p.precision {
+                o.insert("precision".into(), json!(n));
+            }
+            if let Some(d) = &p.date_format {
+                o.insert("date_format".into(), json!(d));
+            }
+            if let Some(x) = &p.prefix {
+                o.insert("prefix".into(), json!(x));
+            }
+            Value::Object(o)
+        })
+        .collect();
+    let views: Vec<Value> = meta
+        .views
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|v| json!({ "id": v["id"], "name": v["name"], "type": v["type"] }))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "page": { "id": page.id, "title": page.title },
+        "schema": { "props": props },
+        "views": views,
+    }))
+}
+
+fn is_person(k: PropType) -> bool {
+    matches!(
+        k,
+        PropType::Person | PropType::CreatedBy | PropType::UpdatedBy
+    )
+}
+
+/// 一个库自己的“是谁”的列：人、创建人、编辑人，和用到它们的公式（不看汇总）。
+fn person_props_local(schema: &oad_db::schema::Schema) -> std::collections::HashSet<String> {
+    let mut out = schema
+        .props
+        .iter()
+        .filter(|p| is_person(p.kind))
+        .map(|p| p.key.clone())
+        .collect();
+    spread_formulas(schema, &mut out);
+    out
+}
+
+/// 公式里写了 `out` 里的列（名字或 key）的，也放进 `out`，一直传下去（同 [`crate::access::RelMask`]）。
+fn spread_formulas(schema: &oad_db::schema::Schema, out: &mut std::collections::HashSet<String>) {
+    loop {
+        let before = out.len();
+        for p in &schema.props {
+            if out.contains(&p.key) {
+                continue;
+            }
+            let uses = p.formula.as_ref().is_some_and(|f| {
+                schema
+                    .props
+                    .iter()
+                    .any(|q| out.contains(&q.key) && (f.contains(&q.name) || f.contains(&q.key)))
+            });
+            if uses {
+                out.insert(p.key.clone());
+            }
+        }
+        if out.len() == before {
+            break;
+        }
+    }
+}
+
+/// 筛选、排序里用到了 `keys` 里的哪一列（按 `prop` 找，名字、key 都认）：给它的名字。
+fn refers_to(
+    schema: &oad_db::schema::Schema,
+    keys: &std::collections::HashSet<String>,
+    v: &Value,
+) -> Option<String> {
+    match v {
+        Value::Array(a) => a.iter().find_map(|x| refers_to(schema, keys, x)),
+        Value::Object(o) => {
+            let here = o.get("prop").and_then(|p| {
+                let r = match p {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                schema
+                    .find(&r)
+                    .filter(|x| keys.contains(&x.key))
+                    .map(|x| x.name.clone())
+            });
+            here.or_else(|| o.values().find_map(|x| refers_to(schema, keys, x)))
+        }
+        _ => None,
+    }
+}
+
+/// 文件列的值只留名字（分享页的表格也只显示名字；网址可能是别处的私密链接）。
+fn file_names(v: &Value) -> Value {
+    let one = |x: &Value| match x {
+        Value::Object(o) => json!({ "name": o.get("name").and_then(Value::as_str).unwrap_or("") }),
+        _ => json!({ "name": "" }),
+    };
+    match v {
+        Value::Array(a) => Value::Array(a.iter().map(one).collect()),
+        Value::Null => Value::Null,
+        x => Value::Array(vec![one(x)]),
+    }
+}
 
 /// 一行给 Agent 看：每格的文字（名字，不是 id）。
 #[derive(Serialize, Clone, Debug, utoipa::ToSchema)]

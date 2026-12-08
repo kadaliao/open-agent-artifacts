@@ -166,7 +166,7 @@ fn signed_subject(s: &AppState, parts: &axum::http::request::Parts) -> Option<St
 pub fn router(state: AppState) -> Router {
     Router::new()
         .nest("/api/v1", api_v1(&state))
-        .nest("/s", share::public_routes())
+        .nest("/s", share::public_routes(&state))
         .nest("/c", content::routes())
         .merge(content::top_routes())
         .nest("/embed", embed::routes())
@@ -204,7 +204,7 @@ fn api_v1(state: &AppState) -> Router<AppState> {
 pub fn api_router(state: AppState) -> Router {
     Router::new()
         .nest("/api/v1", api_v1(&state))
-        .nest("/s", share::public_routes())
+        .nest("/s", share::public_routes(&state))
         .nest("/c", content::routes())
         .merge(content::top_routes())
         .nest("/embed", embed::routes())
@@ -224,7 +224,7 @@ pub fn api_router(state: AppState) -> Router {
 
 /// 接口的 JSON 响应超过 1KB 按 Accept-Encoding 压（br 优先，质量 4；其次 gzip）。只看 application/json：
 /// SSE、WebSocket、别的类型的文件都不动；Range 响应、自己压过的（库的行，带着 Content-Encoding）也不再压。
-fn compress_json() -> tower_http::compression::CompressionLayer<JsonOver1K> {
+pub(crate) fn compress_json() -> tower_http::compression::CompressionLayer<JsonOver1K> {
     tower_http::compression::CompressionLayer::new()
         .no_deflate()
         .no_zstd()
@@ -232,7 +232,7 @@ fn compress_json() -> tower_http::compression::CompressionLayer<JsonOver1K> {
 }
 
 #[derive(Clone, Copy)]
-struct JsonOver1K;
+pub(crate) struct JsonOver1K;
 
 impl tower_http::compression::Predicate for JsonOver1K {
     fn should_compress<B: axum::body::HttpBody>(&self, r: &axum::http::Response<B>) -> bool {
@@ -246,7 +246,7 @@ impl tower_http::compression::Predicate for JsonOver1K {
 }
 
 /// 限流：每个响应带 RateLimit-* 头，超了 429 + Retry-After。
-async fn rate_limit(
+pub(crate) async fn rate_limit(
     axum::extract::State(s): axum::extract::State<AppState>,
     req: axum::extract::Request,
     next: axum::middleware::Next,

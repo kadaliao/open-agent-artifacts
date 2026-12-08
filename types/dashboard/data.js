@@ -1,6 +1,7 @@
-// 数据看板：取数。工作区数据库（databases 能力，看的人自己的权限，服务器筛选）、作品数据（db 能力，页面里筛选）、
-// 直接写的数（data + cite）。同一个库、同样的查询只查一次；库或集合变了（subscribe）就作废缓存，重算用到它的部件。
-// 每个部件算出一个结果 Result：{ state, … }，state 是 ready | locked（公开链接，登录后才能看）| denied（无权查看）|
+// 数据看板：取数。工作区数据库（databases 能力，看的人自己的权限，服务器筛选；公开链接里只读同一个分享里的库）、
+// 作品数据（db 能力，页面里筛选）、直接写的数（data + cite）。同一个库、同样的查询只查一次；库或集合变了（subscribe）
+// 就作废缓存，重算用到它的部件。
+// 每个部件算出一个结果 Result：{ state, … }，state 是 ready | locked（公开链接里读不到，登录后才能看）| denied（无权查看）|
 // nocap（作品没声明能力）| error（查询出错、属性不存在）。
 import * as A from './agg.js'
 import { widgetProblem } from './model.js'
@@ -92,7 +93,8 @@ class DbSource {
     try {
       const h = await dbs.open(this.id)
       if (!h) {
-        this.state = 'denied'
+        // 公开链接：只有作品声明了、又在分享范围里的库读得到，别的“登录后才能看”
+        this.state = this.srcs.anonymous ? 'locked' : 'denied'
         return
       }
       this.handle = h

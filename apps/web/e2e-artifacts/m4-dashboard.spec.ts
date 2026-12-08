@@ -6,6 +6,8 @@
 // 4. 网页上改：标题、部件标题、说明、换图表类型、改宽度、拖动排序、删部件 → 出新版本；agent 读到；另一个浏览器里的只读成员同时看到。
 // 5. 只读成员：没有编辑入口；能看数据表、能导出 PNG 和 CSV。
 // 6. 公开链接：库来源的部件显示“登录后才能看”，直接写的数和公开可读的作品数据照常显示。
+// 7. 公开链接带子页面、库也在分享里：销售线索的部件照常算出来（只读），不在分享里的客户反馈还是“登录后才能看”；能导出；
+//    页面只发查询，不写东西。
 import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type BrowserContextOptions, type FrameLocator, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -378,6 +380,53 @@ test.describe.serial('M4 数据看板验收', () => {
     await expect(card(f, 'notes')).toContainText('赢单率')
     await expect(f.locator('.grip, .rs, [contenteditable]')).toHaveCount(0)
     await fullShot(page, f, '#oaa-frame', 'dashboard-public.png')
+    await stopRecordings()
+    await anon.close()
+  })
+
+  test('7. 公开链接带子页面、库也在分享里：线索的部件照常显示，反馈库不在分享里还是锁着；能导出，不写东西', async ({ browser }) => {
+    // 看板和销售线索库挪到一个页面下面，带子页面分享这个页面；客户反馈库留在外面
+    const area = await (await admin.post(`/api/v1/workspaces/${ws}/pages`, { data: { title: '周报区' } })).json()
+    for (const p of [id, leadsId]) {
+      const r = await admin.patch(`/api/v1/pages/${p}`, { data: { parent_id: area.id } })
+      expect(r.ok(), await r.text()).toBeTruthy()
+    }
+    const share = await (await admin.post(`/api/v1/pages/${area.id}/share`, { data: { include_children: true } })).json()
+    expect(share.url, JSON.stringify(share)).toBeTruthy()
+    const anon = await newContext(browser, '4-公开链接访客（库也分享了）')
+    const page = await anon.newPage()
+    const writes: string[] = []
+    page.on('request', (r) => {
+      if (r.method() !== 'GET' && !/\/s\/[^/]+\/_\/databases\/[^/]+\/query/.test(r.url())) writes.push(`${r.method()} ${r.url()}`)
+    })
+    await page.goto(`${share.url}/${id}`)
+    const f = page.frameLocator('#oaa-frame')
+    await expect(f.locator('html[data-dash="ready"]')).toBeAttached({ timeout: 20_000 })
+    // 销售线索：和管理员在网页上看到的一样（第 3 步改过库里的数，以网页上的为准）
+    for (const w of ['won-7d', 'win-rate', 'by-owner', 'new-leads', 'pipeline', 'recent-won']) await expect(card(f, w)).toHaveAttribute('data-state', 'ready')
+    const a = frame(apage)
+    await expect(card(f, 'won-7d').locator('.kpi-value')).toHaveAttribute('title', (await card(a, 'won-7d').locator('.kpi-value').getAttribute('title'))!)
+    await expect(card(f, 'win-rate').locator('.kpi-value')).toHaveText((await card(a, 'win-rate').locator('.kpi-value').textContent())!)
+    await expect(card(f, 'by-owner').locator('path.mk')).toHaveCount(await card(a, 'by-owner').locator('path.mk').count())
+    await expect(card(f, 'recent-won').locator('tbody tr')).toHaveCount(await card(a, 'recent-won').locator('tbody tr').count())
+    await expect(card(f, 'recent-won').locator('tbody tr').first()).toHaveText((await card(a, 'recent-won').locator('tbody tr').first().textContent())!)
+    // 客户反馈库不在分享里（第 4 步删掉了 fb-score，剩 fb-cat）
+    await expect(card(f, 'fb-cat')).toHaveAttribute('data-state', 'locked')
+    await expect(card(f, 'fb-cat')).toContainText('登录后才能看')
+    await expect(card(f, 'fb-cat').locator('.dn-total')).toHaveCount(0)
+    await expect(card(f, 'nps').locator('.kpi-value')).toHaveText('42')
+    await expect(card(f, 'calls').locator('path.ln')).toHaveCount(5)
+    await expect(f.locator('.grip, .rs, [contenteditable]')).toHaveCount(0)
+    // 导出 CSV：线索的数在里面
+    await f.locator('#export').click()
+    const csv = page.waitForEvent('download')
+    await f.locator('[data-action="export-csv"]').click()
+    const text = readFileSync(await (await csv).path(), 'utf8')
+    expect(text).toContain(`近 7 天成交额,近 7 天成交额,,`)
+    expect(text).toContain(`各渠道的线索阶段,官网,成交,`)
+    expect(text).toContain(`NPS,NPS,,42`)
+    await fullShot(page, f, '#oaa-frame', 'dashboard-public-shared-db.png')
+    expect(writes).toEqual([])
     await stopRecordings()
     await anon.close()
   })

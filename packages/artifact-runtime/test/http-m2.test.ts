@@ -133,7 +133,8 @@ describe('db', () => {
     await expect(a.dbGet!('signups', 'r1')).resolves.toEqual(row)
     expect(a.dbInsert).toBeUndefined()
     expect(a.room).toBeUndefined()
-    expect(a.dbOpen).toBeUndefined()
+    expect(a.dbAdd).toBeUndefined()
+    expect(a.dbRowUpdate).toBeUndefined()
     expect(a.agentSend).toBeUndefined()
     expect(a.sample).toBeUndefined()
     const b = createShareAdapter({ shareToken: 'tok', page: 'art 2', fetch: f.fetch })
@@ -210,6 +211,42 @@ describe('databases', () => {
     // appUrl 优先
     const b = createHttpAdapter({ artifactId: 'art1', baseUrl: 'https://api.example', appUrl: 'https://app.example/', fetch: f.fetch })
     expect((await b.dbQuery!('db1', {})).rows[0].url).toBe('https://app.example/p/r1')
+  })
+
+  it('公开链接：dbOpen / dbSchema / dbQuery 走 /s/{token}/_/databases/…（带子页面时加 page）；404 → null；行的地址是分享里的页面', async () => {
+    const pub = { page: { id: 'db1', title: 'Tasks' }, schema: info.schema, views: [{ id: 'v1', name: 'Board', type: 'board' }] }
+    const f = fake((c) => {
+      if (c.url.includes('/databases/db1/query')) return json({ total: 3, rows: [{ id: 'r1', props: { k_title: 'One' }, computed: { k_f: 2 } }], hidden: ['k_owner'] })
+      if (c.url.includes('/databases/db1')) return json(pub)
+      return json({ error: { code: 'not_found', message: 'Database x not found' } }, 404)
+    })
+    const a = createShareAdapter({ shareToken: 'tok', baseUrl: 'https://docs.example', fetch: f.fetch })
+    await expect(a.dbOpen!('db1')).resolves.toEqual({ id: 'db1', title: 'Tasks' })
+    await expect(a.dbOpen!('other')).resolves.toBeNull()
+    await expect(a.dbSchema!('db1')).resolves.toEqual({ props: info.schema.props, views: [{ id: 'v1', name: 'Board', type: 'board' }] })
+    const out = await a.dbQuery!('db1', { view: 'v1', filter: { op: 'and', items: [] }, sort: { prop: 'Name', dir: 'desc' }, limit: 2 })
+    expect(out).toEqual({
+      rows: [{ id: 'r1', title: 'One', props: { k_title: 'One', k_f: 2 }, url: 'https://docs.example/s/tok/r1', updated_at: 0 }],
+      cursor: '1',
+      total: 3,
+    })
+    const q = f.calls.find((c) => c.url.includes('/query'))!
+    expect(q).toMatchObject({ method: 'POST', url: 'https://docs.example/s/tok/_/databases/db1/query' })
+    expect(q.body).toEqual({ view_id: 'v1', filter: { op: 'and', items: [] }, sorts: [{ prop: 'Name', dir: 'desc' }], limit: 2, offset: 0 })
+    // 带子页面的分享里的作品：接口都带 page；不同源的页面用当前页面的源拼行的地址
+    vi.stubGlobal('location', { origin: 'https://share.example', href: 'https://share.example/s/tok/art%202' })
+    try {
+      const b = createShareAdapter({ shareToken: 'tok', page: 'art 2', fetch: f.fetch })
+      await b.dbOpen!('db1')
+      const r = await b.dbQuery!('db1', { cursor: '1' })
+      expect(r.rows[0].url).toBe('https://share.example/s/tok/r1')
+      expect(f.calls.slice(-2).map((c) => [c.method, c.url, c.body])).toEqual([
+        ['GET', '/s/tok/_/databases/db1?page=art+2', undefined],
+        ['POST', '/s/tok/_/databases/db1/query?page=art+2', { limit: 100, offset: 1 }],
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('dbAdd / dbRowUpdate：写完按 seq 取这一行；取不到时取全部', async () => {
