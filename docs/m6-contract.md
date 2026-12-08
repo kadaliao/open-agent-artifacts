@@ -191,7 +191,7 @@
 - npm 十个包、crates.io 都改成了 trusted publishing，`NPM_TOKEN`、`CARGO_REGISTRY_TOKEN` 两个仓库 secret 已删。
 - npm 上的 `open-agent-artifacts-release`、`open-agent-docs-release` 两个 token 已撤销；crates.io 上新的那个 token 也已撤销，旧的 `open-agent-docs-release` 留着等它过期。
 - 加了 GitHub 环境 `release`。它和 `pypi`、`pypi-server` 一样，只允许 `v*` 标签用；`v*` 标签只有仓库管理员能推（ruleset `release-tags`）。
-- crates.io 和 npm 的 `client` 已经绑定环境 `release`，npm 其余 9 个包还没绑：每个要在网页上改一次、按一次安全密钥。没绑之前，这 9 个包任何分支的 `release.yml` 都能换到 token。
+- crates.io 和 npm 十个包的 publisher 都绑定了环境 `release`。用临时分支验证过：不带环境时十个 npm 包都返回 404、crates.io 拒绝；带环境时都换得到。
 - 第 8 步没做。
 
 ## 9. 实现时的调整
