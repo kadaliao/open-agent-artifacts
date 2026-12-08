@@ -192,7 +192,7 @@
 - npm 上的 `open-agent-artifacts-release`、`open-agent-docs-release` 两个 token 已撤销；crates.io 上新的那个 token 也已撤销，旧的 `open-agent-docs-release` 留着等它过期。
 - 加了 GitHub 环境 `release`。它和 `pypi`、`pypi-server` 一样，只允许 `v*` 标签用；`v*` 标签只有仓库管理员能推（ruleset `release-tags`）。
 - crates.io 和 npm 十个包的 publisher 都绑定了环境 `release`。用临时分支验证过：不带环境时十个 npm 包都返回 404、crates.io 拒绝；带环境时都换得到。
-- 第 8 步没做。
+- 第 8 步：上游已经有人报过（[yjs/y-prosemirror#283](https://github.com/yjs/y-prosemirror/issues/283)），修复 PR [#285](https://github.com/yjs/y-prosemirror/pull/285) 和我们的补丁做法一样，还没合。所以没再开新 issue，在 #283 下补了一条评论：原 issue 只说编辑器停在旧内容上，其实之后本地随便一个事务（哪怕只是点一下换个选区）都会把被删的块写回共享文档、撤掉别人的删除，附了复现和打上 #285 之后的结果。上游在 `v1` 线上发了带这个修复的版本，就可以去掉 `patches/y-prosemirror@1.3.7.patch` 和 `packages/editor` 里把 y-prosemirror 打进 dist 的那套。
 
 ## 9. 实现时的调整
 
