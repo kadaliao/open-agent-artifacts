@@ -282,7 +282,7 @@ export function stateBox(r, w, ctx) {
   const st = r?.state
   if (st === 'loading' || !r) return h('div', { class: 'skeleton', 'aria-label': t({ zh: '正在加载', en: 'Loading' }) }, h('i'), h('i'), h('i'))
   const msg = {
-    locked: [t({ zh: '登录后才能看', en: 'Sign in to see this' }), t({ zh: '这个数来自工作区的数据库，公开链接里看不到。', en: "It comes from a workspace database, which isn't shared on public links." }), 'lock'],
+    locked: [t({ zh: '登录后才能看', en: 'Sign in to see this' }), t({ zh: '这个数来自工作区的数据库，它不在这个公开链接里。', en: "It comes from a workspace database that isn't part of this public link." }), 'lock'],
     denied: [t({ zh: '无权查看', en: 'No access' }), t({ zh: '你没有这份数据的查看权限。', en: "You don't have access to this data." }), 'lock'],
     nocap: [
       t({ zh: '无权查看', en: 'No access' }),

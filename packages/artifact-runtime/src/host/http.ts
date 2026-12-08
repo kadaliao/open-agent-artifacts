@@ -1,13 +1,15 @@
 // 现成的适配器：网页用 createHttpAdapter（用看页面的人的会话调 /api/v1，docs/m1-contract.md §3、docs/m2-contract.md、
 // docs/m3-contract.md §3 的 content），
-// 公开链接页面用 createShareAdapter（只读，匿名访客，§4「公开链接」）。
+// 公开链接页面用 createShareAdapter（只读，匿名访客，§4「公开链接」；工作区的数据库只能读作品声明了、又在分享范围里的）。
 // 服务器的形状见 crates/oad-server/src/{api,collab,artifacts,dbs}.rs、crates/oad-core/src/comments.rs。
 // 给页面的人不带邮箱：页面是 agent 写的、不可信的代码。
 import type {
   AgentRequest,
   ContentFile,
+  DatabaseQuery,
   DatabaseSchema,
   DbRow,
+  DbRowPage,
   Peer,
   Person,
   Row,
@@ -237,6 +239,82 @@ const rowQuery = (q: RowQuery = {}, page?: string) =>
 const rowPage = (j: Json): RowPage => ({ rows: (j?.rows ?? []).map(toRow), cursor: j?.cursor ?? j?.next_cursor ?? null })
 const is404 = (e: unknown) => (e as AdapterError).status === 404 && (e as AdapterError).code !== 'capability_not_declared'
 
+// ---- 工作区的数据库：网页（/api/v1/databases/…）和公开链接（/s/{token}/_/databases/…）的回答是同一个形状 ----
+
+const titleKeyOf = (schema: Json): string | null => (schema?.props ?? []).find((p: Json) => p?.type === 'title')?.key ?? null
+
+/** 库的信息（`{ page, schema, views }`）→ 页面的 DatabaseSchema */
+function toSchema(j: Json): DatabaseSchema {
+  return {
+    props: (j?.schema?.props ?? []).map((p: Json) => ({
+      key: String(p.key),
+      name: String(p.name ?? ''),
+      type: String(p.type ?? ''),
+      ...(Array.isArray(p.options) ? { options: p.options } : {}),
+      // 显示用的设置：页面按库里设的格式显示（金额、百分比、日期写法）
+      ...(typeof p.format === 'string' ? { format: p.format } : {}),
+      ...(typeof p.precision === 'number' ? { precision: p.precision } : {}),
+      ...(typeof p.date_format === 'string' ? { date_format: p.date_format } : {}),
+      ...(typeof p.prefix === 'string' ? { prefix: p.prefix } : {}),
+    })),
+    views: (j?.views ?? []).map((v: Json) => ({ id: String(v.id), name: String(v.name ?? ''), type: String(v.type ?? '') })),
+  }
+}
+
+/** DatabaseQuery → 查询接口的正文；cursor 是下一段的 offset */
+function queryBody(q: DatabaseQuery): { body: Record<string, unknown>; offset: number } {
+  const offset = Math.max(0, parseInt(q.cursor ?? '0', 10) || 0)
+  const body: Record<string, unknown> = { limit: q.limit ?? 100, offset }
+  if (q.view) body.view_id = q.view
+  if (q.filter !== undefined) body.filter = q.filter
+  if (q.sort !== undefined) body.sorts = Array.isArray(q.sort) ? q.sort : [q.sort]
+  return { body, offset }
+}
+
+/** 查询的回答 → DbRowPage。total：符合条件的总行数（页面据此显示“共 N 行”、判断要不要取全） */
+function toRowPage(j: Json, offset: number, toDbRow: (r: Json) => DbRow): DbRowPage {
+  const rows = (j?.rows ?? []).map(toDbRow)
+  const next = offset + rows.length
+  const total = Number(j?.total ?? 0)
+  return { rows, cursor: rows.length && next < total ? String(next) : null, total }
+}
+
+/** 查出来的一行（`{ id, props, computed, updated_at? }`）→ DbRow；`url` 是这一行在哪儿打开 */
+function toDbRow(r: Json, tk: string | null, url: string): DbRow {
+  const props = { ...(r.props ?? {}), ...(r.computed ?? {}) }
+  return {
+    id: String(r.id),
+    title: tk && props[tk] != null ? String(props[tk]) : '',
+    props,
+    url,
+    updated_at: Number(r.updated_at ?? 0),
+  }
+}
+
+/** 标题属性的 key：查询结果里没有表结构，按库记着（取表结构时更新） */
+function titleKeys(info: (id: string) => Promise<Json>) {
+  const keys = new Map<string, Promise<string | null>>()
+  return {
+    /** 取库的信息，顺便记下标题属性 */
+    async info(id: string) {
+      const j = await info(id)
+      keys.set(id, Promise.resolve(titleKeyOf(j?.schema)))
+      return j
+    },
+    of(id: string) {
+      let p = keys.get(id)
+      if (!p) {
+        p = info(id).then(
+          (j) => titleKeyOf(j?.schema),
+          () => null,
+        )
+        keys.set(id, p)
+      }
+      return p
+    },
+  }
+}
+
 /** 服务器的房间消息 → RoomEvent（docs/m2-contract.md §2）。自己的连接号：`welcome`（或 peers 里的 `self`）。 */
 function roomEvents(m: Json, last: { self?: string }): RoomEvent[] {
   if (!m || typeof m !== 'object') return []
@@ -430,43 +508,17 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
   // 作品里的路径：每一段单独编码（服务器的路由是 /files/{*path}）
   const fileUrl = (path: string, version: number) => `${art}/files/${path.split('/').map(enc).join('/')}?version=${version}`
 
-  // 工作区的数据库：标题属性的 key（查询结果里没有表结构，按库记着；取表结构时更新）
-  const titleKeys = new Map<string, Promise<string | null>>()
+  // 工作区的数据库
   const dbUrl = (id: string) => `/databases/${enc(id)}`
-  const titleKeyOf = (schema: Json): string | null => (schema?.props ?? []).find((p: Json) => p?.type === 'title')?.key ?? null
-  const dbInfo = async (id: string) => {
-    const j = await req('GET', dbUrl(id))
-    titleKeys.set(id, Promise.resolve(titleKeyOf(j?.schema)))
-    return j
-  }
-  const titleKey = (id: string) => {
-    let p = titleKeys.get(id)
-    if (!p) {
-      p = dbInfo(id).then(
-        (j) => titleKeyOf(j?.schema),
-        () => null,
-      )
-      titleKeys.set(id, p)
-    }
-    return p
-  }
-  const toDbRow = (r: Json, tk: string | null): DbRow => {
-    const props = { ...(r.props ?? {}), ...(r.computed ?? {}) }
-    return {
-      id: String(r.id),
-      title: tk && props[tk] != null ? String(props[tk]) : '',
-      props,
-      url: `${app}/p/${enc(String(r.id))}`,
-      updated_at: Number(r.updated_at ?? 0),
-    }
-  }
+  const tks = titleKeys((id) => req('GET', dbUrl(id)))
+  const rowOf = (r: Json, tk: string | null) => toDbRow(r, tk, `${app}/p/${enc(String(r.id))}`)
   /** 写完后取这一行：先取 seq 之后改了的（一般就是这一行），没有再取全部 */
   const fetchRow = async (id: string, rowId: string, seq: unknown): Promise<DbRow> => {
     const since = typeof seq === 'number' && seq > 0 ? `?since=${seq - 1}` : ''
     const find = async (q: string) => ((await req('GET', `${dbUrl(id)}/rows${q}`))?.rows ?? []).find((x: Json) => x?.id === rowId)
     const r = (await find(since)) ?? (since ? await find('') : undefined)
     if (!r) throw new AdapterError('not_found', 'row not found', { status: 404 })
-    return toDbRow(r, await titleKey(id))
+    return rowOf(r, await tks.of(id))
   }
 
   return {
@@ -570,7 +622,7 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
     // ---- databases（§3）：现有的 /databases/{id}/… 接口，用看的人自己的权限 ----
     async dbOpen(id) {
       try {
-        const j = await dbInfo(id)
+        const j = await tks.info(id)
         return { id: String(j?.page?.id ?? id), title: String(j?.page?.title ?? '') }
       } catch (e) {
         const s = (e as AdapterError).status
@@ -579,35 +631,12 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
       }
     },
     async dbSchema(id): Promise<DatabaseSchema> {
-      const j = await dbInfo(id)
-      return {
-        props: (j?.schema?.props ?? []).map((p: Json) => ({
-          key: String(p.key),
-          name: String(p.name ?? ''),
-          type: String(p.type ?? ''),
-          ...(Array.isArray(p.options) ? { options: p.options } : {}),
-          // 显示用的设置：页面按库里设的格式显示（金额、百分比、日期写法）
-          ...(typeof p.format === 'string' ? { format: p.format } : {}),
-          ...(typeof p.precision === 'number' ? { precision: p.precision } : {}),
-          ...(typeof p.date_format === 'string' ? { date_format: p.date_format } : {}),
-          ...(typeof p.prefix === 'string' ? { prefix: p.prefix } : {}),
-        })),
-        views: (j?.views ?? []).map((v: Json) => ({ id: String(v.id), name: String(v.name ?? ''), type: String(v.type ?? '') })),
-      }
+      return toSchema(await tks.info(id))
     },
     async dbQuery(id, q) {
-      // cursor 是下一段的 offset
-      const offset = Math.max(0, parseInt(q.cursor ?? '0', 10) || 0)
-      const body: Record<string, unknown> = { limit: q.limit ?? 100, offset }
-      if (q.view) body.view_id = q.view
-      if (q.filter !== undefined) body.filter = q.filter
-      if (q.sort !== undefined) body.sorts = Array.isArray(q.sort) ? q.sort : [q.sort]
-      const [j, tk] = await Promise.all([req('POST', `${dbUrl(id)}/query`, body), titleKey(id)])
-      const out = (j?.rows ?? []).map((r: Json) => toDbRow(r, tk))
-      const next = offset + out.length
-      const total = Number(j?.total ?? 0)
-      // total：符合条件的总行数（页面据此显示“共 N 行”、判断要不要取全）
-      return { rows: out, cursor: out.length && next < total ? String(next) : null, total }
+      const { body, offset } = queryBody(q)
+      const [j, tk] = await Promise.all([req('POST', `${dbUrl(id)}/query`, body), tks.of(id)])
+      return toRowPage(j, offset, (r) => rowOf(r, tk))
     },
     async dbAdd(id, props) {
       const j = await req('POST', `${dbUrl(id)}/rows`, { rows: [{ props }] })
@@ -686,12 +715,20 @@ export function createHttpAdapter(opts: HttpAdapterOptions): HostAdapter {
 }
 
 export function createShareAdapter(opts: ShareAdapterOptions): HostAdapter {
-  const req = requester(`${trim(opts.baseUrl)}/s/${enc(opts.shareToken)}/_`, opts.fetch)
+  const share = `${trim(opts.baseUrl)}/s/${enc(opts.shareToken)}`
+  const req = requester(`${share}/_`, opts.fetch)
   const viewer: Person = opts.viewer ?? { id: 'anonymous', name: 'Anonymous', kind: 'anonymous', avatar: null, role: null }
   const pg = opts.page
   const list = async (prefix: string) =>
     ((await req('GET', `/state?prefix=${enc(prefix)}${pg ? `&page=${enc(pg)}` : ''}`)).entries ?? []).map(toEntry)
   const readOnly = () => Promise.reject(new AdapterError('read_only', 'read-only: this page is viewed through a public link'))
+  // databases：只读，只有作品声明了、又在这个分享范围里的库（服务器挡别的，一律 404）
+  const dbUrl = (id: string) => `/databases/${enc(id)}`
+  const tks = titleKeys((id) => req('GET', dbUrl(id) + query({ page: pg })))
+  // 行在分享页里打开（`/s/{token}/{行}`）；网页的 `/p/…` 访客打不开
+  const here = (globalThis as { location?: Location }).location
+  const origin = opts.baseUrl ? '' : (here?.origin ?? '')
+  const rowOf = (r: Json, tk: string | null) => toDbRow(r, tk, `${origin}${share}/${enc(String(r.id))}`)
   return {
     readonly: true,
     me: async () => ({ ...viewer }),
@@ -711,6 +748,24 @@ export function createShareAdapter(opts: ShareAdapterOptions): HostAdapter {
         if (is404(e)) return null
         throw e
       }
+    },
+    // databases（只读）：没有 dbAdd、dbRowUpdate，宿主对只读适配器的写一律回 read_only
+    async dbOpen(id) {
+      try {
+        const j = await tks.info(id)
+        return { id: String(j?.page?.id ?? id), title: String(j?.page?.title ?? '') }
+      } catch (e) {
+        if ((e as AdapterError).status === 404) return null
+        throw e
+      }
+    },
+    async dbSchema(id) {
+      return toSchema(await tks.info(id))
+    },
+    async dbQuery(id, q) {
+      const { body, offset } = queryBody(q)
+      const [j, tk] = await Promise.all([req('POST', `${dbUrl(id)}/query${query({ page: pg })}`, body), tks.of(id)])
+      return toRowPage(j, offset, (r) => rowOf(r, tk))
     },
   }
 }

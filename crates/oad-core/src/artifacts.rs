@@ -685,6 +685,20 @@ pub fn declared(caps: &Value, name: &str) -> bool {
         .is_some_and(|v| !v.is_null() && v != &json!(false))
 }
 
+/// 声明里 `databases.ids` 列出的库（没声明、没列是空的）。
+pub fn declared_databases(caps: &Value) -> Vec<String> {
+    caps.get("databases")
+        .and_then(|d| d.get("ids"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// 声明了的能力名（按 [`CAPABILITIES`] 的顺序）。
 pub fn declared_names(caps: &Value) -> Vec<&'static str> {
     CAPABILITIES

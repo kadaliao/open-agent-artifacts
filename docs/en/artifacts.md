@@ -197,10 +197,35 @@ looking at the latest version; it's `false` for public-link visitors and viewers
 ### Public links
 
 When an artifact is shared by public link, the page can use `user` (a visitor), `state` (read-only; entries don't say who
-created or wrote them) and `db`: only
+created or wrote them), `downloads`, and `db`: only
 collections with `read: all` can be read, through `GET /s/{token}/_/db/{collection}?page={artifact}` and
 `GET /s/{token}/_/db/{collection}/{row}?page={artifact}`; rows don't say who created or changed them, and nothing can be
 written.
+
+`databases` is available read-only, and only for databases that are part of the same public link. A database can be read
+when all three hold: the artifact is in the share (it is the shared page, or the share includes subpages and the artifact is
+one of them), the database is listed in the artifact's `databases.ids`, and the database is in the same share too (a subpage
+with its own access settings isn't part of a share). So a page
+shared with subpages that holds both a dashboard and the Orders database it queries shows its figures to anyone with the link,
+while sharing only the dashboard does not publish the database. `open()` returns `null` for any other database (the dashboard
+shows "Sign in to see this"), and `add` / `update` throw `read_only`. The visitor gets no more than the database's public table
+already shows:
+
+- `GET /s/{token}/_/databases/{db}?page={artifact}` returns `{ page: { id, title }, schema: { props }, views }`: each
+  property's key, name, type, options and display format (formulas, relation targets and button settings are left out, and
+  buttons aren't listed); views with just `id`, `name` and `type`.
+- `POST /s/{token}/_/databases/{db}/query?page={artifact}` takes `{ view_id?, filter?, sorts?, limit?, offset? }`, like
+  `/api/v1/databases/{id}/query` (`limit` is 100 by default and at most 500), and returns
+  `{ total, rows: [{ id, props, computed }], hidden }`. Rows don't say who created or changed them, or when; there are no
+  groups or totals.
+- Relations to databases outside the share (and the rollups and formulas built on them) have no values, as in the public
+  table, which shows "No access" there; filtering and sorting treat them as empty. Person, created-by and last-edited-by
+  properties, and formulas and rollups that use them, have no values either, and filtering or sorting by them (in the
+  request, or in the view it starts from) is 400. Files
+  only keep their names. `hidden` lists the keys of the properties left out.
+- Anything that doesn't qualify (a database the artifact doesn't declare, one outside the share, an artifact outside it, a
+  revoked link) is 404, the same as a database that doesn't exist. Both requests count toward the per-IP limit of
+  `OAA_RATE_LIMIT`. There are no live updates on a public link: the page shows the figures as of when it was opened.
 
 ## Types
 
@@ -306,7 +331,9 @@ for old versions and for public-link visitors.
 
 - For a dashboard that reads workspace databases, declare them when creating it:
   `create_from_type(type: "dashboard", capabilities: { "databases": { "ids": ["<database id>"] } })`. A viewer who can't read
-  that database sees "No access" on those widgets; public-link visitors see "Sign in to see this", while cited figures show as usual.
+  that database sees "No access" on those widgets. On a public link, widgets show their figures when the database is part of
+  the same share (share a page with subpages that holds both the dashboard and the database); otherwise visitors see "Sign in
+  to see this". Cited figures always show. See [Public links](#public-links).
 - A sheet's file stores formulas, not computed values; an agent that needs values computes them itself or asks someone to look in
   the browser. `INDIRECT`, `OFFSET` and named ranges aren't supported.
 - What each type supports is defined by its `SKILL.md` (`types/<id>/SKILL.md` in the repository).

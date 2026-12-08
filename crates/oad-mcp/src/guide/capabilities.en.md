@@ -28,8 +28,9 @@ is one of `unavailable`, `not_granted`, `read_only`, `conflict`, `not_found`, `t
   can declare it too, to change their own files.
 
 Declare as `{"state": {}, "user": {}}` (or `["state", "user"]`). Settings (write rules for `state`, `db`, `databases`)
-need the object form (see their sections). Visitors of a public link only get `user` (an anonymous visitor), read-only `state`
-and read-only `db` (only the collections with `read: "all"`); they don't get `content`: a page that should show its
+need the object form (see their sections). Visitors of a public link only get `user` (an anonymous visitor), read-only `state`,
+read-only `db` (only the collections with `read: "all"`), `downloads`, and read-only `databases` (only declared databases
+that are part of the same share); they don't get `content`: a page that should show its
 content on a public link reads the files of the current version with `fetch('content/…')` (a relative path) when
 `use('content')` is `null`.
 
@@ -306,8 +307,12 @@ page**, for boards, reports, entry forms. The declaration lists the databases th
 { "databases": { "ids": ["<database page id>"], "write": false } }
 ```
 
-- Only the listed databases can be opened; `open()` gives `null` for one the viewer can't read. Not available on public
-  links.
+- Only the listed databases can be opened; `open()` gives `null` for one the viewer can't read.
+- On a public link it is read-only: `open()` only opens a listed database that is part of the same share (share a page with
+  its subpages that holds both the artifact and the database; sharing only the artifact doesn't publish the database), and
+  gives `null` for the rest; `add` / `update` throw `read_only`. Person, created-by and last-edited-by properties (and
+  formulas and rollups using them) have no values there and can't be filtered or sorted by; relations to databases outside
+  the share have no values; `url` is the row's public page; `updated_at` is 0; `subscribe` never fires.
 - When declaring, the server checks that **the declarer** (you) can read them (write too with `write: true`) and that
   they are in the artifact's workspace, otherwise `invalid_capabilities`. Pages can copy what they read into `state` for
   others to see, so list only the databases you need.

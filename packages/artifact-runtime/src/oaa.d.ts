@@ -365,9 +365,9 @@ export interface DbRow {
    * `{ start, end? }`, people user ids. Computed properties (formula, rollup…) are included.
    */
   props: Record<string, unknown>
-  /** The row's page in the app (open it with `window.open`). */
+  /** The row's page in the app, or on a public link its public page (open it with `window.open`). */
   url: string
-  /** Milliseconds since the epoch. */
+  /** Milliseconds since the epoch (0 on a public link). */
   updated_at: number
 }
 
@@ -401,10 +401,12 @@ export interface Database {
 /**
  * The workspace's databases (the app's tables and boards), with the permissions of the person viewing the page: for
  * dashboards, boards, entry forms. Capability name: `databases`, declared with the databases it may open:
- * `{ "databases": { "ids": ["<database page id>"], "write": false } }`. Not available on public links.
+ * `{ "databases": { "ids": ["<database page id>"], "write": false } }`. On a public link it is read-only and only opens
+ * declared databases that are part of the same share (e.g. a page shared with its subpages that holds both the artifact
+ * and the database); `add` / `update` throw `read_only`, person properties have no values, and there are no live updates.
  */
 export interface DatabasesCap {
-  /** A declared database, or null when it is not declared or the viewer cannot read it. */
+  /** A declared database, or null when it is not declared, the viewer cannot read it, or (on a public link) it isn't shared. */
   open(id: string): Promise<Database | null>
 }
 

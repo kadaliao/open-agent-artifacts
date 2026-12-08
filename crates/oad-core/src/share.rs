@@ -167,6 +167,99 @@ impl Core {
         self.in_scope(share, root, &node.id).await
     }
 
+    /// 公开分享里的作品用 `databases` 能力读的库（只读）：要同时满足
+    /// 1. 作品自己在这个分享里（就是分享的页面，或者带子页面时在范围里）；
+    /// 2. 库列在作品声明的 `databases.ids` 里；
+    /// 3. 库也在这个分享范围里（和表格往下翻的 `/s/{token}/_/rows/{db}` 一样）。
+    ///
+    /// 不满足的、不是库的、库不在了的，一律和库不存在一样 404（不透露有没有这个库）。
+    pub async fn share_database(
+        &self,
+        share: &Share,
+        root: &Page,
+        artifact: &Page,
+        db_id: &str,
+    ) -> Result<(Page, DbMeta)> {
+        let gone = || Error::NotFound(format!("数据库 {db_id} 不存在"));
+        if artifact.kind != crate::artifacts::KIND
+            || artifact.deleted_at.is_some()
+            || artifact.workspace_id != root.workspace_id
+            || !self.in_scope(share, root, &artifact.id).await?
+        {
+            return Err(gone());
+        }
+        let row = self.artifact_row(artifact).await?.ok_or_else(gone)?;
+        if !crate::artifacts::declared_databases(&row.capabilities)
+            .iter()
+            .any(|d| d == db_id)
+        {
+            return Err(gone());
+        }
+        self.shared_db(share, root, db_id).await?.ok_or_else(gone)
+    }
+
+    /// 分享范围里的库（就是分享的页面，或者带子页面时在范围里）；不是库、不在了、不在范围里是 None。
+    async fn shared_db(
+        &self,
+        share: &Share,
+        root: &Page,
+        db_id: &str,
+    ) -> Result<Option<(Page, DbMeta)>> {
+        let Some(page) = self.storage.page(db_id).await?.filter(|p| {
+            p.kind == "database" && p.deleted_at.is_none() && p.workspace_id == root.workspace_id
+        }) else {
+            return Ok(None);
+        };
+        if !(db_id == root.id || self.in_scope(share, root, db_id).await?) {
+            return Ok(None);
+        }
+        Ok(self.storage.database(db_id).await?.map(|meta| (page, meta)))
+    }
+
+    /// 公开作品页给宿主桥的库：作品声明了的（`databases.ids`）里在这个分享范围里的，按声明的顺序。
+    /// 调用方已经确认作品在分享里（[`Core::open_share`]）。
+    pub async fn shared_databases(
+        &self,
+        share: &Share,
+        root: &Page,
+        caps: &serde_json::Value,
+    ) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for id in crate::artifacts::declared_databases(caps) {
+            if self.shared_db(share, root, &id).await?.is_some() {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// 公开分享里作品读库的表结构（[`Core::share_database`] 的三条都满足才给）。
+    pub async fn share_db_info(
+        &self,
+        share: &Share,
+        root: &Page,
+        artifact: &Page,
+        db_id: &str,
+    ) -> Result<serde_json::Value> {
+        let (page, meta) = self.share_database(share, root, artifact, db_id).await?;
+        crate::db::public_db_info(&page, &meta)
+    }
+
+    /// 公开分享里作品查库（[`Core::share_database`] 的三条都满足才查）。关联到分享范围外的库的列，
+    /// 和“是谁”的列（人、创建人、编辑人，用到它们的公式、汇总）不给值；按“是谁”的列筛选、排序回 400。
+    pub async fn share_db_query(
+        &self,
+        share: &Share,
+        root: &Page,
+        artifact: &Page,
+        db_id: &str,
+        q: crate::db::PublicQuery,
+    ) -> Result<serde_json::Value> {
+        let (page, meta) = self.share_database(share, root, artifact, db_id).await?;
+        let hide = self.share_hidden_dbs(share, root, db_id).await?;
+        self.db_public_query(&page, &meta, &hide, q).await
+    }
+
     /// 公开分享里看一个库时不给看的关联库：不在分享范围里的。关联到它们的列（和因此算出来的）在分享页上写“无权查看”，
     /// 筛选、排序也拿不到它们（[`Core::db_public_table`] 的 `hide`）。
     pub async fn share_hidden_dbs(

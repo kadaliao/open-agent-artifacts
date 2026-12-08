@@ -8,7 +8,7 @@ use crate::{ApiError, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use oad_core::i18n::{CORE, DB_ENGINE, Lang, translate};
 use oad_core::{Node, Page, Share};
@@ -21,8 +21,24 @@ use utoipa::{OpenApi, ToSchema};
 /// 数据库表格先出几行（往下翻再取）。
 const TABLE_ROWS: usize = 200;
 
-/// `/s` 下面的路由（不在 `/api/v1` 里）。
-pub fn public_routes() -> Router<AppState> {
+/// `/s` 下面的路由（不在 `/api/v1` 里）。作品读工作区的库（`/_/databases/…`）要算整个库，
+/// 和 `/api/v1` 一样按 IP 限流（`OAA_RATE_LIMIT`）、错误按访客的语言翻、大的 JSON 压缩。
+pub fn public_routes(state: &AppState) -> Router<AppState> {
+    let databases = Router::new()
+        .route("/{token}/_/databases/{db}", get(public_database))
+        .route(
+            "/{token}/_/databases/{db}/query",
+            post(public_database_query),
+        )
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::rate_limit,
+        ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::i18n::errors,
+        ))
+        .route_layer(crate::compress_json());
     Router::new()
         .route("/{token}", get(root_page))
         .route("/{token}/{page}", get(child_page))
@@ -32,6 +48,7 @@ pub fn public_routes() -> Router<AppState> {
         .route("/{token}/_/state", get(public_state))
         .route("/{token}/_/db/{collection}", get(public_rows))
         .route("/{token}/_/db/{collection}/{row}", get(public_row))
+        .merge(databases)
 }
 
 /// `/api/v1` 下管分享的接口。
@@ -461,7 +478,8 @@ async fn build(
 }
 
 /// 公开分享的作品：标题栏 + 全屏 iframe（票据的看的人是这个分享），宿主桥用只读适配器：
-/// user 是匿名访客；state 读 `/s/{token}/_/state`（作品声明了 state 才给）；别的能力不给。
+/// user 是匿名访客；state 读 `/s/{token}/_/state`（作品声明了 state 才给）；db 读 `read: all` 的集合；
+/// databases 只读、只给声明了而且在这个分享范围里的库（一个都没有就不给）；downloads 在访客的电脑上存文件。别的能力不给。
 async fn artifact_page(
     s: &AppState,
     token: &str,
@@ -473,10 +491,27 @@ async fn artifact_page(
 ) -> oad_core::Result<Response> {
     let base = crate::artifacts::content_base(s, h);
     let (ticket, row) = s.core.share_ticket(share, target, &base).await?;
-    let caps: Vec<&str> = oad_core::artifacts::declared_names(&row.capabilities)
+    let declared = oad_core::artifacts::declared_names(&row.capabilities);
+    let dbs = if declared.contains(&"databases") {
+        s.core
+            .shared_databases(share, root, &row.capabilities)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let caps: Vec<&str> = declared
         .into_iter()
-        .filter(|c| matches!(*c, "user" | "state" | "db"))
+        .filter(|c| match *c {
+            "user" | "state" | "db" | "downloads" => true,
+            "databases" => !dbs.is_empty(),
+            _ => false,
+        })
         .collect();
+    let databases = if dbs.is_empty() {
+        Value::Null
+    } else {
+        json!({ "ids": dbs, "write": false })
+    };
     // 带子页面的分享里的作品：状态接口要带 ?page=
     let page = (target.id != root.id).then(|| target.id.clone());
     let title = title_of(target, lang);
@@ -487,6 +522,7 @@ async fn artifact_page(
         "page": page,
         "artifact": { "id": target.id, "title": title, "version": ticket.version, "live": true },
         "capabilities": caps,
+        "databases": databases,
         "visitor": t(lang, "访客", &[]),
     });
     let nonce = oad_core::ids::new_token()[..24].to_string();
@@ -657,6 +693,54 @@ async fn public_row(
     public_json(res, lang)
 }
 
+/// 公开分享的作品读工作区的库（databases 能力，只读）：表结构和视图。作品要在分享里、声明了这个库，
+/// 库也要在同一个分享范围里（[`oad_core::Core::share_database`]），不然 404。
+async fn public_database(
+    State(s): State<AppState>,
+    Path((token, db)): Path<(String, String)>,
+    Query(q): Query<PageQuery>,
+    h: HeaderMap,
+) -> Response {
+    let lang = lang_of(&h);
+    let res = async {
+        let (share, root, target) = s.core.open_share(&token, q.page.as_deref()).await?;
+        s.core.share_db_info(&share, &root, &target, &db).await
+    }
+    .await;
+    public_json(res, lang)
+}
+
+/// 公开分享的作品查库：正文 `{ view_id?, filter?, sorts?, limit?, offset? }`（和 `/api/v1/databases/{id}/query` 一样的写法），
+/// 回 `{ total, rows: [{ id, props, computed }], hidden }`。读不了的库先回 404，再说正文对不对。
+async fn public_database_query(
+    State(s): State<AppState>,
+    Path((token, db)): Path<(String, String)>,
+    Query(q): Query<PageQuery>,
+    h: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let lang = lang_of(&h);
+    let res = async {
+        let (share, root, target) = s.core.open_share(&token, q.page.as_deref()).await?;
+        let parsed = if body.iter().all(u8::is_ascii_whitespace) {
+            Ok(oad_core::db::PublicQuery::default())
+        } else {
+            serde_json::from_slice::<oad_core::db::PublicQuery>(&body)
+                .map_err(|e| oad_core::Error::BadRequest(format!("查询的格式不对：{e}")))
+        };
+        let pq = match parsed {
+            Ok(pq) => pq,
+            Err(e) => {
+                s.core.share_database(&share, &root, &target, &db).await?;
+                return Err(e);
+            }
+        };
+        s.core.share_db_query(&share, &root, &target, &db, pq).await
+    }
+    .await;
+    public_json(res, lang)
+}
+
 /// 公开作品页的样式：顶上一条标题栏，下面全是 iframe。
 const ARTIFACT_CSS: &str = "html,body{margin:0;height:100%;background:#fff;color:#1f2328;\
 font:14px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}\
@@ -675,7 +759,7 @@ var mq=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
 if(H&&H.createArtifactHost&&H.createShareAdapter){
 var o={shareToken:c.shareToken};if(c.page)o.page=c.page;
 var host=H.createArtifactHost({iframe:f,channel:c.channel,
-info:{artifact:c.artifact,theme:mq&&mq.matches?"dark":"light",lang:/^zh/i.test(document.documentElement.lang)?"zh":"en",capabilities:c.capabilities,viewer:anon,readonly:true},
+info:{artifact:c.artifact,theme:mq&&mq.matches?"dark":"light",lang:/^zh/i.test(document.documentElement.lang)?"zh":"en",capabilities:c.capabilities,databases:c.databases,viewer:anon,readonly:true},
 adapter:H.createShareAdapter(o)});
 if(mq&&mq.addEventListener)mq.addEventListener("change",function(e){host.setTheme(e.matches?"dark":"light");});
 }else console.warn("[oaa] host.js unavailable");

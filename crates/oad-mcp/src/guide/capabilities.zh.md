@@ -20,7 +20,8 @@
   （从类型建的作品自动带上）；自由作品也能声明，改自己的文件。
 
 声明写成 `{"state": {}, "user": {}}`（也可以写 `["state", "user"]`）。`state`（写入规则）、`db`、`databases` 要带设置时只能用对象的写法（见各节）。
-公开链接的访客只有 `user`（匿名访客）、只读的 `state`，和只读的 `db`（只有 `read: "all"` 的集合）；拿不到 `content`，
+公开链接的访客只有 `user`（匿名访客）、只读的 `state`、只读的 `db`（只有 `read: "all"` 的集合）、`downloads`，
+和只读的 `databases`（只有声明了、又在同一个分享里的库）；拿不到 `content`，
 要在公开链接里显示内容的页面，`use('content')` 是 `null` 时用 `fetch('content/…')`（相对路径）读当前这一版的文件。
 
 ## user
@@ -280,7 +281,10 @@ interface RoomCap {
 { "databases": { "ids": ["<库的页面 id>"], "write": false } }
 ```
 
-- 只能打开声明里列出的库；看的人自己没权限的库，`open()` 给 `null`。公开链接里没有。
+- 只能打开声明里列出的库；看的人自己没权限的库，`open()` 给 `null`。
+- 公开链接里只读：`open()` 只打开声明了、又在同一个分享里的库（带子页面分享一个同时放着作品和库的页面；只分享作品，库不会跟着公开），
+  别的给 `null`；`add`、`update` 抛 `read_only`。人、创建人、编辑人这几种列（和用到它们的公式、汇总）没有值，也不能按它们筛选、排序；
+  关联到分享范围外的库的列没有值；`url` 是这一行的公开页面；`updated_at` 是 0；`subscribe` 不会触发。
 - 声明时服务器检查**声明的人**（你）能读这些库（`write: true` 时要能写），而且库和作品在同一个工作区，否则 `invalid_capabilities`。
   注意页面可以把读到的东西写进 `state` 给别人看，所以只列需要的库。
 - `DbRow.props` 按属性的 key 给，值是存的样子：select / status 是选项 id（用 `schema()` 里属性的 `options` 换成名字），

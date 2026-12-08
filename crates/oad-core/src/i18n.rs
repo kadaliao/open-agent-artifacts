@@ -563,6 +563,11 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
     ("视图不对：{e}", "Invalid view: {e}"),
     ("sorts 不对：{e}", "Invalid sorts: {e}"),
     (
+        "公开链接里不能按「{name}」筛选、排序：不给看是谁",
+        "Public links can't filter or sort by \"{name}\": they don't show who people are",
+    ),
+    ("查询的格式不对：{e}", "Invalid query: {e}"),
+    (
         "不认识的视图类型 {t}（只能是 {list}）",
         "Unknown view type {t} (must be one of {list})",
     ),

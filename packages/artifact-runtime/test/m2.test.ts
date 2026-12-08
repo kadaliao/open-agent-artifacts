@@ -98,13 +98,30 @@ describe('提供哪些能力', () => {
     for (const n of ['db', 'room', 'databases', 'agent', 'sample']) expect(await c.oaa.use(n)).toBeNull()
   })
 
-  it('只读适配器（公开链接）：room、databases、agent、sample 一律不给；db 照给（只能读）', async () => {
+  it('只读适配器（公开链接）：room、agent、sample 一律不给；db、databases 照给（只能读）', async () => {
     const { oaa } = await ready({ readonly: true })
     expect(await oaa.use('room')).toBeNull()
-    expect(await oaa.use('databases')).toBeNull()
     expect(await oaa.use('agent')).toBeNull()
     expect(await oaa.use('sample')).toBeNull()
     expect(await oaa.use('db')).not.toBeNull()
+    expect(await oaa.use('databases')).not.toBeNull()
+    // 没给 info.databases（服务器说这个分享里没有能读的库）：不给
+    const none = await ready({ readonly: true, info: { databases: null } })
+    expect(await none.oaa.use('databases')).toBeNull()
+  })
+
+  it('只读适配器（公开链接）的 databases：能打开、查；加行、改行 read_only，不问适配器（write: true 也一样）', async () => {
+    const { s, oaa } = await ready({ readonly: true })
+    const tasks = (await (await oaa.use('databases'))!.open('db1'))!
+    expect(tasks).toMatchObject({ id: 'db1', title: 'Tasks' })
+    await expect(tasks.schema()).resolves.toMatchObject({ views: [{ id: 'v1' }] })
+    await expect(tasks.query({ limit: 10 })).resolves.toMatchObject({ rows: [{ id: 'r1' }], total: 1 })
+    expect(await code(tasks.add({ Name: 'x' }))).toMatchObject({ code: 'read_only' })
+    expect(await code(tasks.update('r1', { Status: 'done' }))).toMatchObject({ code: 'read_only' })
+    expect(s.mem.calls.some((c) => c.startsWith('dbAdd') || c.startsWith('dbRowUpdate'))).toBe(false)
+    // 没列出的库照样不问适配器
+    expect(await (await oaa.use('databases'))!.open('db9')).toBeNull()
+    expect(s.mem.calls).not.toContain('dbOpen db9')
   })
 
   it('capabilityInfo：声明（对象或数组）→ capabilities、state 的写入规则、db、databases', () => {

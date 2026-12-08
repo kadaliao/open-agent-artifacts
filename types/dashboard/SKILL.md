@@ -74,8 +74,11 @@ The artifact has one file of its own: `content/dashboard.json`.
 - `sort` (optional): row order; matters for `table`.
 - **Declare the databases when you create the dashboard** (see "Creating one"), otherwise the page cannot read them.
 - The page queries with the **viewer's** permissions: someone who cannot read the database sees "No access" instead
-  of the number; visitors of a public link see "Sign in to see this". Numbers you also want on a public link belong
-  in `data` or in the artifact's own data.
+  of the number. On a public link the widget shows its number only when the database is part of the same share (the
+  person shares a page with its subpages that holds both the dashboard and the database); otherwise visitors see "Sign
+  in to see this". There, person / created-by / last-edited-by properties have no values (grouping or filtering by them
+  doesn't work) and nothing updates live. Numbers you want on a public link whose database won't be shared belong in
+  `data` or in the artifact's own data.
 
 ### Source 2: the artifact's own data
 
