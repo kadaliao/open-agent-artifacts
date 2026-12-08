@@ -1,6 +1,6 @@
 {
   "name": "@open-agent-artifacts/editor",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "main": "dist/index.js",
   "types": "./dist/types/index.d.ts",

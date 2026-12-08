@@ -72,7 +72,7 @@ OAA_AUTH=none ./open-agent-artifacts serve
 
 ## Docker
 
-不用下源码，直接用发布好的镜像（`ghcr.io/kadaliao/open-agent-artifacts`，amd64 和 arm64；`latest` 是最新版，也可以写死版本号，比如 `:0.5.0`）：
+不用下源码，直接用发布好的镜像（`ghcr.io/kadaliao/open-agent-artifacts`，amd64 和 arm64；`latest` 是最新版，也可以写死版本号，比如 `:0.5.1`）：
 
 ```sh
 docker run -d --name oad -p 8848:8848 -v oad-data:/data \

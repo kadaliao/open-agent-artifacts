@@ -1,6 +1,6 @@
 {
   "name": "@open-agent-artifacts/artifact-runtime",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Runtime and host bridge for sandboxed HTML artifacts: window.oaa inside the page (runtime.js), createArtifactHost + HTTP adapters for the embedding app (host.js)",
   "license": "MIT",
   "repository": {

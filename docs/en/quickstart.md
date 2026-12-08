@@ -76,7 +76,7 @@ reach it can read and write).
 ## Docker
 
 No source checkout needed: use the published image (`ghcr.io/kadaliao/open-agent-artifacts`, amd64 and arm64; `latest` is the newest release, or pin a
-version such as `:0.5.0`):
+version such as `:0.5.1`):
 
 ```sh
 docker run -d --name oad -p 8848:8848 -v oad-data:/data \
