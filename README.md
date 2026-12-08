@@ -16,6 +16,9 @@ A two-and-a-half-minute tour (sound on):
 
 https://github.com/user-attachments/assets/bebe8805-f985-4347-ba82-beb298d0ba40
 
+**Live demo** (read-only, no sign-in): [oaa.cclsp.top](https://oaa.cclsp.top/s/f2794929dd0b3ca426c1901214f9cf54). Everything in it was
+published by an agent over MCP: docs, two databases, a dashboard that queries one of them, slides, a whiteboard and a sheet.
+
 ## How it compares
 
 | | Claude artifacts | Open Artifact (JimLiu) | Open Agent Artifacts |

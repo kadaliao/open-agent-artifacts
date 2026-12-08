@@ -15,6 +15,9 @@
 
 https://github.com/user-attachments/assets/addcca4d-af14-499b-91ea-659ad013ea75
 
+**在线演示**（只读，不用登录）：[oaa.cclsp.top](https://oaa.cclsp.top/s/1ffc132fc1529c3e42dcb37e69c09d15)。里面的东西都是 Agent 经 MCP 发布的：
+文档、两个数据库、查其中一个库的看板、幻灯片、白板、表格。
+
 ## 和同类的区别
 
 | | Claude artifacts | Open Artifact（JimLiu） | Open Agent Artifacts |
