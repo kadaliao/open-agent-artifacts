@@ -53,12 +53,16 @@ jobs:
           # node：Node 原生模块的平台名（process.platform-process.arch）；lib：cargo 编出来的动态库
           - { target: aarch64-apple-darwin, os: macos-15, node: darwin-arm64, lib: liboad_node.dylib }
           - { target: x86_64-apple-darwin, os: macos-15, node: darwin-x64, lib: liboad_node.dylib }
-          # 22.04 的 glibc 2.35：老一点的发行版也能跑，镜像（Debian 12）也用这份
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, node: linux-x64, lib: liboad_node.so }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, node: linux-arm64, lib: liboad_node.so }
+          # Linux 用 zig 链接、对着 glibc 2.17 编（cargo zigbuild --target <三元组>.2.17），和编译机自己的 glibc 无关：
+          # CentOS 7、Ubuntu 18.04、Debian 10、Amazon Linux 2 这些老系统也能跑，镜像（Debian 12）也用这份
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, node: linux-x64, lib: liboad_node.so, glibc: '2.17' }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, node: linux-arm64, lib: liboad_node.so, glibc: '2.17' }
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '11.0'
+      # macOS：cargo build --target <三元组>；Linux：cargo zigbuild --target <三元组>.2.17。产物都在 target/<三元组>/release/
+      BUILD_CMD: ${{ matrix.glibc && 'zigbuild' || 'build' }}
+      BUILD_TARGET: ${{ matrix.glibc && format('{0}.{1}', matrix.target, matrix.glibc) || matrix.target }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -71,7 +75,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - run: cargo build --release --locked -p oad-bin --target ${{ matrix.target }}
+      - if: matrix.glibc
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          use-cache: false # zig 自己的缓存：每个标签是新的 ref，用不上
+      - if: matrix.glibc
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.24.1
+      - run: cargo "$BUILD_CMD" --release --locked -p oad-bin --target "$BUILD_TARGET"
       - name: 打包
         run: |
           name="open-agent-artifacts-${GITHUB_REF_NAME}-${{ matrix.target }}"
@@ -84,10 +97,10 @@ jobs:
           name: bin-${{ matrix.target }}
           path: dist/*.tar.gz
           if-no-files-found: error
-      # 同一台机器上接着编 Node 原生模块和 Python 的进程内服务器（依赖都编过了，只差链接）
+      # 同一台机器上接着编 Node 原生模块和 Python 的进程内服务器（依赖都编过了，只差链接；Linux 的 wheel 例外，见下面）
       - name: Node 原生模块（@open-agent-artifacts/server）
         run: |
-          cargo build --release --locked -p oad-node --target ${{ matrix.target }}
+          cargo "$BUILD_CMD" --release --locked -p oad-node --target "$BUILD_TARGET"
           mkdir -p native
           cp "target/${{ matrix.target }}/release/${{ matrix.lib }}" "native/oad-server.${{ matrix.node }}.node"
       - uses: actions/upload-artifact@v4
@@ -96,8 +109,12 @@ jobs:
           path: native/*.node
           if-no-files-found: error
       - uses: astral-sh/setup-uv@v6
+      # Linux 上 maturin 也用 zig（它自带 cargo-zigbuild，zig 用上面装的），wheel 标成 manylinux2014，就是 glibc 2.17。
+      # 它给 cargo 的编译环境和上面的 cargo zigbuild 不完全一样（zig 包装脚本的路径不同），所以会从头编一遍：多七八分钟，还是比 macOS 先完
       - name: Python wheel（open-agent-artifacts-server，abi3）
-        run: uvx --from 'maturin>=1.9,<2' maturin build --release --locked --target ${{ matrix.target }} -m crates/oad-py/Cargo.toml --out wheels
+        run: >-
+          uvx --from 'maturin>=1.16,<2' maturin build --release --locked --target ${{ matrix.target }}
+          ${{ matrix.glibc && '--zig --compatibility manylinux2014' || '' }} -m crates/oad-py/Cargo.toml --out wheels
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.target }}

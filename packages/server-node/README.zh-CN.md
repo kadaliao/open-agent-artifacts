@@ -3,7 +3,7 @@
 # @open-agent-artifacts/server
 
 在 Node 进程里起 [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts) 服务器（Rust，napi-rs）。服务器跑在自己的线程和运行时上，不占 Node 的事件循环。
-支持 macOS 11+（arm64、x64）和 Linux（arm64、x64，glibc 2.34 起：Ubuntu 22.04+、Debian 12+、RHEL 9+）；装的时候 npm 只下载当前平台的原生模块。[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)
+支持 macOS 11+（arm64、x64）和 Linux（arm64、x64，glibc 2.17 起：CentOS / RHEL 7+、Ubuntu 16.04+、Debian 9+、Amazon Linux 2+）；装的时候 npm 只下载当前平台的原生模块。[系统要求](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/quickstart.md#系统要求)
 
 ```sh
 npm i @open-agent-artifacts/server @open-agent-artifacts/client
@@ -27,6 +27,6 @@ await server.close()                    // 页面都存好后 resolve
 ```
 
 配置项和命令行一样（`OAA_*`，写成 `dataDir`、`auth` 也行），见[配置](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/configuration.md)。
-更老的 Linux（glibc 低于 2.34）、Windows 等请单独跑服务器，用 Docker 镜像 `ghcr.io/kadaliao/open-agent-artifacts`（发布页的二进制和这个包的要求一样）。
+更老的 Linux（glibc 低于 2.17）、Windows 等请单独跑服务器，用 Docker 镜像 `ghcr.io/kadaliao/open-agent-artifacts`（发布页的二进制和这个包的要求一样）。
 
 更多：[嵌入到自己的应用](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/embedding.md) · [SDK](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/zh/sdks.md) · [English docs](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/embedding.md)

@@ -12,11 +12,11 @@
 | 系统 | 要求 |
 | --- | --- |
 | macOS | 11 起，Apple Silicon 和 Intel |
-| Linux | x86_64、arm64，**glibc 2.34 起**：Ubuntu 22.04+、Debian 12+、RHEL / Rocky / AlmaLinux 9+、Fedora 35+、Amazon Linux 2023 |
-| Windows | 没有原生版本，用 Docker 或 WSL2（Ubuntu 22.04+） |
+| Linux | x86_64、arm64，**glibc 2.17 起**：CentOS / RHEL 7+、Rocky / AlmaLinux 8+、Ubuntu 16.04+、Debian 9+、Fedora、Amazon Linux 2 / 2023 |
+| Windows | 没有原生版本，用 Docker 或 WSL2 |
 
-`ldd --version` 第一行能看到本机的 glibc 版本。Ubuntu 20.04、Debian 11、CentOS 7 / 8、RHEL 8、Amazon Linux 2 的 glibc 太老，
-Alpine 用的是 musl，这些系统上请用 [Docker](#docker)（镜像自带运行环境，不挑系统）。
+`ldd --version` 第一行能看到本机的 glibc 版本。比 CentOS 7 还老的系统（glibc 低于 2.17）和 Alpine（用的是 musl）上
+请用 [Docker](#docker)（镜像自带运行环境，不挑系统）。
 
 只是**连**服务器的话没有这个要求：各语言的 SDK 本身（Python、Go、Rust、JS 客户端）走 HTTP，哪里都能跑。
 

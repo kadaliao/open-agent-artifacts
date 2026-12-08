@@ -12,11 +12,11 @@ Every way of running the server locally (the release binaries, Homebrew, Python'
 | System | Requirement |
 | --- | --- |
 | macOS | 11 or later, Apple Silicon and Intel |
-| Linux | x86_64 or arm64 with **glibc 2.34 or later**: Ubuntu 22.04+, Debian 12+, RHEL / Rocky / AlmaLinux 9+, Fedora 35+, Amazon Linux 2023 |
-| Windows | No native build; use Docker or WSL2 (Ubuntu 22.04+) |
+| Linux | x86_64 or arm64 with **glibc 2.17 or later**: CentOS / RHEL 7+, Rocky / AlmaLinux 8+, Ubuntu 16.04+, Debian 9+, Fedora, Amazon Linux 2 / 2023 |
+| Windows | No native build; use Docker or WSL2 |
 
-The first line of `ldd --version` shows your glibc version. Ubuntu 20.04, Debian 11, CentOS 7 / 8, RHEL 8 and Amazon Linux 2 ship an older glibc,
-and Alpine uses musl; on those systems use [Docker](#docker) (the image brings its own runtime and runs anywhere).
+The first line of `ldd --version` shows your glibc version. On systems older than CentOS 7 (glibc below 2.17) and on Alpine (which uses musl),
+use [Docker](#docker) (the image brings its own runtime and runs anywhere).
 
 This only applies to **running** the server. The SDKs themselves (the Python, Go, Rust and JS clients) talk HTTP and run anywhere.
 

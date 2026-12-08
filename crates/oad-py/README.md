@@ -27,7 +27,7 @@ with open_agent_artifacts_server.start(data_dir="./data", auth="none") as server
     print(server.url)   # http://127.0.0.1:<port>
 ```
 
-Wheels are built for macOS 11+ (arm64, x86_64) and Linux (x86_64, aarch64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+). On older systems and on Windows, run the server with Docker instead;
+Wheels are built for macOS 11+ (arm64, x86_64) and Linux (x86_64, aarch64, glibc 2.17+: CentOS / RHEL 7+, Ubuntu 16.04+, Debian 9+, Amazon Linux 2+). On older systems and on Windows, run the server with Docker instead;
 see the [system requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements).
 
 - [Python SDK](https://pypi.org/project/open-agent-artifacts/) ([简体中文](https://github.com/kadaliao/open-agent-artifacts/blob/main/sdks/python/README.zh-CN.md))

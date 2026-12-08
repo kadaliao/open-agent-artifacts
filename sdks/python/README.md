@@ -248,7 +248,7 @@ with oad.start(data_dir="./data", auth="header", header_secret=SECRET) as server
 - With `open-agent-artifacts[server]` installed it runs inside the Python process (Rust, its own threads, doesn't hold the GIL).
 - Otherwise it runs the binary: `binary=` → `OAA_BINARY` → cache (`~/Library/Caches/open-agent-artifacts/v<version>/`,
   `~/.cache/open-agent-artifacts/v<version>/`) → download from the GitHub release (checked against that release's `SHA256SUMS`).
-  macOS 11+ (arm64, x86_64) and Linux (x86_64, aarch64, glibc 2.34+: Ubuntu 22.04+, Debian 12+, RHEL 9+) are supported; use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements)). The `[server]` in-process server has the same requirements; on older Linux pip finds no wheel to install.
+  macOS 11+ (arm64, x86_64) and Linux (x86_64, aarch64, glibc 2.17+: CentOS / RHEL 7+, Ubuntu 16.04+, Debian 9+, Amazon Linux 2+) are supported; use Docker on older systems and elsewhere ([system requirements](https://github.com/kadaliao/open-agent-artifacts/blob/main/docs/en/quickstart.md#system-requirements)). The `[server]` in-process server has the same requirements; on older Linux pip finds no wheel to install.
 
 ## Errors
 
