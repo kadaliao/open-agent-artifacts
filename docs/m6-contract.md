@@ -187,6 +187,13 @@
 
 **进度（2026-12-07）**：第 1–4 步已做完。仓库已改名 `kadaliao/open-agent-artifacts`；npm 组织已建，新的 `NPM_TOKEN`（两个 scope 读写、绕过 2FA）和 `CARGO_REGISTRY_TOKEN`（只限 `open-agent-artifacts`）都 2027-01-06 过期；PyPI 两个 pending publisher 已配。还剩第 5–8 步。
 
+**进度（2026-12-08）**：第 5–7 步已做完。
+- npm 十个包、crates.io 都改成了 trusted publishing，`NPM_TOKEN`、`CARGO_REGISTRY_TOKEN` 两个仓库 secret 已删。
+- npm 上的 `open-agent-artifacts-release`、`open-agent-docs-release` 两个 token 已撤销；crates.io 上新的那个 token 也已撤销，旧的 `open-agent-docs-release` 留着等它过期。
+- 加了 GitHub 环境 `release`。它和 `pypi`、`pypi-server` 一样，只允许 `v*` 标签用；`v*` 标签只有仓库管理员能推（ruleset `release-tags`）。
+- crates.io 和 npm 的 `client` 已经绑定环境 `release`，npm 其余 9 个包还没绑：每个要在网页上改一次、按一次安全密钥。没绑之前，这 9 个包任何分支的 `release.yml` 都能换到 token。
+- 第 8 步没做。
+
 ## 9. 实现时的调整
 
 ### R

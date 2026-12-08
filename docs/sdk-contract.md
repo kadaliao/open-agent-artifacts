@@ -263,15 +263,17 @@ Python `sdks/python/tests/conformance/`（pytest），Go `go test ./... -run Con
 
 ## 15. 发布（W-REL）
 
-推 `v*` 标签时（现有的 release.yml 加任务）：
+推 `v*` 标签时（现有的 release.yml 加任务）。四个平台都用 trusted publishing：CI 拿 GitHub 的 OIDC 身份换临时凭据，仓库里不存发布用的密钥。
 
-| 任务 | 怎么发 | 用户要做的（一次） |
+| 任务 | 怎么发 | 平台上的配置（一次，已配好） |
 | --- | --- | --- |
-| PyPI：`open-agent-docs`（纯 Python wheel + sdist） | `pypa/gh-action-pypi-publish`，trusted publishing | 在 PyPI 加 pending publisher：仓库 `kadaliao/open-agent-docs`，workflow `release.yml`，environment `pypi` |
-| PyPI：`open-agent-docs-server`（四个平台的 abi3 wheel） | `maturin build` 编，同上发（单独的任务） | 同上，但 environment 用 `pypi-server`（PyPI 不让两个 pending publisher 配成一样的） |
-| npm：`@open-agent-docs/*` + 四个 `@open-agent-docs/server-<平台>` | `npm publish --provenance --access public` | 建 npm org `open-agent-docs`；仓库 secret `NPM_TOKEN`（第一次必须用 token：包还不存在时没法配 trusted publishing；之后可以换） |
-| crates.io：`open-agent-docs` | `cargo publish` | crates.io 的 API token → secret `CARGO_REGISTRY_TOKEN`（第一次必须用 token，之后可以换 trusted publishing） |
+| PyPI：`open-agent-artifacts`（纯 Python wheel + sdist） | `pypa/gh-action-pypi-publish` | publisher：仓库 `kadaliao/open-agent-artifacts`，workflow `release.yml`，环境 `pypi` |
+| PyPI：`open-agent-artifacts-server`（四个平台的 abi3 wheel） | `maturin build` 编，同上发（单独的任务） | 同上，但环境用 `pypi-server`（PyPI 不让两个 publisher 配成一样的） |
+| npm：`@open-agent-artifacts/*` + 四个 `@open-agent-artifacts/server-<平台>` | `npm publish --provenance --access public`（npm 要 11.5.1 以上） | 每个包一条 publisher：同一个仓库、`release.yml`（npm 认最外层的 workflow，不是被调用的 npm.yml）、环境 `release`；勾上 “Allow npm publish”（不勾只允许 `npm stage publish`，每次要人去网页上批） |
+| crates.io：`open-agent-artifacts` | `rust-lang/crates-io-auth-action` 换临时 token，再 `cargo publish` | publisher：同一个仓库、`release.yml`、环境 `release`；开着 “Require trusted publishing”，API token 发不了 |
 | Go | 推标签 `sdks/go/v<版本>` | 无 |
+
+谁能发包：GitHub 上的环境 `release`、`pypi`、`pypi-server` 都只允许 `v*` 标签用；ruleset `release-tags` 规定 `v*` 标签只有仓库管理员能建、改、删。各平台的 publisher 都绑了环境，所以别的分支哪怕放一个同名的 `release.yml`，也换不到凭据（2026-12-08 用临时分支验证过：不带环境时 crates.io 拒绝、npm 返回 404；带环境但分支不在允许范围时，GitHub 直接拦下这个 job）。
 
 发版前检查：各 SDK 的版本号和标签一致（`scripts/versions.mjs` 一起改 Python、Rust SDK 的版本）。
 

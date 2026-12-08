@@ -180,7 +180,7 @@ jobs:
   # 都排在 release 后面：SDK 的 start() 会去发布页下载同版本的二进制，先有二进制再发包。
   # 已经发过的版本跳过（重跑这个 workflow 不会失败）。
 
-  # PyPI 的 trusted publishing，不用密钥。两个项目的 publisher 不能配成一样的，所以各用一个 environment：
+  # PyPI 的 trusted publishing，不用密钥。两个项目的 publisher 不能配成一样的，所以各用一个 environment（都只允许 v* 标签用）：
   #   open-agent-artifacts        → kadaliao/open-agent-artifacts、release.yml、环境 pypi
   #   open-agent-artifacts-server → kadaliao/open-agent-artifacts、release.yml、环境 pypi-server
   pypi:
@@ -226,10 +226,12 @@ jobs:
       actions: read
       id-token: write
 
-  # crates.io 的 trusted publishing：用 OIDC 换一个临时 token（job 结束时作废），不用存密钥
+  # crates.io 的 trusted publishing：用 OIDC 换一个临时 token（job 结束时作废），不用存密钥。
+  # publisher 绑了环境 release（只允许 v* 标签用），和 npm 一样。
   crates:
     needs: release
     runs-on: ubuntu-24.04
+    environment: release
     permissions:
       contents: read
       id-token: write
