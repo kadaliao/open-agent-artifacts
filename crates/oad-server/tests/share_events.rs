@@ -375,8 +375,8 @@ async fn events_only_for_what_visitors_can_read() {
     // 新版本：版本号
     publish(&s, &c, &f.dash, 1, "<!DOCTYPE html>v2").await;
     let got = wait(&es, 6).await;
-    // 等一会儿，看看还有没有别的（上面那些要是漏了，早就到了；库的摘要两次之间隔 250 毫秒）
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // 等一会儿，看看还有没有别的（上面那些要是漏了，早就到了；库的摘要两次之间隔 1 秒）
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     put_state(&s, &c, &f.dash, "end", json!(1)).await;
     let got2 = wait(&es, 7).await;
     assert_eq!(got2[..6], got[..6]);

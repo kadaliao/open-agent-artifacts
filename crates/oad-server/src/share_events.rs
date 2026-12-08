@@ -49,7 +49,7 @@ const RETRY: Duration = Duration::from_secs(5);
 /// 待办里的键、行最多记多少；再多就让页面全部重读（`resync`）。
 const PENDING_MAX: usize = 1000;
 /// 同一个分享里同一个库的摘要两次算之间至少隔多久：一阵连着改只算几次。
-const DIGEST_GAP: Duration = Duration::from_millis(250);
+const DIGEST_GAP: Duration = Duration::from_secs(1);
 /// 算过的摘要多久不用就扔掉。
 const DIGEST_KEEP: Duration = Duration::from_secs(600);
 /// 连满了让客户端过多久再来（秒）。
