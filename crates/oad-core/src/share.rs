@@ -3,6 +3,27 @@ use crate::audit::Entry;
 use crate::model::*;
 use crate::{Core, Error, Result};
 use serde_json::json;
+use std::collections::BTreeSet;
+
+/// 公开链接里一个作品的实时事件能说什么（oad-server 的 `share_events`）。每一样访客本来就能从公开接口读到：
+/// 共享状态（作品声明了 state，`/s/{token}/_/state` 能读全部的键）、`read: all` 的集合（`/_/db/…`）、
+/// 声明了又在分享范围里的库（`/_/databases/…`）、作品的最新版本（作品页上就写着）。
+#[derive(Clone, Debug)]
+pub struct LiveScope {
+    pub share: Share,
+    pub root: Page,
+    pub artifact: Page,
+    /// 声明了 state
+    pub state: bool,
+    /// `read: all` 的集合
+    pub collections: BTreeSet<String>,
+    /// 声明了（`databases.ids`）、又在这个分享范围里的库
+    pub databases: BTreeSet<String>,
+    /// 作品现在的版本
+    pub version: i64,
+    /// 类型作品（页面自己用 content 读新版本）
+    pub typed: bool,
+}
 
 impl Core {
     /// 分享链接：`{public_url}/s/{token}`。
@@ -50,6 +71,7 @@ impl Core {
             .as_ref()
             .is_none_or(|b| b.include_children != include_children || b.indexable != indexable);
         if changed {
+            self.shares_changed();
             let action = if before.is_some() {
                 "share.updated"
             } else {
@@ -74,6 +96,7 @@ impl Core {
         if !self.storage.revoke_share(page_id).await? {
             return Err(Error::NotFound("这个页面没有分享".into()));
         }
+        self.shares_changed();
         self.audit(
             Entry::new(&page.workspace_id, "share.revoked")
                 .by(who)
@@ -231,6 +254,74 @@ impl Core {
             }
         }
         Ok(out)
+    }
+
+    /// 公开链接里这个作品的实时事件现在能说什么（见 [`LiveScope`]）。分享撤了、根页面没了、作品不在分享范围里了、
+    /// 不是作品了都是 None：事件流该结束了。`page` 和别的公开接口的 `?page=` 一样（带子页面的分享里的作品）。
+    pub async fn live_scope(&self, token: &str, page: Option<&str>) -> Result<Option<LiveScope>> {
+        let (share, root, artifact) = match self.open_share(token, page).await {
+            Ok(x) => x,
+            Err(Error::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if artifact.kind != crate::artifacts::KIND {
+            return Ok(None);
+        }
+        let Some(row) = self.artifact_row(&artifact).await? else {
+            return Ok(None);
+        };
+        let caps = &row.capabilities;
+        let declared = |n: &str| crate::artifacts::declared(caps, n);
+        let collections = if declared("db") {
+            caps.get("db")
+                .and_then(|d| d.get("collections"))
+                .and_then(serde_json::Value::as_object)
+                .map(|m| {
+                    m.keys()
+                        .filter(|c| {
+                            crate::artifact_db::collection_rules(caps, c)
+                                .is_some_and(|r| r.read == crate::artifact_db::Rule::All)
+                        })
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
+        let databases = if declared("databases") {
+            self.shared_databases(&share, &root, caps)
+                .await?
+                .into_iter()
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        Ok(Some(LiveScope {
+            state: declared("state"),
+            collections,
+            databases,
+            version: row.live_version,
+            typed: row.type_id.is_some(),
+            share,
+            root,
+            artifact,
+        }))
+    }
+
+    /// 公开分享里一个库访客看得到的样子的摘要（[`Core::db_public_digest`]：表结构、视图、全部行看得到的列）。
+    /// 库不在这个分享范围里了是 None。
+    pub async fn share_db_digest(
+        &self,
+        share: &Share,
+        root: &Page,
+        db_id: &str,
+    ) -> Result<Option<String>> {
+        let Some((page, meta)) = self.shared_db(share, root, db_id).await? else {
+            return Ok(None);
+        };
+        let hide = self.share_hidden_dbs(share, root, db_id).await?;
+        self.db_public_digest(&page, &meta, &hide).await.map(Some)
     }
 
     /// 公开分享里作品读库的表结构（[`Core::share_database`] 的三条都满足才给）。

@@ -29,10 +29,11 @@ is one of `unavailable`, `not_granted`, `read_only`, `conflict`, `not_found`, `t
 
 Declare as `{"state": {}, "user": {}}` (or `["state", "user"]`). Settings (write rules for `state`, `db`, `databases`)
 need the object form (see their sections). Visitors of a public link only get `user` (an anonymous visitor), read-only `state`,
-read-only `db` (only the collections with `read: "all"`), `downloads`, and read-only `databases` (only declared databases
-that are part of the same share); they don't get `content`: a page that should show its
-content on a public link reads the files of the current version with `fetch('content/…')` (a relative path) when
-`use('content')` is `null`.
+read-only `db` (only the collections with `read: "all"`), `downloads`, read-only `databases` (only declared databases
+that are part of the same share), and read-only `content` (`read()` gives the latest version, `list()` is empty, no `save`).
+Pages on a public link stay live: `state` / `db` / `databases` subscriptions and `content.onVersion` fire while the visitor
+has the page open (`by` is always null there). On older servers `use('content')` is `null` on public links: fall back to
+`fetch('content/…')` (a relative path), which reads the version the page was opened at.
 
 ## user
 
@@ -312,7 +313,8 @@ page**, for boards, reports, entry forms. The declaration lists the databases th
   its subpages that holds both the artifact and the database; sharing only the artifact doesn't publish the database), and
   gives `null` for the rest; `add` / `update` throw `read_only`. Person, created-by and last-edited-by properties (and
   formulas and rollups using them) have no values there and can't be filtered or sorted by; relations to databases outside
-  the share have no values; `url` is the row's public page; `updated_at` is 0; `subscribe` never fires.
+  the share have no values; `url` is the row's public page; `updated_at` is 0. `subscribe` fires when what visitors can
+  see changes (not for edits to the hidden properties); `seq` there is a counter of its own.
 - When declaring, the server checks that **the declarer** (you) can read them (write too with `write: true`) and that
   they are in the artifact's workspace, otherwise `invalid_capabilities`. Pages can copy what they read into `state` for
   others to see, so list only the databases you need.
@@ -445,7 +447,8 @@ as a new version. A free artifact can declare `{ "content": {} }` too, to let it
   with `e.current` = the latest version number: `read()` again, merge, save again. When the type has a schema, a main
   content file that doesn't match throws `invalid`.
 - `editable`: whether the viewer may save (can edit the artifact and is viewing its latest version). Read-only members
-  get `not_granted` from `save`; public links have no `content`.
+  get `not_granted` from `save`; on a public link `content` is read-only (`read()` reads the latest version, `list()` is
+  empty) and `onVersion` still fires.
 - `onVersion(cb)`: called for every new version (saved by someone else, published by an agent, or saved by this page),
   `by` is who published it. `read()` again when it fires.
 - You (the agent) change the content with `publish_artifact` / `edit_artifact` and `base_version`; open pages get `onVersion`.

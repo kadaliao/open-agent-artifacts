@@ -237,7 +237,7 @@ async function start() {
     fatal(e, appEl)
     return
   }
-  // 公开链接没有 content 能力：用只读的替身，直接读内容文件
+  // 公开链接里 content 是只读的（有了新版本照样 onVersion）；拿不到时（旧的服务器、不在应用里）用只读的替身，直接读内容文件
   const content = caps.content ?? fileContent(info?.artifact?.version ?? 0)
   const parse = (text) => {
     rawText = text

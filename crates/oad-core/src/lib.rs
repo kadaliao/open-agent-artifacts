@@ -270,6 +270,8 @@ pub struct Core {
     /// 测试钩子（平时不挂），见 [`testhook`]。后台任务（彻底删除后删文件存储里的内容）也用，所以是 Arc。
     #[doc(hidden)]
     pub pauses: Arc<testhook::Pauses>,
+    /// 公开分享建了、改了设置、撤掉了就加一（公开链接的实时事件流据此重新检查，见 [`Core::share_watch`]）。
+    share_changes: tokio::sync::watch::Sender<u64>,
 }
 
 /// 页面属性的修改。`Option<Option<_>>`：外层 None = 不改，Some(None) = 清空。
@@ -412,6 +414,7 @@ impl Core {
             oidc: Default::default(),
             tree_locks: Default::default(),
             pauses: Default::default(),
+            share_changes: tokio::sync::watch::channel(0).0,
         });
         notes.attach(&core);
         // 从 M5 之前的版本升级：补记库格子的引用、回填文件的归属（只做一次）。做完再接请求，
@@ -1000,6 +1003,15 @@ impl Core {
     }
 
     /// 等关机信号（已经在关机就马上返回）。
+    /// 订阅“公开分享变了”（建、改设置、撤掉）：值是变了几次，只用来叫醒。
+    pub fn share_watch(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.share_changes.subscribe()
+    }
+
+    pub(crate) fn shares_changed(&self) {
+        self.share_changes.send_modify(|n| *n += 1);
+    }
+
     pub fn on_shutdown(&self) -> impl Future<Output = ()> + Send + use<> {
         let mut rx = self.shutdown.subscribe();
         async move {

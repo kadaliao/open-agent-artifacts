@@ -95,10 +95,10 @@ describe('content', () => {
     expect(toWire(await a.contentSave!([{ path: 'content/b.json', content: '1' }], { base: 7 }).catch((x) => x)).code).toBe('invalid')
   })
 
-  it('公开链接的适配器没有 content 的方法（服务器的分享页不给访客 content）', () => {
+  it('公开链接的适配器：content 只能读（读最新版、不列文件，见 share-events.test.ts），没有 save', () => {
     const s = createShareAdapter({ shareToken: 't' })
-    expect(s.contentRead).toBeUndefined()
-    expect(s.contentList).toBeUndefined()
+    expect(typeof s.contentRead).toBe('function')
+    expect(typeof s.contentList).toBe('function')
     expect(s.contentSave).toBeUndefined()
   })
 

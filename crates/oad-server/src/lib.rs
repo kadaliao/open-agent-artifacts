@@ -21,6 +21,7 @@ pub mod openapi;
 mod room;
 mod sample;
 mod share;
+mod share_events;
 mod suggestions;
 mod sync;
 pub mod tenant;
@@ -56,7 +57,13 @@ pub struct ServerConfig {
     pub login_ip_max_failures: u32,
     pub login_window: Duration,
     /// 每个调用者每分钟最多多少次接口请求，0 不限（默认；命令行程序按 `OAA_RATE_LIMIT`，默认 1200）。
+    /// 公开链接（`/s/…`）的页面和接口也按它算（访客按 IP）；公开链接里的图片、文件另算一个桶，额度是它的
+    /// [`FILES_RATE_FACTOR`] 倍。
     pub rate_limit: u32,
+    /// 公开链接的实时事件流（`/s/{token}/_/events`）每个 IP（IPv6 按 /64）同时最多几条，默认 20。
+    pub public_streams_per_ip: usize,
+    /// 公开链接的实时事件流整个服务器同时最多几条，默认 1000。
+    pub public_streams_max: usize,
     /// 文件签名地址（`?exp=&sig=`）的有效期，秒（`OAA_SIGNED_URL_TTL`，默认 86400）。
     pub signed_url_ttl: u64,
     /// 作品内容的单独域名（`OAA_CONTENT_URL`，如 `https://usercontent.example.com`）。配了以后这个域名只出 `/c/…` 和
@@ -84,6 +91,8 @@ impl Default for ServerConfig {
             login_ip_max_failures: 50,
             login_window: Duration::from_secs(15 * 60),
             rate_limit: 0,
+            public_streams_per_ip: share_events::PER_IP,
+            public_streams_max: share_events::MAX,
             signed_url_ttl: 86400,
             content_url: None,
             content_csp_sources: content::DEFAULT_CDN.iter().map(|s| s.to_string()).collect(),
@@ -101,9 +110,17 @@ pub struct AppState {
     /// 只按 IP 的登录失败计数（不管邮箱）
     login_ip_limit: Arc<limit::LoginLimiter>,
     rate: Arc<limit::RateLimiter>,
+    /// 公开链接里的图片、文件的限流（额度是 `rate` 的 [`FILES_RATE_FACTOR`] 倍）
+    rate_files: Arc<limit::RateLimiter>,
     /// 作品的 room（内存里，见 [`room`]）
     rooms: Arc<room::Rooms>,
+    /// 公开链接的实时事件流，见 [`share_events`]
+    live: Arc<share_events::Streams>,
 }
+
+/// 公开链接里的图片、文件（`/s/{token}/_/files/…`、`/_/media/…`）的限流额度是 `rate_limit` 的几倍：
+/// 一个公开页面常常有上百张图（浏览器缓存一年，不重复取），和页面、接口挤一个桶，看几页图多的页面就会把接口挤掉。
+pub const FILES_RATE_FACTOR: u32 = 4;
 
 impl AppState {
     /// 顺带设好内置的作品类型（见 [`types::load_builtin`]）。
@@ -111,6 +128,13 @@ impl AppState {
         let s = AppState {
             core,
             rate: Arc::new(limit::RateLimiter::new(config.rate_limit)),
+            rate_files: Arc::new(limit::RateLimiter::new(
+                config.rate_limit.saturating_mul(FILES_RATE_FACTOR),
+            )),
+            live: Arc::new(share_events::Streams::new(
+                config.public_streams_per_ip,
+                config.public_streams_max,
+            )),
             login_limit: Arc::new(limit::LoginLimiter::new(
                 config.login_max_failures,
                 config.login_window,
@@ -251,15 +275,35 @@ pub(crate) async fn rate_limit(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    let rate = s.rate.clone();
+    limited(&s, &rate, req, next).await
+}
+
+/// 公开链接里的图片、文件：和 [`rate_limit`] 一样按人 / IP 算，单独一个桶（额度大些，见 [`FILES_RATE_FACTOR`]）。
+pub(crate) async fn rate_limit_files(
+    axum::extract::State(s): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let rate = s.rate_files.clone();
+    limited(&s, &rate, req, next).await
+}
+
+async fn limited(
+    s: &AppState,
+    rate: &limit::RateLimiter,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
     use axum::http::{HeaderValue, header};
     use axum::response::IntoResponse;
-    if !s.rate.enabled() {
+    if !rate.enabled() {
         return next.run(req).await;
     }
     let (mut parts, body) = req.into_parts();
-    let key = rate_bucket(&s, &mut parts).await;
+    let key = rate_bucket(s, &mut parts).await;
     let req = axum::extract::Request::from_parts(parts, body);
-    let q = s.rate.hit(&key);
+    let q = rate.hit(&key);
     let mut res = if q.ok {
         next.run(req).await
     } else {

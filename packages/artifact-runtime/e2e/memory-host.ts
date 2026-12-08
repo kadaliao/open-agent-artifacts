@@ -105,7 +105,7 @@ ${o.viewers.map((v) => `<iframe id="${v.id}" sandbox="allow-scripts"></iframe>`)
         stateEvent({ page_id: 'art1', key, rev: (cur ? cur.rev : 0) + 1, deleted: true, by: me })
       },
     }
-    if (v.readonly) return a // 公开链接：和 createShareAdapter 一样没有 content
+    if (v.readonly) return a // 只读：不给 content，测页面退回用相对路径读内容的那条路（0.6 以前的公开链接是这样）
     a.contentRead = async (path, version) => {
       const files = server.versions[version]
       if (!files) throw E('not_found', 'no version ' + version, { status: 404 })

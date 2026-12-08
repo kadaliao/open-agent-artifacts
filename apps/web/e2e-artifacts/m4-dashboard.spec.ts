@@ -8,6 +8,8 @@
 // 6. 公开链接：库来源的部件显示“登录后才能看”，直接写的数和公开可读的作品数据照常显示。
 // 7. 公开链接带子页面、库也在分享里：销售线索的部件照常算出来（只读），不在分享里的客户反馈还是“登录后才能看”；能导出；
 //    页面只发查询，不写东西。
+// 8. 公开链接实时更新（0.6）：访客开着页面，管理员改了库里的一行、往作品数据里加了一行、发了新版本，访客的看板
+//    几秒内跟上，不用刷新（页面没有重新加载）；事件流里没有值、没有是谁。
 import { expect, request as pwRequest, test, type APIRequestContext, type Browser, type BrowserContext, type BrowserContextOptions, type FrameLocator, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -57,6 +59,8 @@ let feedbackId = ''
 let leadRowIds: string[] = []
 let adminCtx: BrowserContext
 let memberCtx: BrowserContext
+let sharedUrl = ''
+
 let apage: Page
 let mpage: Page
 
@@ -393,6 +397,7 @@ test.describe.serial('M4 数据看板验收', () => {
     }
     const share = await (await admin.post(`/api/v1/pages/${area.id}/share`, { data: { include_children: true } })).json()
     expect(share.url, JSON.stringify(share)).toBeTruthy()
+    sharedUrl = share.url
     const anon = await newContext(browser, '4-公开链接访客（库也分享了）')
     const page = await anon.newPage()
     const writes: string[] = []
@@ -427,6 +432,107 @@ test.describe.serial('M4 数据看板验收', () => {
     expect(text).toContain(`NPS,NPS,,42`)
     await fullShot(page, f, '#oaa-frame', 'dashboard-public-shared-db.png')
     expect(writes).toEqual([])
+    await stopRecordings()
+    await anon.close()
+  })
+
+  test('8. 公开链接实时更新：改库、加作品数据、发新版本，访客的看板跟上，不用刷新', async ({ browser }) => {
+    expect(sharedUrl).toBeTruthy()
+    const anon = await newContext(browser, '5-公开链接访客（实时）')
+    const page = await anon.newPage()
+    // 记下事件流的原文：宿主页（同源）的 fetch 包一层，把 /_/events 的响应分一份出来
+    await page.addInitScript(() => {
+      const w = window as unknown as { __sse: string[] }
+      w.__sse = []
+      const orig = window.fetch
+      window.fetch = async (input, init) => {
+        const r = await orig(input, init)
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        if (!/\/_\/events/.test(url) || !r.body) return r
+        const [a, b] = r.body.tee()
+        void (async () => {
+          const rd = b.getReader()
+          const dec = new TextDecoder()
+          for (;;) {
+            const { value, done } = await rd.read()
+            if (done) break
+            w.__sse.push(dec.decode(value, { stream: true }))
+          }
+        })()
+        return new Response(a, { status: r.status, statusText: r.statusText, headers: r.headers })
+      }
+    })
+    const events = async () =>
+      ((await page.evaluate(() => (window as unknown as { __sse: string[] }).__sse.join(''))) as string)
+        .split(/\n\n/)
+        .map((b) => [/^event: ?(.*)$/m.exec(b)?.[1], /^data: ?(.*)$/m.exec(b)?.[1]])
+        .filter(([e]) => e)
+        .map(([e, d]) => `${e} ${d}`)
+    await page.goto(`${sharedUrl}/${id}`)
+    const f = page.frameLocator('#oaa-frame')
+    await expect(f.locator('html[data-dash="ready"]')).toBeAttached({ timeout: 20_000 })
+    // 页面里做个记号：要是重新加载了，记号就没了
+    const iframe = (await (await page.locator('#oaa-frame').elementHandle())!.contentFrame())!
+    await iframe.evaluate(() => ((window as unknown as { __mark: number }).__mark = 1))
+    const marked = () => iframe.evaluate(() => (window as unknown as { __mark?: number }).__mark ?? 0)
+
+    // 1) 库里改一行：一条还是线索的单子成交了
+    const a = frame(apage)
+    const before = await card(f, 'won-7d').locator('.kpi-value').getAttribute('title')
+    // 第 3 步已经把第一条线索改成成交了：用第二条
+    const i = leads.findIndex((r, k) => r['阶段'] === '线索' && k !== leads.findIndex((x) => x['阶段'] === '线索'))
+    expect(i).toBeGreaterThan(-1)
+    const t0 = Date.now()
+    const r = await mcp.call('db_update', { rows: [{ row_id: leadRowIds[i], set: { 阶段: '成交', 签约日期: day(0) } }] })
+    expect(r.isError, r.text).toBeFalsy()
+    await expect(card(f, 'won-7d').locator('.kpi-value')).not.toHaveAttribute('title', before!, { timeout: 10_000 })
+    // 和管理员在网页上看到的一样
+    await expect(card(f, 'won-7d').locator('.kpi-value')).toHaveAttribute('title', (await card(a, 'won-7d').locator('.kpi-value').getAttribute('title'))!, { timeout: 10_000 })
+    console.log(`公开链接：库改了一行 → 访客的看板跟上：${Date.now() - t0} ms`)
+
+    // 2) 作品数据（calls 是 read: all）：加一行，外呼图的点跟着变
+    const calls: Row[] = fx.collections.calls.rows
+    const lastWeek = Math.max(...calls.map((r) => r.week as number))
+    const tipOf = async () => {
+      const hitX = card(f, 'calls').locator('rect.hit-x')
+      await hitX.scrollIntoViewIfNeeded()
+      const b = await hitX.boundingBox()
+      if (!b) return ''
+      await page.mouse.move(b.x + b.width - 2, b.y + b.height / 2)
+      return (await f.locator('.tip').textContent()) ?? ''
+    }
+    let was = 0
+    await expect.poll(async () => (was = Number(/王芳\s*(\d+)/.exec(await tipOf())?.[1] ?? 0)), { timeout: 10_000 }).toBeGreaterThan(0)
+    const t1 = Date.now()
+    const ins = await mcp.call('artifact_db', { artifact_id: id, action: 'insert', collection: 'calls', data: { week: day(lastWeek), rep: '王芳', calls: 11, connected: 3 } })
+    expect(ins.isError, ins.text).toBeFalsy()
+    await expect.poll(tipOf, { timeout: 10_000, intervals: [100] }).toMatch(new RegExp(`王芳\\s*${was + 11}\\b`))
+    console.log(`公开链接：作品数据加了一行 → 访客的看板跟上：${Date.now() - t1} ms`)
+    await page.mouse.move(5, 5)
+
+    // 3) 发新版本（改标题）：访客的看板换成新的内容，标题栏不提示刷新（类型作品自己读新版本）
+    const art = await (await admin.get(`/api/v1/artifacts/${id}`)).json()
+    const content = await readContent()
+    content.title = '销售周报（实时）'
+    const t2 = Date.now()
+    const pub = await admin.post(`/api/v1/artifacts/${id}/versions`, {
+      data: { base_version: art.live_version, files: [{ path: 'content/dashboard.json', content: JSON.stringify(content, null, 2) }] },
+    })
+    expect(pub.ok(), await pub.text()).toBeTruthy()
+    await expect(f.locator('#title')).toHaveText('销售周报（实时）', { timeout: 10_000 })
+    console.log(`公开链接：发了新版本 → 访客的看板换成新内容：${Date.now() - t2} ms`)
+    await expect(page.locator('#oaa-new')).toBeHidden()
+    expect(await marked()).toBe(1)
+    await expect(f.locator('.grip, .rs, [contenteditable]')).toHaveCount(0)
+
+    // 事件里只有键、行、库、版本号：没有值、没有人
+    const got = await events()
+    console.log(`事件流：\n${got.join('\n')}`)
+    const names = new Set(got.map((e) => e.split(' ')[0]))
+    expect([...names].every((n) => ['version', 'db', 'database', 'state', 'resync'].includes(n)), got.join('\n')).toBeTruthy()
+    expect(names.has('database') && names.has('db') && names.has('version'), got.join('\n')).toBeTruthy()
+    for (const e of got) expect(e).not.toMatch(/王芳|成交|name|email|"by"|"row"|"value"/)
+    await fullShot(page, f, '#oaa-frame', 'dashboard-public-live.png')
     await stopRecordings()
     await anon.close()
   })

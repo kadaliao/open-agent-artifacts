@@ -266,7 +266,55 @@ describe('liveDoc', () => {
   })
 })
 
-describe('fileContent（公开链接没有 content 能力时的替身）', () => {
+describe('公开链接：宿主给只读的 content（页面打开着，作品发了新版本）', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('白板、表格用 caps.content ?? fileContent(…)：有了只读的 content，新版本来了 liveDoc 重读、发 remote，不存', async () => {
+    const f = fakeServer({ title: 'B', elements: [{ id: 'a', x: 0 }] }, { editable: false })
+    const caps = { content: f.cap }
+    const content = caps.content ?? fileContent(1)
+    const doc = await liveDoc(content, { path: 'content/board.json', debounce: 50 })
+    expect(doc.status).toBe('readonly')
+    const seen = []
+    doc.onChange((d, cause) => seen.push([cause, d.elements.map((e) => e.x)]))
+    // 本地改了也不存（访客改不了，页面本来也不让改）
+    doc.update((d) => void (d.title = '本地'))
+    await settle(100)
+    expect(f.server.saves).toBe(0)
+    // owner 发了新版本：onVersion → 重读 → 用新版本（只读的人本地的改动不合）
+    f.other((d) => (d.elements[0].x = 5))
+    await settle(0)
+    expect(doc.version).toBe(2)
+    expect(doc.data.elements[0].x).toBe(5)
+    expect(doc.data.title).toBe('B')
+    expect(seen.at(-1)).toEqual(['remote', [5]])
+    expect(doc.status).toBe('readonly')
+    expect(f.server.saves).toBe(0)
+  })
+
+  it('同一个版本推两次只重读一次；旧的版本号不重读', async () => {
+    const f = fakeServer({ n: 1 }, { editable: false })
+    let reads = 0
+    const read = f.cap.read
+    f.cap.read = async () => {
+      reads++
+      return read()
+    }
+    const cbs = []
+    f.cap.onVersion = (cb) => (cbs.push(cb), () => {})
+    const doc = await liveDoc(f.cap, { path: 'p' })
+    expect(reads).toBe(1)
+    f.server.text = JSON.stringify({ n: 2 })
+    f.server.version = 2
+    for (const v of [2, 2, 1]) cbs.forEach((cb) => cb({ version: v, by: null }))
+    await settle(0)
+    expect(reads).toBe(2)
+    expect(doc.data.n).toBe(2)
+  })
+})
+
+describe('fileContent（宿主给不了 content 时的替身：旧的服务器、不在应用里打开）', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('用相对路径读内容文件，交给 liveDoc 是只读文档：改了不存', async () => {
@@ -285,7 +333,13 @@ describe('fileContent（公开链接没有 content 能力时的替身）', () =>
     expect(doc.version).toBe(7)
     expect(doc.data.title).toBe('B')
     await expect(content.save([{ path: 'content/board.json', content: '{}' }])).rejects.toMatchObject({ code: 'read_only' })
-    expect(typeof content.onVersion(() => {})).toBe('function')
+    // 它不知道有没有新版本（内容地址绑着打开时的那一版）：onVersion 只给一个取消函数，从来不调
+    const cb = vi.fn()
+    const off = content.onVersion(cb)
+    expect(typeof off).toBe('function')
+    off()
+    expect(cb).not.toHaveBeenCalled()
+    expect(urls).toEqual(['content/board.json'])
   })
 
   it('路径前面的 / 去掉（还是相对作品地址）；读不到给 not_found', async () => {

@@ -26,7 +26,7 @@
 | `OAA_ALLOWED_HOSTS` | `--allowed-hosts` | 无 | 额外允许的 Host，逗号分隔；`*` 表示不检查。见下面的“请求来源” |
 | `OAA_ALLOWED_ORIGINS` | `--allowed-origins` | 无 | 允许跨源的 Origin（嵌入到别的域名时），逗号分隔，如 `https://app.example.com`。同一个列表（加上 `OAA_PUBLIC_URL` 的 origin）管三件事：写请求和 WebSocket 的 Origin 检查、`/api/v1` 的 CORS（别的域名的页面直连接口、事件流）、嵌入的 iframe 认不认宿主发来的 `oad:token`。见下面的“请求来源” |
 | `OAA_SIGNED_URL_TTL` | | `86400` | 文件签名地址（`?exp=&sig=`，`format=html` 里的图片、`POST /files/sign`）的有效期，秒。往后凑整到一个刻度（有效期的 1/24，最多一小时）。见下面的提示 |
-| `OAA_RATE_LIMIT` | | `1200` | 每个 token / 会话（没有就按 IP；不登录取签名地址的按签名算）每分钟最多多少个请求；`0` 不限 |
+| `OAA_RATE_LIMIT` | | `1200` | 每个 token / 会话（没有就按 IP；不登录取签名地址的按签名算）每分钟最多多少个请求；`0` 不限。公开链接（`/s/…`）也算在内；公开链接里的图片、文件另算一个桶，额度是 4 倍；实时更新的事件流只在连上时算一次。公开链接的实时更新另外限制每个 IP 同时 20 条、整个服务器 1000 条（见[公开链接](artifacts.md#实时更新)） |
 | `OAA_TRUSTED_PROXIES` | | 无 | 信得过的反向代理，逗号分隔的 IP 或 CIDR（如 `127.0.0.1,10.0.0.0/8,::1`）。连进来的是它们时，按 `X-Forwarded-For` 从右往左跳过它们，取第一个不是代理的地址，当作请求方的 IP（审计日志、登录失败限流、没登录时的请求限流都用它）。不配就谁都不信，只用连接的对端地址——这时客户端自己带的 `X-Forwarded-For` 一律不看，免得被伪造。`X-Forwarded-Host`、`X-Forwarded-Proto`（拼导出、登录回调里的对外地址，比对 Origin）也只在连进来的是它们时才看；不是的话服务器当作没有这两个头。配了 `OAA_PUBLIC_URL` 时对外地址只用它 |
 | `OAA_MAX_UPLOAD_MB` | | `100` | 上传文件的大小上限（MB） |
 | `OAA_TZ` | | 系统时区 | 服务器时区，IANA 名字，如 `Asia/Shanghai`。数据库里的“今天”、相对日期、时间的显示按它算；认不出时用系统的 |

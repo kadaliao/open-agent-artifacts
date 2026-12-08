@@ -168,9 +168,11 @@ export function merge3(base, mine, theirs) {
 // ---------- 内容文件的协同编辑 ----------
 
 /**
- * 没有 content 能力时（公开链接的访客拿不到它）的替身：和 content 能力同样的形状，只读。
+ * 宿主给不了 content 能力时（0.6 以前的服务器上的公开链接、不在应用里打开）的替身：和 content 能力同样的形状，只读。
  * 内容文件和类型的页面在同一个作品地址下，用相对路径直接取（docs/m3-contract.md：页面退回用相对路径 fetch 内容文件）。
  * 交给 liveDoc 就得到一份只读文档（status 是 'readonly'，改了也不存）。version 给宿主说的版本号（info.artifact.version）。
+ * 内容地址绑着打开时的那一版，它不知道有没有新版本：onVersion 从来不调。0.6 起公开链接有只读的 content 能力
+ * （宿主经 `/s/{token}/_/content/…` 读最新版，发了新版本 onVersion 会来），页面用 `caps.content ?? fileContent(…)` 就都对。
  */
 export function fileContent(version = 0) {
   return {
