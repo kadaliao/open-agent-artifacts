@@ -1,9 +1,9 @@
-# 推到 main / next 和提 PR 时：服务器、网页和 JS 包、各语言 SDK 的测试，加上 SDK 对着真服务器跑的统一场景（docs/sdk-contract.md §14）。
+# 推到 main 和提 PR 时：服务器、网页和 JS 包、各语言 SDK 的测试，加上 SDK 对着真服务器跑的统一场景（docs/sdk-contract.md §14）。
 name: ci
 
 on:
   push:
-    branches: [main, next]
+    branches: [main]
   pull_request:
 
 permissions:
