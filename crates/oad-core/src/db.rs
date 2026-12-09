@@ -9,7 +9,7 @@ use crate::{Core, Error, PageDoc, Result};
 use oad_db::schema::{PropType, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// 短随机串（属性 key、视图 id）。
 pub fn short_id(n: usize) -> String {
@@ -1008,6 +1008,258 @@ impl Core {
         Ok((cols.iter().map(|p| p.name.clone()).collect(), rows, r.total))
     }
 
+    /// 公开页面画库的一个视图（表格、看板、日历、画廊、列表）要的东西；不查权限。`hide` 同 [`Core::db_public_table`]。
+    /// 表格、画廊、列表按 offset / limit 分段；看板每列先给 `per_group` 张卡片；日历给 `month`（YYYY-MM，
+    /// 不给或不对时：这个月有条目就是这个月，没有就是离现在最近的有条目的月）那张月历上的行。
+    pub async fn db_public_view(
+        &self,
+        db_id: &str,
+        q: &PublicViewQuery<'_>,
+        lang: crate::i18n::Lang,
+        hide: &BTreeSet<String>,
+    ) -> Result<PublicView> {
+        let page = self
+            .storage
+            .page(db_id)
+            .await?
+            .filter(|p| p.kind == "database" && p.deleted_at.is_none())
+            .ok_or_else(|| Error::NotFound(format!("数据库 {db_id} 不存在")))?;
+        let meta = self
+            .storage
+            .database(db_id)
+            .await?
+            .ok_or_else(|| Error::NotFound(format!("数据库 {db_id} 不存在")))?;
+        let tabs: Vec<PublicTab> = meta
+            .views
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| {
+                        let id = v["id"].as_str()?.to_string();
+                        let kind = view_kind(v);
+                        let name = v["name"].as_str().unwrap_or("").trim().to_string();
+                        Some(PublicTab { id, name, kind })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(tab) = q
+            .view
+            .and_then(|v| tabs.iter().find(|t| t.id == v))
+            .or_else(|| tabs.first())
+            .cloned()
+        else {
+            return Err(Error::NotFound(format!("数据库 {db_id} 没有视图")));
+        };
+        let vj = find_view(&meta.views, &tab.id)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let strs = |k: &str| -> Vec<String> {
+            vj[k]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let (hidden, order) = (strs("hidden"), strs("order"));
+        let mask = crate::access::RelMask::new(&eng::parse_schema(&meta.schema)?, hide.clone());
+        let c = self.engine_masked(&page, &meta, &mask.dbs).await?;
+        let props = &c.eng.schema().props;
+        // 列：标题在最前，别的按视图里的顺序（没排过的按表结构），去掉隐藏的和按钮
+        let mut rest: Vec<(usize, &oad_db::schema::Prop)> = props
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind != PropType::Title && p.kind != PropType::Button)
+            .collect();
+        rest.sort_by_key(|(i, p)| {
+            order
+                .iter()
+                .position(|k| *k == p.key)
+                .unwrap_or(1_000_000 + i)
+        });
+        let cols: Vec<&oad_db::schema::Prop> = props
+            .iter()
+            .filter(|p| p.kind == PropType::Title)
+            .take(1)
+            .chain(
+                rest.into_iter()
+                    .map(|(_, p)| p)
+                    .filter(|p| !hidden.contains(&p.key)),
+            )
+            .collect();
+        let masked = |k: &str| mask.props.contains(k);
+        // 看板没设分组时和应用里新建看板一样：状态 > 单选 > 人
+        let group_by = (tab.kind == "board")
+            .then(|| {
+                vj["group_by"]
+                    .as_str()
+                    .filter(|k| props.iter().any(|p| p.key == *k))
+                    .map(str::to_string)
+                    .or_else(|| {
+                        [PropType::Status, PropType::Select, PropType::Person]
+                            .iter()
+                            .find_map(|t| props.iter().find(|p| p.kind == *t))
+                            .map(|p| p.key.clone())
+                    })
+            })
+            .flatten()
+            .filter(|k| !masked(k));
+        let paged = matches!(tab.kind.as_str(), "table" | "gallery" | "list");
+        let req = QueryReq {
+            view_id: Some(tab.id.clone()),
+            group_by: group_by.clone(),
+            limit: Some(if paged { q.limit } else { MAX_QUERY_ROWS }),
+            offset: Some(if paged { q.offset } else { 0 }),
+            ..Default::default()
+        };
+        let mut view = build_view(&meta.views, &req)?;
+        if tab.kind != "board" {
+            // 表格的分组公开页面不画，别多算
+            view.group_by = None;
+            view.sub_group_by = None;
+        } else {
+            view.sub_group_by = None;
+        }
+        let r = c.eng.query(&view).map_err(|e| Error::BadRequest(e.msg))?;
+        let mut out = PublicView {
+            tabs: tabs.clone(),
+            view: tab.id.clone(),
+            kind: tab.kind.clone(),
+            group_by: group_by.clone(),
+            total: r.total,
+            ..Default::default()
+        };
+        // 要画的行
+        let mut ids: Vec<String> = Vec::new();
+        let mut dates: HashMap<String, (String, String)> = HashMap::new();
+        match tab.kind.as_str() {
+            "board" => {
+                for g in r.groups.as_deref().unwrap_or_default() {
+                    let take: Vec<String> = g.ids.iter().take(q.per_group).cloned().collect();
+                    ids.extend(take.iter().cloned());
+                    out.groups.push(PublicGroup {
+                        // 空值那组的名字（“无状态”）由调用方按语言写
+                        name: if g.key.is_empty() {
+                            String::new()
+                        } else {
+                            g.name.clone()
+                        },
+                        color: g.color.clone(),
+                        count: g.count,
+                        ids: take,
+                    });
+                }
+                if r.groups.is_none() {
+                    // 没有能分组的属性：一列放全部
+                    let take: Vec<String> = r.ids.iter().take(q.per_group).cloned().collect();
+                    ids.extend(take.iter().cloned());
+                    out.groups.push(PublicGroup {
+                        name: String::new(),
+                        color: None,
+                        count: r.total,
+                        ids: take,
+                    });
+                }
+            }
+            "calendar" => {
+                let key = vj["calendar_by"]
+                    .as_str()
+                    .filter(|k| props.iter().any(|p| p.key == *k))
+                    .map(str::to_string)
+                    .or_else(|| {
+                        props
+                            .iter()
+                            .find(|p| p.kind == PropType::Date)
+                            .map(|p| p.key.clone())
+                    })
+                    .filter(|k| !masked(k));
+                if let Some(key) = key {
+                    let tz = self.timezone_for(None);
+                    for id in &r.ids {
+                        if let Some(d) = day_range(&c.eng.value(id, &key), &tz) {
+                            dates.insert(id.clone(), d);
+                        }
+                    }
+                    let today = tz.to_datetime(jiff::Timestamp::now()).date();
+                    let this = format!("{:04}-{:02}", today.year(), today.month());
+                    let month = q
+                        .month
+                        .filter(|m| month_first(m).is_some())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| pick_month(&this, dates.values()));
+                    let grid = month_grid(&month).unwrap_or_default();
+                    if let (Some(lo), Some(hi)) = (grid.first(), grid.last()) {
+                        ids = r
+                            .ids
+                            .iter()
+                            .filter(|id| {
+                                dates.get(*id).is_some_and(|(s, e)| {
+                                    s.as_str() <= hi.as_str() && e.as_str() >= lo.as_str()
+                                })
+                            })
+                            .cloned()
+                            .collect();
+                    }
+                    out.month = Some(month);
+                    out.date_by = Some(key);
+                    out.today = Some(today.to_string());
+                }
+            }
+            _ => ids = r.ids.clone(),
+        }
+        // 画廊的封面：视图选的文件属性里的第一个文件（正文当封面的不画：要读每一行的正文）
+        let cover = (tab.kind == "gallery")
+            .then(|| vj["cover"].as_str())
+            .flatten()
+            .filter(|k| *k != "body" && !masked(k))
+            .and_then(|k| {
+                props
+                    .iter()
+                    .find(|p| p.key == k && p.kind == PropType::Files)
+            })
+            .map(|p| p.key.clone());
+        out.cover = cover.clone();
+        out.cols = cols
+            .iter()
+            .map(|p| PublicCol {
+                key: p.key.clone(),
+                name: p.name.clone(),
+                kind: serde_json::to_value(p.kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+            })
+            .collect();
+        out.rows =
+            ids.iter()
+                .map(|id| PublicRow {
+                    id: id.clone(),
+                    cells: cols
+                        .iter()
+                        .map(|p| {
+                            if masked(&p.key) {
+                                return crate::access::hidden_text(lang);
+                            }
+                            eng::localize_display(
+                                &c.eng.display(&p.key, &c.eng.value(id, &p.key)),
+                                lang,
+                            )
+                        })
+                        .collect(),
+                    date: dates.get(id).cloned(),
+                    cover: cover.as_ref().and_then(|k| {
+                        c.eng.value(id, k).as_array()?.iter().find_map(|f| {
+                            f.as_str().or_else(|| f["url"].as_str()).map(str::to_string)
+                        })
+                    }),
+                })
+                .collect();
+        Ok(out)
+    }
+
     /// 行的属性（名字, 文字），空的不列；不查权限。`hide` 同 [`Core::db_public_table`]。
     pub async fn row_props_public(
         &self,
@@ -1313,6 +1565,182 @@ pub struct QueryReq {
     pub offset: Option<usize>,
 }
 
+/// [`Core::db_public_view`] 的参数。
+#[derive(Debug, Clone, Default)]
+pub struct PublicViewQuery<'a> {
+    /// 哪个视图（没有或不对就是第一个）
+    pub view: Option<&'a str>,
+    /// 表格、画廊、列表从第几行开始、给几行
+    pub offset: usize,
+    pub limit: usize,
+    /// 看板每列先给几张卡片
+    pub per_group: usize,
+    /// 日历画哪个月：YYYY-MM
+    pub month: Option<&'a str>,
+}
+
+/// 公开页面上画库的一个视图要的东西。
+#[derive(Debug, Clone, Default)]
+pub struct PublicView {
+    /// 库的全部视图
+    pub tabs: Vec<PublicTab>,
+    /// 画的是哪个视图
+    pub view: String,
+    /// table | board | calendar | gallery | list
+    pub kind: String,
+    /// 列：标题在最前，别的按视图里的顺序，去掉隐藏的
+    pub cols: Vec<PublicCol>,
+    /// 行，每行的 `cells` 和 `cols` 一一对应
+    pub rows: Vec<PublicRow>,
+    /// 筛选以后一共几行
+    pub total: usize,
+    /// 看板按哪个属性分列
+    pub group_by: Option<String>,
+    /// 看板的列
+    pub groups: Vec<PublicGroup>,
+    /// 日历：按哪个日期属性、画哪个月（YYYY-MM）；没有日期属性时都是 None
+    pub date_by: Option<String>,
+    pub month: Option<String>,
+    /// 日历：今天（服务器时区，YYYY-MM-DD）
+    pub today: Option<String>,
+    /// 画廊：当封面的文件属性（卡片上不再列它）
+    pub cover: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PublicTab {
+    pub id: String,
+    /// 视图的名字（可能是空的）
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PublicCol {
+    pub key: String,
+    pub name: String,
+    /// 属性类型（title、number、date……）
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PublicRow {
+    pub id: String,
+    /// 显示的文字（看不到的关联写成“无权查看”）
+    pub cells: Vec<String>,
+    /// 日历：开始、结束那天（YYYY-MM-DD）
+    pub date: Option<(String, String)>,
+    /// 画廊：封面文件的地址（存的原样，是不是本站的、在不在分享里由调用方查）
+    pub cover: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PublicGroup {
+    /// 分组的名字（空值那组是 ""）
+    pub name: String,
+    pub color: Option<String>,
+    /// 这一列一共几张
+    pub count: usize,
+    /// 先画的这几张
+    pub ids: Vec<String>,
+}
+
+/// 视图的类型，不认识的当表格。
+fn view_kind(v: &Value) -> String {
+    let k = v["type"].as_str().unwrap_or("table");
+    if eng::VIEW_TYPES.contains(&k) {
+        k.to_string()
+    } else {
+        "table".to_string()
+    }
+}
+
+/// 日期值 → (开始那天, 结束那天)，YYYY-MM-DD。存的是 `"2026-12-09"`、`{start, end}` 或毫秒（创建、修改时间）。
+fn day_range(v: &Value, tz: &jiff::tz::TimeZone) -> Option<(String, String)> {
+    let day = |v: &Value| -> Option<String> {
+        match v {
+            Value::String(s) => {
+                let d = s.get(..10)?;
+                jiff::civil::Date::strptime("%Y-%m-%d", d).ok()?;
+                Some(d.to_string())
+            }
+            Value::Number(n) => {
+                let t = jiff::Timestamp::from_millisecond(n.as_f64()? as i64).ok()?;
+                Some(tz.to_datetime(t).date().to_string())
+            }
+            _ => None,
+        }
+    };
+    let (s, e) = match v {
+        Value::Object(o) => (day(o.get("start")?)?, o.get("end").and_then(day)),
+        _ => (day(v)?, None),
+    };
+    let e = e.filter(|e| *e >= s).unwrap_or_else(|| s.clone());
+    Some((s, e))
+}
+
+/// `YYYY-MM` 那个月的一号。
+fn month_first(m: &str) -> Option<jiff::civil::Date> {
+    let (y, mo) = m.split_once('-')?;
+    if y.len() != 4 || mo.len() != 2 {
+        return None;
+    }
+    jiff::civil::Date::new(y.parse().ok()?, mo.parse().ok()?, 1).ok()
+}
+
+/// 月历上的 42 天（周一开头，含前后月的几天），YYYY-MM-DD。
+pub fn month_grid(m: &str) -> Option<Vec<String>> {
+    let first = month_first(m)?;
+    let back = first.weekday().to_monday_zero_offset();
+    let start = first.checked_sub(jiff::Span::new().days(back)).ok()?;
+    (0..42)
+        .map(|i| {
+            start
+                .checked_add(jiff::Span::new().days(i))
+                .ok()
+                .map(|d| d.to_string())
+        })
+        .collect()
+}
+
+/// 隔几个月的那个月：`month_add("2026-12", 1)` = `"2027-01"`。
+pub fn month_add(m: &str, n: i32) -> Option<String> {
+    let d = month_first(m)?
+        .checked_add(jiff::Span::new().months(n))
+        .ok()?;
+    Some(format!("{:04}-{:02}", d.year(), d.month()))
+}
+
+/// 日历默认画哪个月：这个月有条目就是这个月；没有就是离这个月最近的有条目的月（一样近取以后的）；一条都没有还是这个月。
+fn pick_month<'a>(this: &str, dates: impl Iterator<Item = &'a (String, String)>) -> String {
+    let idx = |m: &str| -> Option<i32> {
+        let (y, mo) = m.split_once('-')?;
+        Some(y.parse::<i32>().ok()? * 12 + mo.get(..2)?.parse::<i32>().ok()? - 1)
+    };
+    let Some(now) = idx(this) else {
+        return this.to_string();
+    };
+    // 离得一样近时以后的在前（false < true）
+    let key = |m: i32| ((m - now).abs(), m < now);
+    let mut best: Option<i32> = None;
+    for (s, e) in dates {
+        let (Some(a), Some(b)) = (idx(s), idx(e)) else {
+            continue;
+        };
+        if a <= now && now <= b {
+            return this.to_string();
+        }
+        let m = if b < now { b } else { a };
+        if best.is_none_or(|x| key(m) < key(x)) {
+            best = Some(m);
+        }
+    }
+    match best {
+        Some(m) => format!("{:04}-{:02}", m.div_euclid(12), m.rem_euclid(12) + 1),
+        None => this.to_string(),
+    }
+}
+
 /// 查询最多一次给几行。
 pub const MAX_QUERY_ROWS: usize = 10_000;
 
@@ -1561,5 +1989,81 @@ fn schema_summary(
         }
     } else {
         parts.join(&tr("，", &[]))
+    }
+}
+
+#[cfg(test)]
+mod public_view_tests {
+    use super::*;
+
+    #[test]
+    fn month_grid_starts_on_monday() {
+        let g = month_grid("2026-12").unwrap();
+        assert_eq!(g.len(), 42);
+        // 2026-12-01 是周二：前面补 11-30（周一）
+        assert_eq!(g[0], "2026-11-30");
+        assert_eq!(g[1], "2026-12-01");
+        assert_eq!(g[41], "2027-01-10");
+        assert!(month_grid("2026-13").is_none() && month_grid("x").is_none());
+        assert_eq!(month_add("2026-12", 1).as_deref(), Some("2027-01"));
+        assert_eq!(month_add("2026-01", -1).as_deref(), Some("2025-12"));
+    }
+
+    #[test]
+    fn day_ranges() {
+        let tz = jiff::tz::TimeZone::UTC;
+        let r = |v: Value| day_range(&v, &tz);
+        assert_eq!(
+            r(json!("2026-12-09")),
+            Some(("2026-12-09".into(), "2026-12-09".into()))
+        );
+        assert_eq!(
+            r(json!({ "start": "2026-12-09T10:00", "end": "2026-12-11" })),
+            Some(("2026-12-09".into(), "2026-12-11".into()))
+        );
+        // 结束早于开始：当一天
+        assert_eq!(
+            r(json!({ "start": "2026-12-09", "end": "2026-12-01" })),
+            Some(("2026-12-09".into(), "2026-12-09".into()))
+        );
+        assert_eq!(
+            r(json!(1_765_238_400_000_i64)),
+            Some(("2025-12-09".into(), "2025-12-09".into()))
+        );
+        assert_eq!(r(json!("下周")), None);
+        assert_eq!(r(Value::Null), None);
+    }
+
+    #[test]
+    fn picks_a_month_with_entries() {
+        let d = |s: &str, e: &str| (s.to_string(), e.to_string());
+        // 这个月有：就是这个月（跨月的也算）
+        assert_eq!(
+            pick_month("2026-12", [d("2026-11-28", "2026-12-02")].iter()),
+            "2026-12"
+        );
+        // 没有：最近的；一样近取以后的
+        assert_eq!(
+            pick_month(
+                "2026-12",
+                [d("2026-09-01", "2026-09-01"), d("2027-02-01", "2027-02-01")].iter()
+            ),
+            "2027-02"
+        );
+        assert_eq!(
+            pick_month(
+                "2026-12",
+                [d("2026-10-01", "2026-10-01"), d("2027-02-01", "2027-02-01")].iter()
+            ),
+            "2027-02"
+        );
+        assert_eq!(
+            pick_month(
+                "2026-12",
+                [d("2026-11-01", "2026-11-03"), d("2027-02-01", "2027-02-01")].iter()
+            ),
+            "2026-11"
+        );
+        assert_eq!(pick_month("2026-12", std::iter::empty()), "2026-12");
     }
 }

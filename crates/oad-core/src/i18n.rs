@@ -538,6 +538,7 @@ when done, mark the thread resolved with comment(thread_id: \"{thread}\", resolv
     // 数据库
     ("{db_id} 不是数据库", "{db_id} is not a database"),
     ("数据库 {db_id} 不存在", "Database {db_id} not found"),
+    ("数据库 {db_id} 没有视图", "Database {db_id} has no views"),
     ("数据库不存在", "Database not found"),
     ("没有要加的行", "No rows to add"),
     ("一次最多加 1 万行", "At most 10,000 rows per request"),

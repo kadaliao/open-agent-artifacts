@@ -10,6 +10,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use oad_core::db::{PublicRow, PublicView, PublicViewQuery};
 use oad_core::i18n::{CORE, DB_ENGINE, Lang, translate};
 use oad_core::{Node, Page, Share};
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,21 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use utoipa::{OpenApi, ToSchema};
 
-/// 数据库表格先出几行（往下翻再取）。
+/// 数据库表格（画廊、列表也是）先出几行（往下翻再取）。
 const TABLE_ROWS: usize = 200;
+/// 看板每列先画几张卡片。
+const BOARD_CARDS: usize = 50;
+/// 日历一天最多列几条（多的写“还有 N 条”）。
+const DAY_ITEMS: usize = 3;
+/// 页面树最多列几页。
+const TREE_MAX: usize = 500;
+
+/// 公开页面的参数：库页面用哪个视图、日历画哪个月。
+#[derive(Deserialize, Default)]
+struct ViewQ {
+    view: Option<String>,
+    month: Option<String>,
+}
 
 /// `/s` 下面的路由（不在 `/api/v1` 里）。每个都按 `OAA_RATE_LIMIT` 限流（登录的人按人算，访客按 IP），
 /// 图片、文件单独一个桶（额度是 [`crate::FILES_RATE_FACTOR`] 倍：一个页面常常有上百张图，浏览器缓存一年不重复取；
@@ -143,8 +157,13 @@ pub(crate) async fn del_share(
 
 // ---------- 公开页面 ----------
 
-async fn root_page(State(s): State<AppState>, Path(token): Path<String>, h: HeaderMap) -> Response {
-    render(&s, &token, None, &h).await
+async fn root_page(
+    State(s): State<AppState>,
+    Path(token): Path<String>,
+    Query(q): Query<ViewQ>,
+    h: HeaderMap,
+) -> Response {
+    render(&s, &token, None, &q, &h).await
 }
 
 /// 公开页面不用登录：语言按浏览器的。
@@ -158,14 +177,21 @@ fn lang_of(h: &HeaderMap) -> Lang {
 async fn child_page(
     State(s): State<AppState>,
     Path((token, page)): Path<(String, String)>,
+    Query(q): Query<ViewQ>,
     h: HeaderMap,
 ) -> Response {
-    render(&s, &token, Some(&page), &h).await
+    render(&s, &token, Some(&page), &q, &h).await
 }
 
-async fn render(s: &AppState, token: &str, page: Option<&str>, h: &HeaderMap) -> Response {
+async fn render(
+    s: &AppState,
+    token: &str,
+    page: Option<&str>,
+    q: &ViewQ,
+    h: &HeaderMap,
+) -> Response {
     let lang = lang_of(h);
-    match build(s, token, page, lang, h).await {
+    match build(s, token, page, lang, q, h).await {
         Ok(html) => html,
         Err(e) => {
             let (code, msg) = match &e {
@@ -289,6 +315,7 @@ async fn build(
     token: &str,
     page: Option<&str>,
     lang: Lang,
+    q: &ViewQ,
     h: &HeaderMap,
 ) -> oad_core::Result<Response> {
     let core = &s.core;
@@ -314,6 +341,7 @@ async fn build(
     let mut urls = Vec::new();
     walk(&doc, &mut urls);
     let mut seen = HashSet::new();
+    let mut dbs = HashSet::new();
     for (u, want_card) in urls {
         if !seen.insert(u) {
             continue;
@@ -329,21 +357,24 @@ async fn build(
             continue;
         }
         if let Some((id, view)) = oad_core::media::own_page_ref(u) {
-            if cx.pages.contains_key(&id) {
-                continue;
-            }
-            if let Some(p) = core.storage.page(&id).await?
+            if !cx.pages.contains_key(&id)
+                && let Some(p) = core.storage.page(&id).await?
                 && p.deleted_at.is_none()
                 && p.workspace_id == root.workspace_id
             {
                 let ok = core.in_scope(&share, &root, &id).await?;
-                if ok && p.kind == "database" && !cx.tables.contains_key(&id) {
-                    let t = table_html(&cx, s, &id, view.as_deref(), 0).await?;
-                    cx.tables.insert(id.clone(), t);
+                if ok && p.kind == "database" {
+                    dbs.insert(id.clone());
                 }
                 // 不在分享里的页面不给标题（M5 安全修复：提及、卡片里只写“页面”）
                 let title = if ok { p.title } else { String::new() };
-                cx.pages.insert(id, (title, ok));
+                cx.pages.insert(id.clone(), (title, ok));
+            }
+            // 同一个库可以按不同的视图嵌几次
+            let k = tkey(&id, view.as_deref());
+            if dbs.contains(&id) && !cx.tables.contains_key(&k) {
+                let t = db_html(&cx, s, &id, view.as_deref(), None, false).await?;
+                cx.tables.insert(k, t);
             }
             continue;
         }
@@ -406,9 +437,17 @@ async fn build(
             body.push_str("</dl>");
         }
     }
-    // 库：表格
+    // 库：视图标签 + 选中的视图
     if target.kind == "database" {
-        let t = table_html(&cx, s, &target.id, None, 0).await?;
+        let t = db_html(
+            &cx,
+            s,
+            &target.id,
+            q.view.as_deref(),
+            q.month.as_deref(),
+            true,
+        )
+        .await?;
         body.push_str(&t);
         cx.needs.insert("table");
     }
@@ -434,10 +473,10 @@ async fn build(
         if !kids.is_empty() {
             body.push_str("<nav class=\"children\"><ul>");
             for k in kids {
-                let icon = k.icon.as_deref().map(esc).unwrap_or_else(|| "📄".into());
+                let icon = page_icon(&k);
                 let _ = write!(
                     body,
-                    "<li><a href=\"{}\"><span>{icon}</span>{}</a></li>",
+                    "<li><a href=\"{}\">{icon}<span>{}</span></a></li>",
                     cx.page_href(&k.id),
                     esc(&title_of(&k, lang))
                 );
@@ -445,6 +484,7 @@ async fn build(
             body.push_str("</ul></nav>");
         }
     }
+    let tree = tree_html(&cx, s, &target.id).await?;
     let robots = if share.indexable {
         ""
     } else {
@@ -473,8 +513,15 @@ async fn build(
          <meta name=\"color-scheme\" content=\"light dark\">\
          <title>{t}</title><meta name=\"description\" content=\"{d}\">\
          <meta property=\"og:title\" content=\"{t}\"><meta property=\"og:description\" content=\"{d}\">\
-         <style>{CSS}</style></head><body><main class=\"page\">{body}</main>\
+         <style>{CSS}</style></head><body{cls}>{tree}<main class=\"page\">{body}</main>\
          <footer class=\"foot\">Open Agent Artifacts</footer>{script}</body></html>",
+        cls = match (tree.is_some(), target.kind == "database") {
+            (true, true) => " class=\"has-tree wide\"",
+            (true, false) => " class=\"has-tree\"",
+            (false, true) => " class=\"wide\"",
+            (false, false) => "",
+        },
+        tree = tree.as_deref().unwrap_or(""),
         t = esc(&title_of(&target, lang)),
         d = esc(&desc),
         l = lang.as_str(),
@@ -557,6 +604,18 @@ async fn artifact_page(
     } else {
         "<meta name=\"robots\" content=\"noindex, nofollow\">"
     };
+    let cx = Ctx {
+        token: token.to_string(),
+        share: share.clone(),
+        root: root.clone(),
+        pages: HashMap::new(),
+        cards: HashMap::new(),
+        files: HashMap::new(),
+        tables: HashMap::new(),
+        needs: HashSet::new(),
+        lang,
+    };
+    let tree = tree_html(&cx, s, &target.id).await?.unwrap_or_default();
     // JSON 放进 <script> 里：`<` 转义，免得标题里的 </script> 截断
     let cfg = serde_json::to_string(&cfg)
         .unwrap_or_default()
@@ -566,7 +625,7 @@ async fn artifact_page(
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{robots}\
          <meta name=\"color-scheme\" content=\"light dark\"><title>{t}</title>\
          <meta property=\"og:title\" content=\"{t}\"><style>{ARTIFACT_CSS}</style></head><body>\
-         <header class=\"bar\">{icon}<span class=\"t\">{t}</span>\
+         <header class=\"bar\">{tree}{icon}<span class=\"t\">{t}</span>\
          <a id=\"oaa-new\" class=\"nv\" href=\"\" hidden>{nv}</a><span class=\"by\">{by}</span></header>\
          <iframe id=\"oaa-frame\" title=\"{t}\" \
          sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\" \
@@ -828,12 +887,23 @@ async fn public_database_query(
 const ARTIFACT_CSS: &str = "html,body{margin:0;height:100%;background:#fff;color:#1f2328;\
 font:14px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}\
 body{display:flex;flex-direction:column}\
-.bar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid #e5e7eb;flex:none}\
+.bar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid #e5e7eb;flex:none;position:relative}\
+svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;flex:none}\
+.tt{position:absolute;opacity:0;pointer-events:none}.ttb{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid #e5e7eb;border-radius:6px;cursor:pointer;user-select:none;font-size:13px}\
+.tt:focus-visible+.ttb{outline:2px solid #2563eb}\
+.tree{display:none;position:absolute;top:100%;left:8px;z-index:10;width:300px;max-width:calc(100vw - 16px);max-height:70vh;overflow:auto;margin-top:4px;padding:6px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12)}\
+.tt:checked~.tree{display:block}.tree ul{list-style:none;margin:0;padding:0}.tree ul ul{padding-left:12px}\
+.tree a{display:flex;align-items:center;gap:6px;min-width:0;flex:1;padding:4px 6px;border-radius:5px;color:inherit;text-decoration:none}.tree a:hover,.tree a.on{background:#f3f4f6}.tree a.on{font-weight:600}\
+.tree .ic{width:18px;flex:none;display:inline-flex;justify-content:center;color:#6b7280}.tree .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
+.tree details{margin:0}.tree summary{list-style:none;display:flex;align-items:center;cursor:pointer}.tree summary::-webkit-details-marker{display:none}\
+.tree summary::before{content:'\\203A';flex:none;width:14px;text-align:center;color:#9ca3af;transition:transform .12s}.tree details[open]>summary::before{transform:rotate(90deg)}\
+.tree .lf{display:flex;align-items:center}.tree .sp{width:14px;flex:none}.tree .tmore{color:#6b7280;font-size:12px;padding:4px 8px;margin:0}\
 .bar .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
 .bar .by{margin-left:auto;color:#6b7280;font-size:12px;white-space:nowrap}\
 .bar .nv{margin-left:auto;color:#2563eb;font-size:12px;white-space:nowrap}.bar .nv+.by{margin-left:12px}[hidden]{display:none!important}\
 iframe{flex:1;width:100%;border:0;display:block}\
-@media (prefers-color-scheme:dark){html,body{background:#111827;color:#e5e7eb}.bar{border-color:#374151}.bar .by{color:#9ca3af}}";
+@media (prefers-color-scheme:dark){html,body{background:#111827;color:#e5e7eb}.bar{border-color:#374151}.bar .by{color:#9ca3af}\
+.ttb{border-color:#374151}.tree{background:#1f2937;border-color:#374151}.tree a:hover,.tree a.on{background:#374151}}";
 
 /// 公开作品页的脚本：用宿主桥（`/_oaa/host.js`，`window.OaaHost`）和只读适配器连上 iframe；连上公开链接的实时事件
 /// （`/s/{token}/_/events`），状态、数据、库、新版本推给页面。类型作品自己读新版本，别的作品有了新版本在标题栏提示刷新。
@@ -862,72 +932,443 @@ fn title_of(p: &Page, lang: Lang) -> String {
     }
 }
 
-/// 库的表格（第一段），后面还有就带上往下翻的地址。
-async fn table_html(
+/// 嵌入的库按 (库, 视图) 缓存的键。
+fn tkey(id: &str, view: Option<&str>) -> String {
+    format!("{id}#{}", view.unwrap_or(""))
+}
+
+/// 视图类型的名字（视图没起名字时用）。
+fn kind_name(kind: &str, lang: Lang) -> String {
+    let zh = match kind {
+        "board" => "看板",
+        "calendar" => "日历",
+        "gallery" => "画廊",
+        "list" => "列表",
+        _ => "表格",
+    };
+    t(lang, zh, &[])
+}
+
+/// 小图标（描边，跟着文字的颜色）。
+fn svg(paths: &str) -> String {
+    format!("<svg class=\"i\" viewBox=\"0 0 16 16\" aria-hidden=\"true\">{paths}</svg>")
+}
+
+fn kind_icon(kind: &str) -> String {
+    svg(match kind {
+        "board" => {
+            "<rect x=\"2\" y=\"2.5\" width=\"3.5\" height=\"11\" rx=\"1\"/><rect x=\"6.25\" y=\"2.5\" width=\"3.5\" height=\"7.5\" rx=\"1\"/><rect x=\"10.5\" y=\"2.5\" width=\"3.5\" height=\"5\" rx=\"1\"/>"
+        }
+        "calendar" => {
+            "<rect x=\"2\" y=\"3\" width=\"12\" height=\"11\" rx=\"1.5\"/><path d=\"M2 6.5h12M5.5 1.5v3M10.5 1.5v3\"/>"
+        }
+        "gallery" => {
+            "<rect x=\"2\" y=\"2\" width=\"5\" height=\"5\" rx=\"1\"/><rect x=\"9\" y=\"2\" width=\"5\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"9\" width=\"5\" height=\"5\" rx=\"1\"/><rect x=\"9\" y=\"9\" width=\"5\" height=\"5\" rx=\"1\"/>"
+        }
+        "list" => "<path d=\"M5.5 4h8.5M5.5 8h8.5M5.5 12h8.5M2 4h1M2 8h1M2 12h1\"/>",
+        _ => {
+            "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\" rx=\"1.5\"/><path d=\"M2 6.5h12M2 10h12M6.5 6.5v7\"/>"
+        }
+    })
+}
+
+/// 页面在树上的图标：自己设了就用（表情），没设按种类画。
+fn page_icon(p: &Page) -> String {
+    match p.icon.as_deref().filter(|i| !i.trim().is_empty()) {
+        Some(i) => format!("<span class=\"ic\">{}</span>", esc(i)),
+        None => format!(
+            "<span class=\"ic\">{}</span>",
+            match p.kind.as_str() {
+                "database" => kind_icon("table"),
+                oad_core::artifacts::KIND => svg(
+                    "<rect x=\"2\" y=\"2.5\" width=\"12\" height=\"11\" rx=\"1.5\"/><path d=\"M2 5.5h12\"/>"
+                ),
+                _ => svg("<path d=\"M4 1.5h5l3 3v10H4z\"/><path d=\"M9 1.5v3h3\"/>"),
+            }
+        ),
+    }
+}
+
+/// 卡片、列表上值前面带属性名的类型（光看值不知道是什么）：和应用里一样。
+const LABELED: [&str; 12] = [
+    "number",
+    "formula",
+    "rollup",
+    "date",
+    "created_time",
+    "updated_time",
+    "checkbox",
+    "unique_id",
+    "url",
+    "email",
+    "phone",
+    "text",
+];
+
+/// 行的标题（第一列是标题列时）。
+fn row_title(v: &PublicView, r: &PublicRow, lang: Lang) -> String {
+    let title = match v.cols.first() {
+        Some(c) if c.kind == "title" => r.cells.first().map(String::as_str).unwrap_or(""),
+        _ => "",
+    };
+    if title.trim().is_empty() {
+        t(lang, "无标题", &[])
+    } else {
+        title.to_string()
+    }
+}
+
+/// 卡片上的属性：除了标题（和看板分组用的那个），有值的。
+fn card_props(h: &mut String, v: &PublicView, r: &PublicRow, skip: Option<&str>) {
+    for (c, val) in v.cols.iter().zip(&r.cells) {
+        if c.kind == "title" || Some(c.key.as_str()) == skip || val.trim().is_empty() {
+            continue;
+        }
+        h.push_str("<span class=\"pp\">");
+        if LABELED.contains(&c.kind.as_str()) {
+            let _ = write!(h, "<i>{}</i>", esc(&c.name));
+        }
+        let _ = write!(h, "<span>{}</span></span>", esc(val));
+    }
+}
+
+/// 一行的开头、结尾：能打开行页面时是链接。
+fn row_tag(cx: &Ctx, id: &str, link: bool, class: &str) -> (String, &'static str) {
+    if link {
+        (
+            format!("<a class=\"{class}\" href=\"/s/{}/{id}\">", cx.token),
+            "</a>",
+        )
+    } else {
+        (format!("<div class=\"{class}\">"), "</div>")
+    }
+}
+
+/// 画廊的封面：本站上传的、在这个分享里的图片 → 缩略图地址。
+async fn covers(
+    cx: &Ctx,
+    s: &AppState,
+    rows: &[PublicRow],
+) -> oad_core::Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    for r in rows {
+        let Some(id) = r.cover.as_deref().and_then(oad_core::media::own_file_id) else {
+            continue;
+        };
+        if let Some(f) = s.core.storage.file(&id).await?
+            && f.blob.mime.starts_with("image/")
+            && s.core.share_has_file(&cx.share, &cx.root, &f).await?
+        {
+            let href = cx.file_href(&f);
+            let animated = f.blob.mime == "image/gif" || f.blob.mime == "image/svg+xml";
+            out.insert(
+                r.id.clone(),
+                if animated {
+                    href
+                } else {
+                    format!("{href}?w=640")
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// 表格、画廊、列表的几行（第一段和往下翻共用）。
+fn items_html(
+    h: &mut String,
+    cx: &Ctx,
+    v: &PublicView,
+    link: bool,
+    covers: &HashMap<String, String>,
+) {
+    for r in &v.rows {
+        match v.kind.as_str() {
+            "gallery" => {
+                let (open, close) = row_tag(cx, &r.id, link, "dcard gcard");
+                h.push_str(&open);
+                if v.cover.is_some() {
+                    match covers.get(&r.id) {
+                        Some(src) => {
+                            let _ = write!(
+                                h,
+                                "<span class=\"cover\"><img src=\"{}\" alt=\"\" loading=\"lazy\" decoding=\"async\"></span>",
+                                esc(src)
+                            );
+                        }
+                        None => h.push_str("<span class=\"cover\"></span>"),
+                    }
+                }
+                let _ = write!(h, "<b>{}</b>", esc(&row_title(v, r, cx.lang)));
+                card_props(h, v, r, v.cover.as_deref());
+                h.push_str(close);
+            }
+            "list" => {
+                h.push_str("<li>");
+                let (open, close) = row_tag(cx, &r.id, link, "li");
+                h.push_str(&open);
+                let _ = write!(h, "<b>{}</b>", esc(&row_title(v, r, cx.lang)));
+                card_props(h, v, r, None);
+                h.push_str(close);
+                h.push_str("</li>");
+            }
+            _ => {
+                h.push_str("<tr>");
+                for (i, c) in r.cells.iter().enumerate() {
+                    if i == 0 && link {
+                        let untitled = t(cx.lang, "无标题", &[]);
+                        let _ = write!(
+                            h,
+                            "<td><a href=\"/s/{}/{}\">{}</a></td>",
+                            cx.token,
+                            r.id,
+                            esc(if c.is_empty() { &untitled } else { c })
+                        );
+                    } else {
+                        let _ = write!(h, "<td>{}</td>", esc(c));
+                    }
+                }
+                h.push_str("</tr>");
+            }
+        }
+    }
+}
+
+/// 库的一个视图：库页面上带视图标签（点了换 `?view=`）；嵌在正文里的按嵌入时的视图画，不带标签。
+/// 表格、画廊、列表先画一段，后面还有就带上往下翻的地址；看板每列先画几张；日历画一个月，带上个月、下个月。
+async fn db_html(
     cx: &Ctx,
     s: &AppState,
     db: &str,
     view: Option<&str>,
-    offset: usize,
+    month: Option<&str>,
+    tabs: bool,
 ) -> oad_core::Result<String> {
     let hide = s.core.share_hidden_dbs(&cx.share, &cx.root, db).await?;
-    let (cols, rows, total) = s
-        .core
-        .db_public_table(db, view, offset, TABLE_ROWS, cx.lang, &hide)
-        .await?;
-    let mut h = String::new();
-    let more = if offset + rows.len() < total {
-        let v = view
-            .map(|v| format!("&view={}", pct(v)))
-            .unwrap_or_default();
-        format!(
-            " data-more=\"/s/{}/_/rows/{db}?offset={}{v}\"",
-            cx.token,
-            offset + rows.len()
-        )
-    } else {
-        String::new()
+    let q = PublicViewQuery {
+        view,
+        offset: 0,
+        limit: TABLE_ROWS,
+        per_group: BOARD_CARDS,
+        month,
     };
-    let _ = write!(
-        h,
-        "<div class=\"dbwrap\"><table class=\"db\"{more}><thead><tr>"
-    );
-    for c in &cols {
-        let _ = write!(h, "<th>{}</th>", esc(c));
+    let v = s.core.db_public_view(db, &q, cx.lang, &hide).await?;
+    let link = cx.share.include_children || cx.root.id == db;
+    let here = cx.page_href(db);
+    let lang = cx.lang;
+    let mut h = String::new();
+    if tabs && v.tabs.len() > 1 {
+        h.push_str("<nav class=\"views\">");
+        for tb in &v.tabs {
+            let name = if tb.name.is_empty() {
+                kind_name(&tb.kind, lang)
+            } else {
+                tb.name.clone()
+            };
+            let on = if tb.id == v.view {
+                " class=\"on\" aria-current=\"true\""
+            } else {
+                ""
+            };
+            let _ = write!(
+                h,
+                "<a href=\"{here}?view={}\"{on}>{}<span>{}</span></a>",
+                pct(&tb.id),
+                kind_icon(&tb.kind),
+                esc(&name)
+            );
+        }
+        h.push_str("</nav>");
     }
-    h.push_str("</tr></thead><tbody>");
-    rows_html(
-        &mut h,
-        cx,
-        &rows,
-        cx.share.include_children || cx.root.id == db,
+    let more = |n: usize| -> String {
+        if n < v.total {
+            format!(
+                " data-more=\"/s/{}/_/rows/{db}?offset={n}&amp;view={}\"",
+                cx.token,
+                pct(&v.view)
+            )
+        } else {
+            String::new()
+        }
+    };
+    let count = format!(
+        "<p class=\"count\">{}</p>",
+        t(lang, "{n} 行", &[("n", &v.total.to_string())])
     );
-    let _ = write!(
-        h,
-        "</tbody></table><p class=\"count\">{}</p></div>",
-        t(cx.lang, "{n} 行", &[("n", &total.to_string())])
-    );
-    Ok(h)
-}
-
-fn rows_html(h: &mut String, cx: &Ctx, rows: &[(String, Vec<String>)], link: bool) {
-    for (id, cells) in rows {
-        h.push_str("<tr>");
-        for (i, c) in cells.iter().enumerate() {
-            if i == 0 && link {
-                let untitled = t(cx.lang, "无标题", &[]);
+    match v.kind.as_str() {
+        "board" => {
+            let rows: HashMap<&str, &PublicRow> =
+                v.rows.iter().map(|r| (r.id.as_str(), r)).collect();
+            let gname = v
+                .group_by
+                .as_deref()
+                .and_then(|k| v.cols.iter().find(|c| c.key == k))
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
+            h.push_str("<div class=\"dbv board\">");
+            for g in &v.groups {
+                let name = if !g.name.is_empty() {
+                    g.name.clone()
+                } else if v.group_by.is_some() {
+                    t(lang, "无{p}", &[("p", &gname)])
+                } else {
+                    t(lang, "全部", &[])
+                };
                 let _ = write!(
                     h,
-                    "<td><a href=\"/s/{}/{id}\">{}</a></td>",
-                    cx.token,
-                    esc(if c.is_empty() { &untitled } else { c })
+                    "<section class=\"bcol\"><h4><i class=\"dot c-{}\"></i><span>{}</span><small>{}</small></h4>",
+                    esc(g.color.as_deref().unwrap_or("default")),
+                    esc(&name),
+                    g.count
                 );
-            } else {
-                let _ = write!(h, "<td>{}</td>", esc(c));
+                for id in &g.ids {
+                    let Some(r) = rows.get(id.as_str()) else {
+                        continue;
+                    };
+                    let (open, close) = row_tag(cx, id, link, "dcard");
+                    h.push_str(&open);
+                    let _ = write!(h, "<b>{}</b>", esc(&row_title(&v, r, lang)));
+                    card_props(&mut h, &v, r, v.group_by.as_deref());
+                    h.push_str(close);
+                }
+                if g.count > g.ids.len() {
+                    let _ = write!(
+                        h,
+                        "<p class=\"bmore\">{}</p>",
+                        t(
+                            lang,
+                            "还有 {n} 张",
+                            &[("n", &(g.count - g.ids.len()).to_string())]
+                        )
+                    );
+                }
+                h.push_str("</section>");
             }
+            h.push_str("</div>");
+            h.push_str(&count);
         }
-        h.push_str("</tr>");
+        "calendar" => {
+            let (Some(m), Some(grid)) = (
+                v.month.as_deref(),
+                v.month.as_deref().and_then(oad_core::db::month_grid),
+            ) else {
+                let _ = write!(
+                    h,
+                    "<p class=\"missing\">{}</p>",
+                    t(lang, "这个日历没有日期属性", &[])
+                );
+                return Ok(h);
+            };
+            let (y, mo) = m.split_once('-').unwrap_or((m, "01"));
+            let title = match lang {
+                Lang::En => {
+                    const MONTHS: [&str; 12] = [
+                        "January",
+                        "February",
+                        "March",
+                        "April",
+                        "May",
+                        "June",
+                        "July",
+                        "August",
+                        "September",
+                        "October",
+                        "November",
+                        "December",
+                    ];
+                    let i = mo.parse::<usize>().unwrap_or(1).clamp(1, 12) - 1;
+                    format!("{} {y}", MONTHS[i])
+                }
+                _ => format!("{y} 年 {} 月", mo.trim_start_matches('0')),
+            };
+            let nav = |n: i32| -> String {
+                oad_core::db::month_add(m, n)
+                    .map(|x| format!("{here}?view={}&amp;month={x}", pct(&v.view)))
+                    .unwrap_or_default()
+            };
+            let _ = write!(
+                h,
+                "<div class=\"dbv cal\"><div class=\"calhead\"><a href=\"{}\" aria-label=\"{}\">‹</a><b>{}</b><a href=\"{}\" aria-label=\"{}\">›</a></div><div class=\"calgrid\">",
+                nav(-1),
+                esc(&t(lang, "上个月", &[])),
+                esc(&title),
+                nav(1),
+                esc(&t(lang, "下个月", &[]))
+            );
+            let wd: [&str; 7] = match lang {
+                Lang::En => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                _ => ["一", "二", "三", "四", "五", "六", "日"],
+            };
+            for d in wd {
+                let _ = write!(h, "<div class=\"wd\">{d}</div>");
+            }
+            for day in &grid {
+                let mut cls = String::from("day");
+                if !day.starts_with(m) {
+                    cls.push_str(" out");
+                }
+                if v.today.as_deref() == Some(day.as_str()) {
+                    cls.push_str(" today");
+                }
+                let n = day.get(8..).unwrap_or("").trim_start_matches('0');
+                let _ = write!(h, "<div class=\"{cls}\"><span class=\"dn\">{n}</span>");
+                let items: Vec<&PublicRow> = v
+                    .rows
+                    .iter()
+                    .filter(|r| {
+                        r.date.as_ref().is_some_and(|(s, e)| {
+                            s.as_str() <= day.as_str() && e.as_str() >= day.as_str()
+                        })
+                    })
+                    .collect();
+                for r in items.iter().take(DAY_ITEMS) {
+                    let (open, close) = row_tag(cx, &r.id, link, "ev");
+                    let _ = write!(h, "{open}{}{close}", esc(&row_title(&v, r, lang)));
+                }
+                if items.len() > DAY_ITEMS {
+                    let _ = write!(
+                        h,
+                        "<span class=\"evmore\">{}</span>",
+                        t(
+                            lang,
+                            "还有 {n} 条",
+                            &[("n", &(items.len() - DAY_ITEMS).to_string())]
+                        )
+                    );
+                }
+                h.push_str("</div>");
+            }
+            h.push_str("</div></div>");
+            h.push_str(&count);
+        }
+        "gallery" => {
+            let cv = covers(cx, s, &v.rows).await?;
+            let _ = write!(h, "<div class=\"dbv gallery\"{}>", more(v.rows.len()));
+            items_html(&mut h, cx, &v, link, &cv);
+            h.push_str("</div>");
+            h.push_str(&count);
+        }
+        "list" => {
+            let _ = write!(h, "<ul class=\"dbv dblist\"{}>", more(v.rows.len()));
+            items_html(&mut h, cx, &v, link, &HashMap::new());
+            h.push_str("</ul>");
+            h.push_str(&count);
+        }
+        _ => {
+            let _ = write!(
+                h,
+                "<div class=\"dbwrap\"><table class=\"db\"{}><thead><tr>",
+                more(v.rows.len())
+            );
+            for c in &v.cols {
+                let _ = write!(h, "<th>{}</th>", esc(&c.name));
+            }
+            h.push_str("</tr></thead><tbody>");
+            items_html(&mut h, cx, &v, link, &HashMap::new());
+            let _ = write!(h, "</tbody></table>{count}</div>");
+        }
     }
+    Ok(h)
 }
 
 #[derive(Deserialize)]
@@ -936,7 +1377,7 @@ struct MoreQ {
     view: Option<String>,
 }
 
-/// 表格往下翻：`{ html（几行 <tr>）, next? }`。
+/// 表格、画廊、列表往下翻：`{ html（几行 <tr>、几张卡片或几个 <li>）, next? }`。
 async fn more_rows(
     State(s): State<AppState>,
     Path((token, db)): Path<(String, String)>,
@@ -951,10 +1392,14 @@ async fn more_rows(
     }
     let offset = q.offset.unwrap_or(0);
     let hide = s.core.share_hidden_dbs(&share, &root, &db).await?;
-    let (_, rows, total) = s
-        .core
-        .db_public_table(&db, q.view.as_deref(), offset, TABLE_ROWS, lang, &hide)
-        .await?;
+    let pq = PublicViewQuery {
+        view: q.view.as_deref(),
+        offset,
+        limit: TABLE_ROWS,
+        per_group: BOARD_CARDS,
+        month: None,
+    };
+    let v = s.core.db_public_view(&db, &pq, lang, &hide).await?;
     let cx = Ctx {
         token: token.clone(),
         share: share.clone(),
@@ -964,20 +1409,138 @@ async fn more_rows(
         files: HashMap::new(),
         tables: HashMap::new(),
         needs: HashSet::new(),
-        lang: Lang::Zh,
+        lang,
+    };
+    // 看板、日历不分段：只给表格、画廊、列表
+    if !matches!(v.kind.as_str(), "table" | "gallery" | "list") {
+        return Ok(Json(json!({ "html": "", "next": null })));
+    }
+    let cv = if v.kind == "gallery" {
+        covers(&cx, &s, &v.rows).await?
+    } else {
+        HashMap::new()
     };
     let mut h = String::new();
-    rows_html(&mut h, &cx, &rows, share.include_children || root.id == db);
-    let end = offset + rows.len();
-    let next = (end < total).then(|| {
-        let v = q
-            .view
-            .as_deref()
-            .map(|v| format!("&view={}", pct(v)))
-            .unwrap_or_default();
-        format!("/s/{token}/_/rows/{db}?offset={end}{v}")
-    });
+    items_html(
+        &mut h,
+        &cx,
+        &v,
+        share.include_children || root.id == db,
+        &cv,
+    );
+    let end = offset + v.rows.len();
+    let next = (end < v.total && !v.rows.is_empty())
+        .then(|| format!("/s/{token}/_/rows/{db}?offset={end}&view={}", pct(&v.view)));
     Ok(Json(json!({ "html": h, "next": next })))
+}
+
+/// 页面树：带子页面的分享里，分享的页面在最上面，下面是范围里的页面（自己设了访问权限的和它下面的不列，库里的行不列）。
+/// 当前这页高亮，它的上级都展开，别的分支收起。只有分享的页面自己（没有子页面）时不画。
+async fn tree_html(cx: &Ctx, s: &AppState, current: &str) -> oad_core::Result<Option<String>> {
+    if !cx.share.include_children {
+        return Ok(None);
+    }
+    let ws = &cx.root.workspace_id;
+    let ix = s.core.access_index(ws).await?;
+    let pages = s.core.storage.pages(ws).await?;
+    let mut kids: HashMap<&str, Vec<&Page>> = HashMap::new();
+    for p in &pages {
+        if let Some(parent) = p.parent_id.as_deref()
+            && !ix.has_own(&p.id)
+        {
+            kids.entry(parent).or_default().push(p);
+        }
+    }
+    for v in kids.values_mut() {
+        v.sort_by(|a, b| a.position.cmp(&b.position));
+    }
+    if kids.get(cx.root.id.as_str()).is_none_or(Vec::is_empty) {
+        return Ok(None);
+    }
+    let mut open: HashSet<String> = s
+        .core
+        .storage
+        .ancestors(current)
+        .await?
+        .into_iter()
+        .collect();
+    open.insert(current.to_string());
+    open.insert(cx.root.id.clone());
+    let mut h = String::from("<ul>");
+    let mut shown = 0usize;
+    tree_node(&mut h, cx, &cx.root, &kids, &open, current, &mut shown);
+    h.push_str("</ul>");
+    // 太多了只列前面的：数一下没列出来的
+    let mut all = 0usize;
+    let mut stack = vec![cx.root.id.as_str()];
+    while let Some(id) = stack.pop() {
+        all += 1;
+        if let Some(ks) = kids.get(id) {
+            stack.extend(ks.iter().map(|p| p.id.as_str()));
+        }
+    }
+    if all > shown {
+        let _ = write!(
+            h,
+            "<p class=\"tmore\">{}</p>",
+            t(cx.lang, "还有 {n} 页", &[("n", &(all - shown).to_string())])
+        );
+    }
+    let label = t(cx.lang, "目录", &[]);
+    Ok(Some(format!(
+        "<input type=\"checkbox\" id=\"oaa-tt\" class=\"tt\" aria-label=\"{l}\">\
+         <label for=\"oaa-tt\" class=\"ttb\">{}<span>{l}</span></label>\
+         <nav class=\"tree\" aria-label=\"{l}\">{h}</nav>",
+        svg("<path d=\"M2.5 4h11M2.5 8h11M2.5 12h11\"/>"),
+        l = esc(&label),
+    )))
+}
+
+fn tree_node(
+    h: &mut String,
+    cx: &Ctx,
+    p: &Page,
+    kids: &HashMap<&str, Vec<&Page>>,
+    open: &HashSet<String>,
+    current: &str,
+    shown: &mut usize,
+) {
+    if *shown >= TREE_MAX {
+        return;
+    }
+    *shown += 1;
+    let on = if p.id == current {
+        " class=\"on\" aria-current=\"page\""
+    } else {
+        ""
+    };
+    let a = format!(
+        "<a href=\"{}\"{on}>{}<span class=\"tx\">{}</span></a>",
+        cx.page_href(&p.id),
+        page_icon(p),
+        esc(&title_of(p, cx.lang))
+    );
+    // 库下面是行，不列
+    let ks = (p.kind != "database")
+        .then(|| kids.get(p.id.as_str()))
+        .flatten()
+        .filter(|k| !k.is_empty());
+    match ks {
+        None => {
+            let _ = write!(
+                h,
+                "<li><div class=\"lf\"><span class=\"sp\"></span>{a}</div></li>"
+            );
+        }
+        Some(ks) => {
+            let o = if open.contains(&p.id) { " open" } else { "" };
+            let _ = write!(h, "<li><details{o}><summary>{a}</summary><ul>");
+            for k in ks {
+                tree_node(h, cx, k, kids, open, current, shown);
+            }
+            h.push_str("</ul></details></li>");
+        }
+    }
 }
 
 /// 分享页面里的图片、文件：归属节点要在分享范围里（M5 安全修复：以前看“分享范围里的页面用过”，
@@ -1296,8 +1859,8 @@ fn image(out: &mut String, n: &Node, cx: &mut Ctx) {
 /// 单独一行的网址：本站的库画表格、本站的页面画链接、上传的文件画文件卡片，别的按解析缓存画卡片。
 fn embed(out: &mut String, n: &Node, cx: &mut Ctx) {
     let url = n.attr_str("url").unwrap_or("");
-    if let Some((id, _)) = oad_core::media::own_page_ref(url) {
-        if let Some(t) = cx.tables.get(&id) {
+    if let Some((id, view)) = oad_core::media::own_page_ref(url) {
+        if let Some(t) = cx.tables.get(&tkey(&id, view.as_deref())) {
             let title = cx.pages.get(&id).map(|p| p.0.clone()).unwrap_or_default();
             let _ = write!(
                 out,
@@ -1628,9 +2191,49 @@ details{margin:.5em 0}summary{cursor:pointer}
 .video iframe{width:100%;height:100%;border:0}
 .math.block{text-align:center;margin:1em 0;overflow-x:auto}.mention{background:var(--soft);border-radius:4px;padding:0 4px}
 .props{display:grid;grid-template-columns:max-content 1fr;gap:6px 24px;margin:0 0 24px;padding-bottom:16px;border-bottom:1px solid var(--line);font-size:15px}.props dt{color:var(--muted)}.props dd{margin:0}
-.children ul{list-style:none;padding:0;margin:2em 0 0;border-top:1px solid var(--line)}.children li a{display:flex;gap:8px;padding:6px 4px;color:inherit}.children li a:hover{background:var(--soft)}
+.children ul{list-style:none;padding:0;margin:2em 0 0;border-top:1px solid var(--line)}.children li a{display:flex;align-items:center;gap:8px;padding:6px 4px;color:inherit}.children li a:hover{background:var(--soft)}.children .ic{width:20px;flex:none;display:inline-flex;justify-content:center;color:var(--muted)}
 .embed-db h3{font-size:18px;margin:1.2em 0 .2em}.missing{color:var(--muted)}.gone{color:var(--muted);text-align:center;margin-top:20vh}
 .foot{max-width:720px;margin:0 auto;padding:0 24px 32px;color:var(--muted);font-size:12px}
+.wide .page,.wide .foot{max-width:1180px}
+svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tt{position:absolute;opacity:0;pointer-events:none}
+.ttb{display:none;align-items:center;gap:6px;margin:16px 24px 0;padding:5px 10px;border:1px solid var(--line);border-radius:6px;font-size:14px;cursor:pointer;user-select:none}
+.tt:focus-visible+.ttb{outline:2px solid var(--link)}
+.tree{font-size:14px;line-height:1.35}.tree ul{list-style:none;margin:0;padding:0}.tree ul ul{padding-left:12px}
+.tree a{display:flex;align-items:center;gap:6px;min-width:0;flex:1;padding:4px 6px;border-radius:5px;color:inherit}.tree a:hover{background:var(--line);text-decoration:none}
+.tree a.on{background:var(--line);font-weight:600}.tree .ic{width:18px;flex:none;text-align:center;display:inline-flex;justify-content:center;color:var(--muted)}
+.tree .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree details{margin:0}.tree summary{list-style:none;display:flex;align-items:center}.tree summary::-webkit-details-marker{display:none}
+.tree summary::before{content:'';flex:none;width:14px;height:14px;margin-right:2px;background:currentColor;opacity:.45;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 4l4 4-4 4' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E") center/14px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 4l4 4-4 4' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E") center/14px no-repeat;transition:transform .12s}
+.tree details[open]>summary::before{transform:rotate(90deg)}.tree .lf{display:flex;align-items:center}.tree .sp{width:16px;flex:none}
+.tree .tmore{color:var(--muted);font-size:13px;padding:6px 8px}
+@media (min-width:1100px){body.has-tree{padding-left:280px}.has-tree .tree{position:fixed;top:0;left:0;bottom:0;width:280px;overflow:auto;padding:20px 10px;border-right:1px solid var(--line);background:var(--soft)}}
+@media (max-width:1099px){.has-tree .ttb{display:inline-flex}.has-tree .tree{display:none;margin:8px 24px 0;padding:8px;border:1px solid var(--line);border-radius:8px;max-height:60vh;overflow:auto}.has-tree .tt:checked~.tree{display:block}.has-tree .page{padding-top:32px}}
+.views{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px;border-bottom:1px solid var(--line)}
+.views a{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;margin-bottom:-1px;color:var(--muted);font-size:14px;border-bottom:2px solid transparent}
+.views a:hover{color:var(--fg);text-decoration:none}.views a.on{color:var(--fg);border-bottom-color:var(--fg);font-weight:600}
+.dcard{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit;font-size:14px;min-width:0}
+a.dcard:hover{background:var(--soft);text-decoration:none}.dcard b{font-weight:600;overflow-wrap:anywhere}
+.pp{display:flex;gap:6px;font-size:13px;min-width:0}.pp i{font-style:normal;color:var(--muted);white-space:nowrap}.pp span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board{display:flex;gap:12px;overflow-x:auto;padding-bottom:8px;margin:0 0 4px}
+.bcol{flex:0 0 260px;display:flex;flex-direction:column;gap:6px;background:var(--soft);border-radius:8px;padding:8px}
+.bcol h4{display:flex;align-items:center;gap:6px;margin:0 0 2px;font-size:14px}.bcol h4 small{color:var(--muted);font-weight:400}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:#91918e}.bmore{color:var(--muted);font-size:13px;margin:2px 4px}
+.c-brown{background:#9f6b53}.c-orange{background:#d9730d}.c-yellow{background:#cb912f}.c-green{background:#448361}.c-blue{background:#337ea9}.c-purple{background:#9065b0}.c-pink{background:#c14c8a}.c-red{background:#d44c47}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:0 0 4px}
+.gcard{padding:0;overflow:hidden}.gcard b,.gcard .pp{margin:0 10px}.gcard b{margin-top:8px}.gcard>:last-child{margin-bottom:10px}
+.cover{display:block;aspect-ratio:16/9;background:var(--soft);border-bottom:1px solid var(--line)}.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.dblist{list-style:none;padding:0;margin:0 0 4px;border-top:1px solid var(--line)}.dblist li{border-bottom:1px solid var(--line)}
+.dblist .li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:8px 4px;color:inherit}.dblist a.li:hover{background:var(--soft);text-decoration:none}
+.cal{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:0 0 4px}
+.calhead{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line)}.calhead b{order:-1;margin-right:auto;font-size:15px}
+.calhead a{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;color:inherit;font-size:20px}.calhead a:hover{background:var(--soft);text-decoration:none}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.wd{padding:4px 8px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.day{min-height:96px;padding:4px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px;min-width:0}.day:nth-child(7n){border-right:0}
+.day.out{background:var(--soft)}.day.out .dn{opacity:.5}.dn{font-size:12px;color:var(--muted);padding:0 4px}.day.today .dn{color:#fff;background:#eb5757;border-radius:10px;align-self:flex-start;padding:0 6px}
+.ev{display:block;font-size:12px;padding:1px 6px;border-radius:4px;background:var(--soft);border:1px solid var(--line);color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a.ev:hover{text-decoration:none;border-color:var(--muted)}
+.day.out .ev{background:var(--bg)}.evmore{font-size:12px;color:var(--muted);padding:0 6px}
+@media (max-width:600px){.day{min-height:64px}.ev{font-size:11px;padding:0 3px}}
 @media (max-width:600px){.page{padding:32px 16px 64px}.title{font-size:32px}.card .thumb{display:none}}
 "#;
 
@@ -1644,8 +2247,8 @@ if(has('video'))document.querySelectorAll('.facade').forEach(function(f){f.query
 if(has('code')){css(CDN+'@highlightjs/cdn-assets@11.11.1/styles/github.min.css','(prefers-color-scheme: light)');css(CDN+'@highlightjs/cdn-assets@11.11.1/styles/github-dark.min.css','(prefers-color-scheme: dark)');js(CDN+'@highlightjs/cdn-assets@11.11.1/highlight.min.js').then(function(){document.querySelectorAll('pre.code code[class^=language-]').forEach(function(e){try{hljs.highlightElement(e)}catch(_){}})})}
 if(has('math')){css(CDN+'katex@0.16.22/dist/katex.min.css');js(CDN+'katex@0.16.22/dist/katex.min.js').then(function(){document.querySelectorAll('.math').forEach(function(e){try{katex.render(e.dataset.latex,e,{displayMode:e.classList.contains('block'),throwOnError:false})}catch(_){}})})}
 if(has('mermaid'))js(CDN+'mermaid@11.4.1/dist/mermaid.min.js').then(function(){mermaid.initialize({startOnLoad:false,theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'default'});mermaid.run({querySelector:'pre.mermaid'})});
-if(has('table'))document.querySelectorAll('table.db[data-more]').forEach(function(t){var next=t.dataset.more,busy=false,s=document.createElement('div');t.parentNode.appendChild(s);
-var io=new IntersectionObserver(function(es){if(!es[0].isIntersecting||busy||!next)return;busy=true;fetch(next).then(function(r){return r.json()}).then(function(d){t.tBodies[0].insertAdjacentHTML('beforeend',d.html);next=d.next;busy=false;if(!next)io.disconnect()}).catch(function(){busy=false})},{rootMargin:'600px'});io.observe(s)});
+if(has('table'))document.querySelectorAll('[data-more]').forEach(function(t){var box=t.tBodies?t.tBodies[0]:t,next=t.dataset.more,busy=false,s=document.createElement('div');t.after(s);
+var io=new IntersectionObserver(function(es){if(!es[0].isIntersecting||busy||!next)return;busy=true;fetch(next).then(function(r){return r.json()}).then(function(d){box.insertAdjacentHTML('beforeend',d.html);next=d.next;busy=false;if(!next)io.disconnect()}).catch(function(){busy=false})},{rootMargin:'600px'});io.observe(s)});
 })();
 "#;
 

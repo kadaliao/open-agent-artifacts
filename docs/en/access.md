@@ -77,7 +77,11 @@ Pages you can see whose parent you can't (someone shared just a subpage with you
   - Restoring from trash when the original parent is gone puts the node at the top level with the access settings it had, so it
     doesn't suddenly become visible to everyone.
 - **Public links**: when a share includes subpages, descendants with their own access settings are not part of it. Mentions and
-  link cards on the shared page that point outside the share don't show titles.
+  link cards on the shared page that point outside the share don't show titles. When a share includes subpages, the public page
+  shows the tree of the pages in it. A shared database shows **all of its views** as tabs (table, board, calendar, gallery, list),
+  so visitors see every row and column that any view shows. Hiding a column or filtering rows out of a view is a display setting,
+  not access control: to keep something off a public link, put it in a separate database, or give that database (or a parent
+  page) its own access settings so it leaves the share.
 
 ## API
 
