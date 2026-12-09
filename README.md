@@ -16,7 +16,7 @@ A two-and-a-half-minute tour (sound on):
 
 https://github.com/user-attachments/assets/bebe8805-f985-4347-ba82-beb298d0ba40
 
-**Live demo** (read-only): open [oaa.cclsp.top](https://oaa.cclsp.top) and click **Try the demo** to look around the full app,
+**Live demo** (read-only): open [oaa.cclsp.top](https://oaa.cclsp.top/p/t5JZPyTAiHJ4) and click **Try the demo** to look around the full app,
 or browse the [public link](https://oaa.cclsp.top/s/f2794929dd0b3ca426c1901214f9cf54) without signing in. Everything in it was
 published by an agent over MCP: docs, two databases, a dashboard that queries one of them, slides, a whiteboard, a sheet and
 a poll page.
