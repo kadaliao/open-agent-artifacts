@@ -1,6 +1,7 @@
 // 登录页：邮箱和密码；服务器配了 SSO（docs/m5-contract.md §3，auth_config.oidc）时上面多一个 SSO 按钮，文字是配置的 label。
 // only（OAA_OIDC_ONLY）时只显示 SSO，下面一个“用密码登录”的小入口（/login?password=1，保底）。
 // SSO 回调失败会带着错误码（?error=）跳回来：显示成对应的话，不显示提供方的原始报错；读完就从地址栏去掉。
+// 配了演示账号（auth_config.demo，OAA_DEMO_USER）时最下面多一个“进入演示（只读）”：不用密码，登录以后和正常登录一样。
 import { useState } from 'react'
 import { ssoErrorKey, ssoStartUrl } from './access/model'
 import { api, ApiError, type Me } from './api'
@@ -24,11 +25,13 @@ function takeSsoError(): string | null {
   return code
 }
 
-export function Login({ onDone, needsAdmin = false, oidc = null }: { onDone: (me: Me) => void; needsAdmin?: boolean; oidc?: OidcConfig | null }) {
+export function Login({ onDone, needsAdmin = false, oidc = null, demo = false }: { onDone: (me: Me) => void; needsAdmin?: boolean; oidc?: OidcConfig | null; demo?: boolean }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [demoBusy, setDemoBusy] = useState(false)
+  const [demoError, setDemoError] = useState<string | null>(null)
   const [ssoError] = useState(() => ssoErrorKey(takeSsoError()))
   const path = usePath()
   const showPassword = !oidc?.only || /[?&]password=1(&|$)/.test(path)
@@ -45,6 +48,18 @@ export function Login({ onDone, needsAdmin = false, oidc = null }: { onDone: (me
     } catch (err) {
       setError(err instanceof ApiError && (err.status === 401 || err.status === 400) ? t('loginFailed') : err instanceof Error ? err.message : String(err))
       setBusy(false)
+    }
+  }
+
+  const enterDemo = async () => {
+    if (busy || demoBusy) return
+    setDemoBusy(true)
+    setDemoError(null)
+    try {
+      onDone(await api.demoLogin())
+    } catch (err) {
+      setDemoError(err instanceof Error ? err.message : String(err))
+      setDemoBusy(false)
     }
   }
 
@@ -96,7 +111,7 @@ export function Login({ onDone, needsAdmin = false, oidc = null }: { onDone: (me
                 {error}
               </div>
             )}
-            <button className="btn btn-primary btn-block" disabled={busy}>
+            <button className="btn btn-primary btn-block" disabled={busy || demoBusy}>
               {busy ? t('loggingIn') : t('login')}
             </button>
           </>
@@ -111,6 +126,21 @@ export function Login({ onDone, needsAdmin = false, oidc = null }: { onDone: (me
           >
             {t('loginWithPassword')}
           </a>
+        )}
+        {demo && (
+          <>
+            <div className="login-or" aria-hidden>
+              <span>{t('loginOr')}</span>
+            </div>
+            <button type="button" className="btn btn-block" onClick={enterDemo} disabled={busy || demoBusy} data-testid="demo-login">
+              {demoBusy ? t('demoEntering') : t('demoLogin')}
+            </button>
+            {demoError && (
+              <div className="form-error" role="alert">
+                {demoError}
+              </div>
+            )}
+          </>
         )}
       </form>
     </div>

@@ -501,6 +501,10 @@ class AuthConfigBody(BaseModel):
     """允许跨源嵌入的宿主（`OAA_ALLOWED_ORIGINS`，加上 `OAA_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
     iframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段
     """
+    demo: Optional[bool] = None
+    """演示登录（`OAA_DEMO_USER`，本地登录模式）：配了、账号在、而且在它所在的每个工作区都只是 viewer。
+    登录页显示“进入演示（只读）”，点了 `POST /api/v1/auth/demo`。旧版服务器没有这个字段
+    """
     mode: AuthMode
     """登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）"""
     needs_admin: Optional[bool] = None
@@ -1070,6 +1074,10 @@ class MePatch(BaseModel):
 
 class MeUser(BaseModel):
     avatar: Optional[str] = None
+    demo: Optional[bool] = None
+    """演示账号（`OAA_DEMO_USER`）：只能看，改东西的接口都回 403 `demo_read_only`（自己的资料、密码也不能改）。
+    旧版服务器没有这个字段
+    """
     email: Optional[str] = None
     id: str
     kind: PrincipalKind

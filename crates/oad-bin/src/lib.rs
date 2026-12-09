@@ -593,6 +593,8 @@ pub async fn start(env: &Env) -> Result<Running, String> {
             trusted_proxies: oad_server::client_ip::TrustedProxies::parse(
                 &env.get("OAA_TRUSTED_PROXIES").unwrap_or_default(),
             )?,
+            // 演示账号的邮箱；不是本地登录模式时服务器启动时打警告、不管它
+            demo_user: env.get("OAA_DEMO_USER"),
             ..ServerConfig::default()
         },
         artifacts: artifact_limits(env)?,

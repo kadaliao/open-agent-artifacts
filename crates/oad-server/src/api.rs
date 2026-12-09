@@ -28,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/config", get(auth_config))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
+        .route("/auth/demo", post(crate::demo::demo_login))
         .route("/me", get(me).patch(crate::members::update_me))
         .route("/workspaces/{ws}/pages", get(list_pages).post(create_page))
         .route("/workspaces/{ws}/events", get(events))
@@ -71,6 +72,7 @@ pub(crate) type ApiResult<T> = Result<T, ApiError>;
 #[openapi(paths(
     auth_config,
     login,
+    crate::demo::demo_login,
     logout,
     me,
     list_pages,
@@ -117,7 +119,18 @@ pub fn query_token(query: Option<&str>) -> Option<&str> {
         .map(|(_, v)| v)
 }
 
+/// 认出调用者。`/api/v1` 里认人都走这里（[`Auth`]、协同编辑和 room 的 WebSocket、文件）：
+/// 认出来是演示账号（`OAA_DEMO_USER`）、请求又要改东西时在这里就拒绝（403 `demo_read_only`，见 [`crate::demo`]）。
 pub async fn authenticate(state: &AppState, parts: &Parts) -> ApiResult<Option<Principal>> {
+    let who = identify(state, parts).await?;
+    if let Some(p) = &who {
+        crate::demo::guard(state, parts, p).await?;
+    }
+    Ok(who)
+}
+
+/// 只认人，不管演示账号只读那一条：限流那一层用（它改东西的请求照样按它自己算额度），别的地方用 [`authenticate`]。
+pub(crate) async fn identify(state: &AppState, parts: &Parts) -> ApiResult<Option<Principal>> {
     // 限流那一层已经认过了
     if let Some(Authed(p)) = parts.extensions.get::<Authed>() {
         return Ok(Some(p.clone()));
@@ -203,6 +216,10 @@ pub(crate) struct AuthConfigBody {
     /// OIDC 登录（`OAA_OIDC_*`）：登录页的 SSO 按钮打开 `/api/v1/auth/oidc/start?next=…`。没配是 null。旧版服务器没有这个字段
     #[schema(required = false)]
     oidc: Option<OidcInfo>,
+    /// 演示登录（`OAA_DEMO_USER`，本地登录模式）：配了、账号在、而且在它所在的每个工作区都只是 viewer。
+    /// 登录页显示“进入演示（只读）”，点了 `POST /api/v1/auth/demo`。旧版服务器没有这个字段
+    #[schema(required = false)]
+    demo: bool,
 }
 
 /// 登录页的 SSO 按钮。
@@ -227,6 +244,7 @@ pub(crate) async fn auth_config(
     let needs_admin = mode == oad_core::AuthMode::Local
         && oidc.is_none()
         && s.core.storage.count_users().await? == 0;
+    let demo = crate::demo::available(&s).await?;
     Ok(Json(AuthConfigBody {
         mode,
         timezone: oad_core::tz::name(&s.core.timezone),
@@ -234,6 +252,7 @@ pub(crate) async fn auth_config(
         allowed_origins,
         needs_admin,
         oidc,
+        demo,
     }))
 }
 
@@ -339,6 +358,10 @@ pub(crate) struct MeUser {
     /// zh / en / null（跟浏览器）
     locale: Option<String>,
     timezone: Option<String>,
+    /// 演示账号（`OAA_DEMO_USER`）：只能看，改东西的接口都回 403 `demo_read_only`（自己的资料、密码也不能改）。
+    /// 旧版服务器没有这个字段
+    #[schema(required = false)]
+    demo: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -370,6 +393,7 @@ pub(crate) async fn me_json(s: &AppState, p: &Principal) -> ApiResult<Me> {
         })
         .collect();
     let prefs = s.core.storage.user_prefs(&user.id).await?;
+    let demo = crate::demo::is_demo(s, p).await?;
     Ok(Me {
         user: MeUser {
             id: user.id,
@@ -379,6 +403,7 @@ pub(crate) async fn me_json(s: &AppState, p: &Principal) -> ApiResult<Me> {
             avatar: prefs.avatar,
             locale: prefs.locale,
             timezone: prefs.timezone,
+            demo,
         },
         workspaces,
     })

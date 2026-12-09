@@ -849,6 +849,10 @@
             },
             "type": "array"
           },
+          "demo": {
+            "description": "演示登录（`OAA_DEMO_USER`，本地登录模式）：配了、账号在、而且在它所在的每个工作区都只是 viewer。\n登录页显示“进入演示（只读）”，点了 `POST /api/v1/auth/demo`。旧版服务器没有这个字段",
+            "type": "boolean"
+          },
           "mode": {
             "$ref": "#/components/schemas/AuthMode",
             "description": "登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）"
@@ -2611,6 +2615,10 @@
               "string",
               "null"
             ]
+          },
+          "demo": {
+            "description": "演示账号（`OAA_DEMO_USER`）：只能看，改东西的接口都回 403 `demo_read_only`（自己的资料、密码也不能改）。\n旧版服务器没有这个字段",
+            "type": "boolean"
           },
           "email": {
             "type": [
@@ -8130,6 +8138,61 @@
           {}
         ],
         "summary": "GET /auth/config",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/demo": {
+      "post": {
+        "description": "演示登录（`OAA_DEMO_USER`，本地登录模式）：不用密码，以配的演示账号登录，Set-Cookie 带会话（1 天）。这个账号只能看：改东西的接口都回 403 `demo_read_only`（退出登录、库的查询、文件签名、把通知标成已读除外），自己的资料、密码也不能改。没配演示账号时 404；账号在哪个工作区不只是 viewer 时 403（不让进）；每个 IP 每小时最多 20 次，超了 429 + Retry-After。",
+        "operationId": "demo_login",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "登录了，Set-Cookie 带会话（Max-Age 86400）"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "没有权限"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "找不到"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "请求太多"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "演示登录（`OAA_DEMO_USER`，本地登录模式）：不用密码，以配的演示账号登录，Set-Cookie 带会话（1 天）。这个账号只能看：改东西的接口都回 403 `demo_read_only`（退出登录、库的查询、文件签名、把通知标成已读除外），自己的资料、密码也不能改。没配演示账号时 404；账号在哪个工作区不只是 viewer 时 403（不让进）；每个 IP 每小时最多 20 次，超了 429 + Retry-After。",
         "tags": [
           "auth"
         ]

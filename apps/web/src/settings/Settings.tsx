@@ -1,5 +1,6 @@
 // 设置：个人（名字、头像、语言、主题、密码）、工作区（名字、图标、成员和角色、邀请链接）、Agent、类型；
 // 管理员另有用户组、审计日志、安全与集成（docs/m5-contract.md §2、§4、§5），别人看不到这三项。
+// 演示账号（me.user.demo）：名字、头像、密码不能改，不显示改的地方；语言只存在本机（不发 PATCH /me）。
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, type Invite, type Me, type Member, type Role } from '../api'
 import AgentsPage from '../AgentsPage'
@@ -83,6 +84,7 @@ function Profile({ store, me, onMe }: { store: PageStore; me: Me; onMe: (me: Me)
   const file = useRef<HTMLInputElement>(null)
   const theme = useTheme()
   const pref = getLocalePref()
+  const demo = !!me.user.demo
 
   const patch = async (b: Parameters<typeof api.patchMe>[0]) => {
     try {
@@ -101,7 +103,8 @@ function Profile({ store, me, onMe }: { store: PageStore; me: Me; onMe: (me: Me)
   }
   const pickLocale = (p: LocalePref) => {
     const l = setLocale(p)
-    api.patchMe({ locale: p === 'auto' ? null : l }).catch(() => {})
+    // 演示账号改不了服务器上的资料：只存在本机
+    if (!demo) api.patchMe({ locale: p === 'auto' ? null : l }).catch(() => {})
   }
   const upload = async (f: File) => {
     setUploading(true)
@@ -139,21 +142,32 @@ function Profile({ store, me, onMe }: { store: PageStore; me: Me; onMe: (me: Me)
                 {initials(me.user.name)}
               </span>
             )}
-            <button className="btn btn-sm" onClick={() => file.current?.click()} disabled={uploading}>
-              {uploading ? t('saving') : t('uploadAvatar')}
-            </button>
-            {me.user.avatar && (
-              <button className="btn btn-sm" onClick={() => patch({ avatar: null })}>
-                {t('removeAvatar')}
-              </button>
+            {!demo && (
+              <>
+                <button className="btn btn-sm" onClick={() => file.current?.click()} disabled={uploading}>
+                  {uploading ? t('saving') : t('uploadAvatar')}
+                </button>
+                {me.user.avatar && (
+                  <button className="btn btn-sm" onClick={() => patch({ avatar: null })}>
+                    {t('removeAvatar')}
+                  </button>
+                )}
+                <input ref={file} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+              </>
             )}
-            <input ref={file} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
           </div>
         </div>
-        <label className="set-row">
-          <span className="set-label">{t('profileName')}</span>
-          <input className="set-input" value={name} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} maxLength={60} />
-        </label>
+        {demo ? (
+          <div className="set-row">
+            <span className="set-label">{t('profileName')}</span>
+            <span className="set-value">{me.user.name}</span>
+          </div>
+        ) : (
+          <label className="set-row">
+            <span className="set-label">{t('profileName')}</span>
+            <input className="set-input" value={name} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} maxLength={60} />
+          </label>
+        )}
         {me.user.email && (
           <div className="set-row">
             <span className="set-label">{t('profileEmail')}</span>
@@ -192,31 +206,38 @@ function Profile({ store, me, onMe }: { store: PageStore; me: Me; onMe: (me: Me)
             ))}
           </div>
         </div>
+        {demo && (
+          <p className="muted" data-testid="demo-profile-note">
+            {t('demoProfileNote')}
+          </p>
+        )}
         <div className="set-foot">
           <Flash msg={msg} />
         </div>
       </section>
 
-      <section className="set-card">
-        <h2 className="set-h2">{t('password')}</h2>
-        <form className="set-pw" onSubmit={changePw}>
-          <input type="text" name="username" autoComplete="username" value={me.user.email ?? ''} hidden readOnly />
-          <label className="field">
-            <span>{t('currentPassword')}</span>
-            <input type="password" autoComplete="current-password" value={pw.cur} onChange={(e) => setPw({ ...pw, cur: e.target.value })} />
-          </label>
-          <label className="field">
-            <span>{t('newPassword')}</span>
-            <input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-          </label>
-          <div className="set-foot">
-            <button className="btn" disabled={!pw.cur || !pw.next}>
-              {t('changePassword')}
-            </button>
-            <Flash msg={pwMsg} />
-          </div>
-        </form>
-      </section>
+      {!demo && (
+        <section className="set-card">
+          <h2 className="set-h2">{t('password')}</h2>
+          <form className="set-pw" onSubmit={changePw}>
+            <input type="text" name="username" autoComplete="username" value={me.user.email ?? ''} hidden readOnly />
+            <label className="field">
+              <span>{t('currentPassword')}</span>
+              <input type="password" autoComplete="current-password" value={pw.cur} onChange={(e) => setPw({ ...pw, cur: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>{t('newPassword')}</span>
+              <input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+            </label>
+            <div className="set-foot">
+              <button className="btn" disabled={!pw.cur || !pw.next}>
+                {t('changePassword')}
+              </button>
+              <Flash msg={pwMsg} />
+            </div>
+          </form>
+        </section>
+      )}
     </div>
   )
 }

@@ -109,6 +109,8 @@ export function App() {
   const [needsAdmin, setNeedsAdmin] = useState(false)
   // 配了 SSO（docs/m5-contract.md §3）：登录页显示 SSO 按钮
   const [oidc, setOidc] = useState<{ label: string; only: boolean } | null>(null)
+  // 配了演示账号（OAA_DEMO_USER）：登录页显示“进入演示（只读）”
+  const [demo, setDemo] = useState(false)
 
   const boot = useCallback(async () => {
     setBootError(null)
@@ -120,6 +122,7 @@ export function App() {
       const cfg = await config
       const { mode, needs_admin } = cfg
       setNeedsAdmin(!!needs_admin)
+      setDemo(!!cfg.demo)
       // auth_config.oidc（B 合并后进 OpenAPI）：{ label, only } | null
       const o = (cfg as { oidc?: { label?: string; only?: boolean } | null }).oidc
       setOidc(o ? { label: o.label || 'SSO', only: !!o.only } : null)
@@ -184,6 +187,7 @@ export function App() {
       <Login
         needsAdmin={needsAdmin}
         oidc={oidc}
+        demo={demo}
         onDone={(me) => {
           // 换了个人登录：别用上一个人留下的缓存
           const prev = storageGet<Me>(ME_KEY)
@@ -235,9 +239,11 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
   const PageView = usePageView()
   // 打开的是作品：不等编辑器那个包，直接用作品页（只在“是不是作品”变了时重画）
   const isArtifact = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => !!pageId && store?.pages.get(pageId)?.kind === 'artifact')
-  // 这一页能不能改：服务器给了这一页上我的角色（my_role，docs/m5-contract.md §1.6）就按它，没给按工作区角色
-  const wsCanWrite = !!ws && ws.role !== 'viewer'
-  const pageCanWrite = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => canWriteNode(pageId ? store?.pages.get(pageId) : null, wsCanWrite))
+  // 这一页能不能改：服务器给了这一页上我的角色（my_role，docs/m5-contract.md §1.6）就按它，没给按工作区角色。
+  // 演示账号什么都不能改（节点上单独授了编辑也一样，服务器会拒绝）
+  const demo = !!me.user.demo
+  const wsCanWrite = !!ws && ws.role !== 'viewer' && !demo
+  const pageCanWrite = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => !demo && canWriteNode(pageId ? store?.pages.get(pageId) : null, wsCanWrite))
   const full = fullOf(path)
   const print = printOf(path)
 
@@ -280,7 +286,7 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
   }, [path])
 
   if (!ws || !store) return <div className="splash">{t('error')}</div>
-  const canWrite = ws.role !== 'viewer'
+  const canWrite = wsCanWrite
   // /p/{id}/print：文档的打印视图（只有标题和正文）
   if (print)
     return (

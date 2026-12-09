@@ -500,6 +500,20 @@ input {
   outline: none;
   box-shadow: 0 0 0 3px var(--oad-accent-soft);
 }
+/* 演示账号的提醒（OAA_DEMO_USER） */
+.side-demo {
+  flex: none;
+  margin: 6px 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--oad-accent-soft);
+  color: var(--oad-fg-2);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .side-foot {
   flex: none;
   display: flex;

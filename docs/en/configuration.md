@@ -93,12 +93,37 @@ Log level uses the standard `RUST_LOG` (default `info`), e.g. `RUST_LOG=warn` or
 | `OAA_AUTH` | `--auth` | `local` | `local`: built-in accounts; `header`: a host app signs people in and forwards user headers; `none`: single local user, no sign-in; `jwt`: the host signs JWTs (see [Embedding](embedding.md#jwt)) |
 | `OAA_ADMIN_EMAIL`, `OAA_ADMIN_PASSWORD` | | none | `local` mode: when there are no users yet, create the admin (workspace owner) at startup. Ignored once any user exists |
 | `OAA_SIGNUP` | | `invite` | `local` mode sign-up: `invite` only with an invite link; `open` anyone; `off` nobody |
+| `OAA_DEMO_USER` | | none | `local` mode: email of an existing account that visitors can use without a password, read-only (a "Try the demo (read-only)" button on the sign-in page). The account must be a viewer in every workspace it belongs to. See [Demo sign-in](#demo-sign-in) |
 | `OAA_USER_PASSWORD` | | none | Password for `open-agent-artifacts user add`; read from the terminal if unset |
 | `OAA_HEADER_SECRET` | | none | Required in `header` mode: the `X-OAD-Secret` request header must match it |
 | `OAA_JWT_SECRET` | | none | `jwt` mode: HS256 / HS384 / HS512 shared secret (give this and/or `OAA_JWT_JWKS_URL`) |
 | `OAA_JWT_JWKS_URL` | | none | `jwt` mode: JWKS URL (RS256 / RS384 / RS512, ES256 / ES384, EdDSA). Cached by kid for 10 minutes; an unknown kid triggers a refetch (at most every 30 seconds) |
 | `OAA_JWT_ISSUER`, `OAA_JWT_AUDIENCE` | | none | `jwt` mode: check `iss` / `aud` when set |
 | `OAA_JWT_LEEWAY` | | `60` | `jwt` mode: allowed clock skew for expiry (seconds) |
+
+### Demo sign-in
+
+For a public showcase, visitors can look around without an account. Create a user with the viewer role, then point `OAA_DEMO_USER` at it:
+
+```sh
+OAA_USER_PASSWORD="$(openssl rand -hex 16)" open-agent-artifacts user add --email demo@example.com --name Demo --role viewer --data-dir ./data
+OAA_DEMO_USER=demo@example.com open-agent-artifacts serve --data-dir ./data
+```
+
+- The sign-in page shows **Try the demo (read-only)**, also when `OAA_OIDC_ONLY` hides the password form. It calls `POST /api/v1/auth/demo`,
+  which signs the visitor in as that account without a password. Demo sessions last 1 day. Each IP (IPv6: each /64) can start 20 per hour;
+  after that it gets 429 with `Retry-After`. Each one is audited as `auth.login` with method `demo`.
+- The account must be a **viewer in every workspace it belongs to**. If it isn't, or doesn't exist, the button is hidden, `POST /auth/demo` is
+  refused (403 / 404) and the server logs why. Only `local` sign-in supports it; in other modes the setting is ignored with a warning at startup.
+- Read-only is enforced by the server, not just the web app: any request from that account that isn't `GET` / `HEAD` / `OPTIONS` gets
+  403 `demo_read_only`, except a short allowlist of requests that change nothing others can see: `POST /auth/logout`,
+  `POST /databases/{id}/query` (a read), `POST /files/sign` and `POST /me/notifications/read`. So it can't edit its profile, password or
+  language (the web app keeps language and theme on the device), post comments, write artifact state or database rows, or edit pages; the
+  collaborative-editing WebSocket is read-only for it even where a page grants it edit access. The check is by account, so signing in to it
+  with its password is just as read-only.
+- Since the demo account can't leave comments or write shared state, a public demo doesn't need a nightly reset.
+- It sees everything a viewer sees, including the workspace's member list (names and emails). Keep private material on another server, or
+  behind page access settings it isn't granted.
 
 ### SSO (OIDC)
 

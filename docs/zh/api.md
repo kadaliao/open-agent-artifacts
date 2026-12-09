@@ -43,6 +43,7 @@ WebSocket（`/api/v1/sync/{page}`）在浏览器里带不了请求头，用 cook
 | `bad_request` | 400 | 参数不对 |
 | `unauthorized` | 401 | 没登录 / token 不对 |
 | `forbidden` | 403 | 没权限（只读成员写、不是成员……） |
+| `demo_read_only` | 403 | 演示账号（`OAA_DEMO_USER`）要改东西，见[配置](configuration.md#演示登录) |
 | `not_found` | 404 | 没有（没权限看的也当没有） |
 | `conflict` | 409 | 冲突（名字重复、邮箱注册过） |
 | `gone` | 410 | 有过、现在失效了（邀请过期 / 撤销） |

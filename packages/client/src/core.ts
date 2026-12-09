@@ -288,6 +288,8 @@ export function createClient(opts: ClientOptions = {}, extra: ClientPlugins = {}
     // ---------- 登录、自己 ----------
     authConfig: () => call('get', '/auth/config') as Promise<AuthConfig>,
     login: (email: string, password: string) => call('post', '/auth/login', { body: { email, password } }),
+    /** 演示登录（服务器配了 OAA_DEMO_USER 时，auth_config.demo 为 true）：不用密码，以只读的演示账号登录 */
+    demoLogin: () => call('post', '/auth/demo'),
     logout: () => call('post', '/auth/logout'),
     signup: (b: BodyOf<'/auth/signup', 'post'>) => call('post', '/auth/signup', { body: b }),
     me: () => call('get', '/me'),

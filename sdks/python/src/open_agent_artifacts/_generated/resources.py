@@ -1078,6 +1078,26 @@ class AuthResource:
             timeout=timeout,
         )
 
+    def demo(
+        self,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Me:
+        """演示登录（`OAA_DEMO_USER`，本地登录模式）：不用密码，以配的演示账号登录，Set-Cookie 带会话（1 天）。这个账号只能看：改东西的接口都回 403 `demo_read_only`（退出登录、库的查询、文件签名、把通知标成已读除外），自己的资料、密码也不能改。没配演示账号时 404；账号在哪个工作区不只是 viewer 时 403（不让进）；每个 IP 每小时最多 20 次，超了 429 + Retry-After。
+
+        `POST /api/v1/auth/demo`
+        """
+        return self._client._call(
+            "POST",
+            "/auth/demo",
+            cast=Me,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
     def logout(
         self,
         *,
@@ -4584,6 +4604,26 @@ class AsyncAuthResource:
             "/auth/login",
             body={"email": email, "password": password},
             extra_body=extra_body,
+            cast=Me,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
+        )
+
+    async def demo(
+        self,
+        *,
+        extra_headers: Optional[Headers] = None,
+        extra_query: Optional[Query] = None,
+        timeout: Union[TimeoutTypes, NotGiven] = NOT_GIVEN,
+    ) -> Me:
+        """演示登录（`OAA_DEMO_USER`，本地登录模式）：不用密码，以配的演示账号登录，Set-Cookie 带会话（1 天）。这个账号只能看：改东西的接口都回 403 `demo_read_only`（退出登录、库的查询、文件签名、把通知标成已读除外），自己的资料、密码也不能改。没配演示账号时 404；账号在哪个工作区不只是 viewer 时 403（不让进）；每个 IP 每小时最多 20 次，超了 429 + Retry-After。
+
+        `POST /api/v1/auth/demo`
+        """
+        return await self._client._call(
+            "POST",
+            "/auth/demo",
             cast=Me,
             extra_headers=extra_headers,
             extra_query=extra_query,

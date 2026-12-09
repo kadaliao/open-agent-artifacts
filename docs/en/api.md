@@ -46,6 +46,7 @@ setting > `Accept-Language` > Chinese); programs should look at `code`:
 | `bad_request` | 400 | Invalid parameters |
 | `unauthorized` | 401 | Not signed in / bad token |
 | `forbidden` | 403 | Not allowed (read-only member writing, not a member…) |
+| `demo_read_only` | 403 | The demo account (`OAA_DEMO_USER`) tried to change something; see [Configuration](configuration.md#demo-sign-in) |
 | `not_found` | 404 | Doesn't exist (or you can't see it) |
 | `conflict` | 409 | Conflict (duplicate name, email already registered) |
 | `gone` | 410 | Existed but no longer valid (expired / revoked invite) |

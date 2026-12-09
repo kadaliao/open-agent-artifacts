@@ -91,12 +91,33 @@
 | `OAA_AUTH` | `--auth` | `local` | `local`：内置账号；`header`：宿主在前面登录、转发时带用户头；`none`：本机单人，不登录；`jwt`：宿主签 JWT（见[嵌入](embedding.md#jwt)） |
 | `OAA_ADMIN_EMAIL`、`OAA_ADMIN_PASSWORD` | | 无 | `local` 模式：还没有任何用户时，启动时用它们建管理员（工作区所有者）。已经有用户就不管 |
 | `OAA_SIGNUP` | | `invite` | `local` 模式的注册：`invite` 只能凭邀请链接；`open` 谁都能注册；`off` 不能注册 |
+| `OAA_DEMO_USER` | | 无 | `local` 模式：一个已有账号的邮箱，访客不用密码就能以它登录，只能看（登录页多一个“进入演示（只读）”）。这个账号在它所在的每个工作区都要是 viewer。见[演示登录](#演示登录) |
 | `OAA_USER_PASSWORD` | | 无 | `open-agent-artifacts user add` 用的密码；没设就从终端读一行 |
 | `OAA_HEADER_SECRET` | | 无 | `header` 模式必填：请求头 `X-OAD-Secret` 要和它一样才认 |
 | `OAA_JWT_SECRET` | | 无 | `jwt` 模式：HS256 / HS384 / HS512 的共享密钥（和 `OAA_JWT_JWKS_URL` 至少给一个） |
 | `OAA_JWT_JWKS_URL` | | 无 | `jwt` 模式：JWKS 地址（RS256 / RS384 / RS512、ES256 / ES384、EdDSA）。按 kid 缓存 10 分钟，遇到不认识的 kid 再取（最多 30 秒一次） |
 | `OAA_JWT_ISSUER`、`OAA_JWT_AUDIENCE` | | 无 | `jwt` 模式：设了就检查 `iss` / `aud` |
 | `OAA_JWT_LEEWAY` | | `60` | `jwt` 模式：过期时间允许的误差（秒） |
+
+### 演示登录
+
+公开演示时，访客不用账号也能进来看。先建一个 viewer 角色的账号，再让 `OAA_DEMO_USER` 指向它：
+
+```sh
+OAA_USER_PASSWORD="$(openssl rand -hex 16)" open-agent-artifacts user add --email demo@example.com --name 演示 --role viewer --data-dir ./data
+OAA_DEMO_USER=demo@example.com open-agent-artifacts serve --data-dir ./data
+```
+
+- 登录页多一个 **进入演示（只读）** 按钮，`OAA_OIDC_ONLY` 把密码表单藏起来时也有。点了调 `POST /api/v1/auth/demo`：不用密码，以这个账号登录。
+  演示的会话 1 天过期。每个 IP（IPv6 按 /64 算）每小时最多进 20 次，超了回 429，带 `Retry-After`。每次都记审计，`auth.login`，方式是 `demo`。
+- 这个账号**在它所在的每个工作区都要是 viewer**。不是（或者没有这个账号）时不显示按钮，`POST /auth/demo` 拒绝（403 / 404），日志里写为什么。
+  只有 `local` 登录方式支持；别的方式下不管这个设置，启动时打一行警告。
+- 只读由服务器保证，不只是网页上不显示：这个账号发的请求，不是 `GET` / `HEAD` / `OPTIONS` 的一律 403 `demo_read_only`，只放行几个不改别人看得到的东西的：
+  `POST /auth/logout`、`POST /databases/{id}/query`（查询，只读）、`POST /files/sign`、`POST /me/notifications/read`。所以它改不了自己的资料、密码、语言
+  （网页把语言和主题存在这台设备上），发不了评论，写不了作品的状态和库的行，改不了页面；协同编辑的 WebSocket 对它也只读，页面上单独授了它编辑也一样。
+  按账号认：用密码登录这个账号也一样只读。
+- 演示账号发不了评论、写不了共享状态，公开演示不用每晚重置数据。
+- 它看得到 viewer 能看到的一切，包括工作区的成员列表（名字和邮箱）。不想给人看的放在别的服务器上，或者用页面的访问设置挡住（不授给它）。
 
 ### SSO（OIDC）
 

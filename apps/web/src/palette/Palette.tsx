@@ -61,7 +61,6 @@ function localHits(pages: { id: string; title: string; icon?: string | null; kin
 }
 
 export function Palette({ store, me, pageId, onClose }: { store: PageStore; me: Me; pageId: string | null; onClose: () => void }) {
-  void me
   const pages = usePages(store)
   const byId = useMemo(() => new Map(pages.map((p) => [p.id, p])), [pages])
   const [q, setQ] = useState('')
@@ -134,7 +133,8 @@ export function Palette({ store, me, pageId, onClose }: { store: PageStore; me: 
       run: () => {
         close()
         const next = setLocale(getLocale() === 'en' ? 'zh' : 'en')
-        api.patchMe({ locale: next }).catch(() => {})
+        // 演示账号改不了服务器上的资料：只存在本机
+        if (!me.user.demo) api.patchMe({ locale: next }).catch(() => {})
       },
     },
     { id: 'sidebar', label: 'cmdToggleSidebar', kw: 'sidebar celan', icon: '⇤', keys: '⌘\\', run: cmd('sidebar') },

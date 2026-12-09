@@ -380,6 +380,10 @@ pub struct AuthConfigBody {
     /// iframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_origins: Option<Vec<String>>,
+    /// 演示登录（`OAA_DEMO_USER`，本地登录模式）：配了、账号在、而且在它所在的每个工作区都只是 viewer。
+    /// 登录页显示“进入演示（只读）”，点了 `POST /api/v1/auth/demo`。旧版服务器没有这个字段
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub demo: Option<bool>,
     /// 登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）
     pub mode: AuthMode,
     /// 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
@@ -1568,6 +1572,10 @@ pub struct MePatch {
 pub struct MeUser {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// 演示账号（`OAA_DEMO_USER`）：只能看，改东西的接口都回 403 `demo_read_only`（自己的资料、密码也不能改）。
+    /// 旧版服务器没有这个字段
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub demo: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     pub id: String,

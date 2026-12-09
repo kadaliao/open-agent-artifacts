@@ -2,6 +2,7 @@
 //! 没登录、没权限、页面不存在：升级后发 auth 的 permission-denied 再关连接。
 //! 连着的时候权限被收回（看不到了）：用关闭码 4404（reason `not_found`）关，客户端不要重连；
 //! 能写变成只能看（或者反过来）：普通地关，客户端重连后按新的角色进来。
+//! 演示账号（`OAA_DEMO_USER`）总是只读：节点上单独授了编辑也一样（见 [`crate::demo`]）。
 use crate::AppState;
 use crate::api::authenticate;
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
@@ -74,8 +75,11 @@ async fn serve(
             return;
         }
     };
+    // 演示账号只能看：查不出来是不是时也按只读算
+    let demo = crate::demo::is_demo(&s, &who).await.unwrap_or(true);
+    let writable = role.can_write() && !demo;
     let me = who.clone();
-    let conn = match s.core.hub.join(&page_id, !role.can_write(), who).await {
+    let conn = match s.core.hub.join(&page_id, !writable, who).await {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!(page = %page_id, "加入同步失败：{e}");
@@ -94,7 +98,7 @@ async fn serve(
             }
             _ = crate::access::next_change(&mut changes) => {
                 match s.core.page_for(&page_id, &me, false).await {
-                    Ok((_, now)) if now.can_write() == role.can_write() => {}
+                    Ok((_, now)) if (now.can_write() && !demo) == writable => {}
                     // 能不能写变了：重连后按新的角色进来
                     Ok(_) => {
                         let _ = sink.send(WsMessage::Close(None)).await;

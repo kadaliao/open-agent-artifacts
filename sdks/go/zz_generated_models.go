@@ -822,6 +822,9 @@ type AuthConfigBody struct {
 	// AllowedOrigins 允许跨源嵌入的宿主（`OAA_ALLOWED_ORIGINS`，加上 `OAA_PUBLIC_URL` 的 origin），如 `https://app.example.com`。
 	// iframe 里的网页只认这些 origin（和同源）发来的 `oad:token`；`/api/v1` 也只对它们回 CORS 头。旧版服务器没有这个字段
 	AllowedOrigins Opt[[]string] `json:"allowed_origins"`
+	// Demo 演示登录（`OAA_DEMO_USER`，本地登录模式）：配了、账号在、而且在它所在的每个工作区都只是 viewer。
+	// 登录页显示“进入演示（只读）”，点了 `POST /api/v1/auth/demo`。旧版服务器没有这个字段
+	Demo Opt[bool] `json:"demo"`
 	// Mode 登录方式：local（账号密码）/ header（宿主反代带身份头）/ none（不登录，单人）/ jwt（宿主签的 JWT）
 	Mode AuthMode `json:"mode"`
 	// NeedsAdmin 账号密码登录（local）而服务器上一个账号也没有：谁都登录不了，要先建管理员
@@ -836,9 +839,12 @@ type AuthConfigBody struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m AuthConfigBody) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 6)
+	o := make(map[string]any, 7)
 	if m.AllowedOrigins.IsSet() {
 		o["allowed_origins"] = m.AllowedOrigins
+	}
+	if m.Demo.IsSet() {
+		o["demo"] = m.Demo
 	}
 	o["mode"] = m.Mode
 	if m.NeedsAdmin.IsSet() {
@@ -2316,10 +2322,13 @@ func (m MePatch) MarshalJSON() ([]byte, error) {
 
 // MeUser 是接口里的一个模型（docs/openapi.json）。
 type MeUser struct {
-	Avatar Opt[string]   `json:"avatar"`
-	Email  Opt[string]   `json:"email"`
-	ID     string        `json:"id"`
-	Kind   PrincipalKind `json:"kind"`
+	Avatar Opt[string] `json:"avatar"`
+	// Demo 演示账号（`OAA_DEMO_USER`）：只能看，改东西的接口都回 403 `demo_read_only`（自己的资料、密码也不能改）。
+	// 旧版服务器没有这个字段
+	Demo  Opt[bool]     `json:"demo"`
+	Email Opt[string]   `json:"email"`
+	ID    string        `json:"id"`
+	Kind  PrincipalKind `json:"kind"`
 	// Locale zh / en / null（跟浏览器）
 	Locale   Opt[string] `json:"locale"`
 	Name     string      `json:"name"`
@@ -2328,9 +2337,12 @@ type MeUser struct {
 
 // MarshalJSON 只写设置了的可选字段：Opt 没设置的不发，oad.Null 的发 null。
 func (m MeUser) MarshalJSON() ([]byte, error) {
-	o := make(map[string]any, 7)
+	o := make(map[string]any, 8)
 	if m.Avatar.IsSet() {
 		o["avatar"] = m.Avatar
+	}
+	if m.Demo.IsSet() {
+		o["demo"] = m.Demo
 	}
 	if m.Email.IsSet() {
 		o["email"] = m.Email

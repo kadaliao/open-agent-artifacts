@@ -326,6 +326,12 @@ export function Sidebar({ store, me, workspaceName, currentId, canWrite, canLogo
         </span>
         {t('trash')}
       </button>
+      {/* 演示账号（OAA_DEMO_USER）：一直提醒只能看 */}
+      {me.user.demo && (
+        <div className="side-demo" role="note" title={t('demoBadgeTitle')} data-testid="demo-badge">
+          {t('demoBadge')}
+        </div>
+      )}
       <div className="side-foot">
         <button className="me" title={t('settings')} onClick={() => navigate('/settings/profile')}>
           {me.user.avatar ? (

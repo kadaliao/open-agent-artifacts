@@ -8,6 +8,7 @@
   "operations": {
     "auth_config": { "name": "auth.config", "js": "authConfig" },
     "login": { "name": "auth.login", "js": "login" },
+    "demo_login": { "name": "auth.demo", "js": "demoLogin" },
     "logout": { "name": "auth.logout", "js": "logout" },
     "signup": { "name": "auth.signup", "js": "signup" },
 

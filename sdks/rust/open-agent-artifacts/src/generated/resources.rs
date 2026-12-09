@@ -2397,6 +2397,34 @@ impl IntoFuture for AuthLoginRequest {
     }
 }
 
+/// `auth.demo` 的请求：演示登录（`OAA_DEMO_USER`，本地登录模式）：不用密码，以配的演示账号登录，Set-Cookie 带会话（1 天）。这个账号只能看：改东西的接口都回 403 `demo_read_only`（退出登录、库的查询、文件签名、把通知标成已读除外），自己的资料、密码也不能改。没配演示账号时 404；账号在哪个工作区不只是 viewer 时 403（不让进）；每个 IP 每小时最多 20 次，超了 429 + Retry-After。
+///
+/// `POST /api/v1/auth/demo`
+#[derive(Clone, Debug)]
+#[must_use = "请求要 .await 才会发出去"]
+pub struct AuthDemoRequest {
+    client: Client,
+}
+
+impl AuthDemoRequest {
+    fn spec(&self) -> Result<Spec> {
+        #[allow(unused_mut)]
+        let mut spec = Spec::new(reqwest::Method::POST, "/auth/demo".to_string());
+        Ok(spec)
+    }
+}
+
+impl IntoFuture for AuthDemoRequest {
+    type Output = Result<Me>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let spec = self.spec();
+        let client = self.client;
+        Box::pin(async move { client.send_json(spec?).await })
+    }
+}
+
 /// `auth.logout` 的请求：`POST /api/v1/auth/logout`
 #[derive(Clone, Debug)]
 #[must_use = "请求要 .await 才会发出去"]
@@ -2466,6 +2494,15 @@ impl AuthApi {
         AuthLoginRequest {
             client: self.client.clone(),
             body,
+        }
+    }
+
+    /// 演示登录（`OAA_DEMO_USER`，本地登录模式）：不用密码，以配的演示账号登录，Set-Cookie 带会话（1 天）。这个账号只能看：改东西的接口都回 403 `demo_read_only`（退出登录、库的查询、文件签名、把通知标成已读除外），自己的资料、密码也不能改。没配演示账号时 404；账号在哪个工作区不只是 viewer 时 403（不让进）；每个 IP 每小时最多 20 次，超了 429 + Retry-After。
+    ///
+    /// `POST /api/v1/auth/demo`
+    pub fn demo(&self) -> AuthDemoRequest {
+        AuthDemoRequest {
+            client: self.client.clone(),
         }
     }
 

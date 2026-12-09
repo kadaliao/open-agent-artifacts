@@ -233,12 +233,13 @@ with oad.start(data_dir="./data", auth="header", header_secret="dev") as server:
 
 <!-- operations:start -->
 <!-- 由 node sdks/gen-docs.mjs 从 sdks/operations.json 生成，不要手改 -->
-133 个接口。Go 的方法第一个参数是 `ctx`；Rust 的要 `.await`；翻页的接口 Go 另有 `ListAll`、Rust 另有 `list_all`、JS 另有 `each*`。
+134 个接口。Go 的方法第一个参数是 `ctx`；Rust 的要 `.await`；翻页的接口 Go 另有 `ListAll`、Rust 另有 `list_all`、JS 另有 `each*`。
 
 | 点路径 | Python | Go | Rust | JS | HTTP |
 | --- | --- | --- | --- | --- | --- |
 | `auth.config` | `client.auth.config()` | `client.Auth.Config()` | `client.auth().config()` | `client.authConfig()` | `GET /auth/config` |
 | `auth.login` | `client.auth.login()` | `client.Auth.Login()` | `client.auth().login()` | `client.login()` | `POST /auth/login` |
+| `auth.demo` | `client.auth.demo()` | `client.Auth.Demo()` | `client.auth().demo()` | `client.demoLogin()` | `POST /auth/demo` |
 | `auth.logout` | `client.auth.logout()` | `client.Auth.Logout()` | `client.auth().logout()` | `client.logout()` | `POST /auth/logout` |
 | `auth.signup` | `client.auth.signup()` | `client.Auth.Signup()` | `client.auth().signup()` | `client.signup()` | `POST /auth/signup` |
 | `me.get` | `client.me.get()` | `client.Me.Get()` | `client.me().get()` | `client.me()` | `GET /me` |

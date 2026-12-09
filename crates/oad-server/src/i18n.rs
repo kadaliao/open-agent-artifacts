@@ -17,6 +17,14 @@ pub static SERVER: Table = &[
         "失败次数太多，稍后再试",
         "Too many failed attempts, try again later",
     ),
+    // 演示登录（OAA_DEMO_USER）
+    ("演示账号只能看，不能改", "The demo account is read-only"),
+    ("没有演示账号", "No demo account is set up"),
+    ("演示暂时用不了", "The demo is unavailable right now"),
+    (
+        "进演示的次数太多，稍后再试",
+        "Too many demo sign-ins, try again later",
+    ),
     ("不支持的 format={f}", "Unsupported format={f}"),
     (
         "limit 要是非负整数：{l}",

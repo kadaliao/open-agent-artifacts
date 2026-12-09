@@ -8,6 +8,7 @@ pub mod client_ip;
 mod collab;
 mod content;
 mod dbs;
+mod demo;
 mod embed;
 mod error;
 mod files;
@@ -77,6 +78,9 @@ pub struct ServerConfig {
     /// 信得过的反向代理（`OAA_TRUSTED_PROXIES`）：对端是它们时才看 `X-Forwarded-For`（审计、登录限流、请求限流的 IP）。
     /// 默认空：谁都不信，只用 TCP 对端地址。
     pub trusted_proxies: client_ip::TrustedProxies,
+    /// 演示账号的邮箱（`OAA_DEMO_USER`）：登录页多一个“进入演示（只读）”，不用密码以这个账号登录；这个账号只能读。
+    /// 只在本地登录（`local`）模式下有用，见 [`demo`]。
+    pub demo_user: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -98,6 +102,7 @@ impl Default for ServerConfig {
             content_csp_sources: content::DEFAULT_CDN.iter().map(|s| s.to_string()).collect(),
             types_dir: None,
             trusted_proxies: client_ip::TrustedProxies::default(),
+            demo_user: None,
         }
     }
 }
@@ -116,6 +121,8 @@ pub struct AppState {
     rooms: Arc<room::Rooms>,
     /// 公开链接的实时事件流，见 [`share_events`]
     live: Arc<share_events::Streams>,
+    /// 演示登录（`OAA_DEMO_USER`），见 [`demo`]
+    demo: Arc<demo::Demo>,
 }
 
 /// 公开链接里的图片、文件（`/s/{token}/_/files/…`、`/_/media/…`）的限流额度是 `rate_limit` 的几倍：
@@ -143,11 +150,13 @@ impl AppState {
                 config.login_ip_max_failures,
                 config.login_window,
             )),
+            demo: Arc::new(demo::Demo::new(config.demo_user.as_deref())),
             config: Arc::new(config),
             rooms: Arc::default(),
         };
         types::load_builtin(&s);
         types::watch_types_dir(&s);
+        demo::check_at_startup(&s);
         s
     }
 }
@@ -157,7 +166,8 @@ impl AppState {
 /// - 带有效签名的文件地址（`?exp=&sig=`，图片、文件，不带登录）按文件算：一个公司的人共用一个出口 IP，打开图多的页面不会互相挤掉额度；
 /// - 别的（没登录、token 不对、签名不对或过期）一律按 IP。
 async fn rate_bucket(s: &AppState, parts: &mut axum::http::request::Parts) -> String {
-    if let Ok(Some(p)) = api::authenticate(s, parts).await {
+    // 这里只认人，不管演示账号只读（[`api::authenticate`] 在处理请求时管）：它改东西的请求照样按它自己算
+    if let Ok(Some(p)) = api::identify(s, parts).await {
         let key = format!("p:{}", p.user_id);
         parts.extensions.insert(api::Authed(p));
         return key;
