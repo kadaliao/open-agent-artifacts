@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "oad-bin"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "axum",
  "clap",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "oad-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2545,7 +2545,7 @@ dependencies = [
 
 [[package]]
 name = "oad-db"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "js-sys",
  "rustc-hash",
@@ -2556,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "oad-doc"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "oad-markdown",
  "rand 0.10.4",
@@ -2568,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "oad-example-rust-mount"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "oad-markdown"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "comrak",
  "serde",
@@ -2593,7 +2593,7 @@ dependencies = [
 
 [[package]]
 name = "oad-mcp"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2610,7 +2610,7 @@ dependencies = [
 
 [[package]]
 name = "oad-node"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "oad-py"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "oad-bin",
  "pyo3",
@@ -2629,7 +2629,7 @@ dependencies = [
 
 [[package]]
 name = "oad-search"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "jieba-rs",
  "serde",
@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "oad-server"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2681,7 +2681,7 @@ dependencies = [
 
 [[package]]
 name = "oad-unfurl"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "encoding_rs",
  "regex",

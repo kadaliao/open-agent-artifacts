@@ -1,6 +1,6 @@
 {
   "name": "@open-agent-artifacts/elements",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Web Components for Open Agent Artifacts: <oad-editor>, <oad-viewer>, <oad-database> and <oaa-artifact>. No React needed in the host: one <script type=\"module\"> (React and the editor are bundled in)",
   "license": "MIT",
   "repository": {
