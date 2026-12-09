@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "open-agent-artifacts-server"
-version = "0.6.0"
+version = "0.6.1"
 description = "Open Agent Artifacts server (Rust, PyO3) that runs inside a Python process. Normally installed via pip install \"open-agent-artifacts[server]\" and used through open_agent_artifacts.start()"
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
