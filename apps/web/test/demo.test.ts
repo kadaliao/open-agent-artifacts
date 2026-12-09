@@ -56,3 +56,21 @@ describe('登录页的演示按钮', () => {
     expect(zh.demoBadge).toBe('演示账号 · 只读')
   })
 })
+
+describe('只能看的人第一次来打开哪一页（landingPage）', () => {
+  // store.ts 引到 api.ts、token.ts：和上面一样要假的浏览器环境，所以在 beforeAll 之后再加载
+  const page = (id: string, position: string, parent_id: string | null = null) => ({ id, position, parent_id, title: id }) as never
+  it('能写的人：留在首页（那里能新建）', async () => {
+    const { landingPage } = await import('../src/store')
+    expect(landingPage([page('a', 'a0')], true)).toBeNull()
+  })
+  it('查看者、演示账号：页面树里第一个顶层页面（按位置，不是按加载顺序；子页面不算）', async () => {
+    const { landingPage } = await import('../src/store')
+    const pages = [page('child', 'a0', 'second'), page('second', 'b0'), page('first', 'a5')]
+    expect(landingPage(pages, false)).toBe('first')
+  })
+  it('一页都看不到：null（照旧显示首页）', async () => {
+    const { landingPage } = await import('../src/store')
+    expect(landingPage([], false)).toBeNull()
+  })
+})

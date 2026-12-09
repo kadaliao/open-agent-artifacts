@@ -48,6 +48,7 @@ export const zh = {
   toggleSidebar: '收起或展开侧栏',
   // 页面
   emptyTitle: '选一页开始，或者新建一页',
+  emptyTitleRead: '在左边选一页看看',
   emptyHint: '左边是页面树；按 / 插入各种块，选中文字设置格式。',
   pageNotFound: '这一页不存在，或你已没有权限',
   backHome: '回到首页',
@@ -743,6 +744,7 @@ export const en: AppStrings = {
   themeSystem: 'System',
   toggleSidebar: 'Toggle sidebar',
   emptyTitle: 'Pick a page, or create one',
+  emptyTitleRead: 'Pick a page on the left',
   emptyHint: 'Pages are on the left. Press / to insert blocks; select text to format it.',
   pageNotFound: "This page doesn't exist, or you no longer have access",
   backHome: 'Back to home',

@@ -11,7 +11,7 @@ import { clearLocalData, LAST_PAGE_KEY, navigate, onCommand, pageIdOf, pagePath,
 import { Overlays } from './Overlays'
 import { EMBED, post } from './embed'
 import { onToken } from './token'
-import { PageStore, usePages } from './store'
+import { landingPage, PageStore, usePages } from './store'
 import { markFirstContent, onFirstScreen, peekFirstScreen, prefetchFirstScreen } from './firstscreen'
 import { PageTitle } from './PageTitle'
 import { printOf } from './docs/route'
@@ -38,11 +38,32 @@ const firstKind = (() => {
 // 库的本机缓存（IndexedDB）和引擎（WASM）在界面启动之前就开始读
 if (firstPage && (firstKind === 'artifact' || fullOf(location.pathname))) loadArtifactView()
 else if (firstPage && firstKind === 'database') import('./db/DbPage').then((m) => m.prefetchDb(firstPage))
-else if (firstPage) {
+else if (firstPage && signedInBefore()) {
   // 正文的 JSON 和 WebSocket 一起要：第一次打开时先画首屏（见 firstscreen.ts）
   prefetchFirstScreen(firstPage)
   boot.preopened = firstPage
-  import('./conn').then((m) => m.preopenPage(firstPage))
+  import('./conn').then((m) => {
+    connModule = m
+    m.preopenPage(firstPage)
+  })
+}
+
+/** 本机有登录信息（登录过、没退出）。没有时（第一次来、退出过）多半还没登录：不预先连地址栏那一页，没登录时连上会被服务器拒掉 */
+function signedInBefore() {
+  try {
+    return JSON.parse(localStorage.getItem('oad:me') ?? 'null') !== null
+  } catch {
+    return false
+  }
+}
+
+/** 启动时预先开的连接（见上面）。登录之前开的会被服务器拒掉，登录以后也不会自己好：登录成功时关掉，页面按新的登录重新连 */
+let connModule: typeof import('./conn') | null = null
+function dropBootConn() {
+  // 连接还没开（conn 那个包还在下载）：等它开的时候已经登录了，不用管
+  if (!boot.preopened || !connModule) return
+  connModule.dropPreopened(boot.preopened)
+  boot.preopened = null
 }
 
 /** 页面那个包还在下载时：服务器的首屏到了就先画（第一次打开、本机没有快照时，见 firstscreen.ts），不然是骨架 */
@@ -189,6 +210,8 @@ export function App() {
         oidc={oidc}
         demo={demo}
         onDone={(me) => {
+          // 没登录时预先开的那一页的连接被拒了：关掉，页面按新的登录重新连（不然一直显示“没有权限”，要刷新）
+          dropBootConn()
           // 换了个人登录：别用上一个人留下的缓存
           const prev = storageGet<Me>(ME_KEY)
           if (prev && prev.user.id !== me.user.id) clearLocalData()
@@ -361,6 +384,11 @@ function Workspace({ me, mode, onLogout, onMe }: { me: Me; mode: AuthMode; onLog
 
 function Home({ store, canWrite, collapsed, onExpand }: { store: PageStore; canWrite: boolean; collapsed: boolean; onExpand: () => void }) {
   const pages = usePages(store)
+  // 只能看的人第一次来（没有“上次那页”，比如刚点了“进入演示”）：直接打开页面树的第一页
+  const landing = storageGet<string>(LAST_PAGE_KEY) ? null : landingPage(pages, canWrite)
+  useEffect(() => {
+    if (landing) navigate(pagePath(landing), true)
+  }, [landing])
   const create = async () => {
     const p = await api.createPage(store.ws, {})
     store.upsert(p)
@@ -375,8 +403,8 @@ function Home({ store, canWrite, collapsed, onExpand }: { store: PageStore; canW
       )}
       <div className="home-inner">
         <Logo size={56} />
-        <h1>{t('emptyTitle')}</h1>
-        <p className="muted">{t('emptyHint')}</p>
+        <h1>{t(canWrite ? 'emptyTitle' : 'emptyTitleRead')}</h1>
+        {canWrite && <p className="muted">{t('emptyHint')}</p>}
         {canWrite && (
           <button className="btn btn-primary" onClick={create}>
             {pages.length ? t('newPage') : t('createFirst')}

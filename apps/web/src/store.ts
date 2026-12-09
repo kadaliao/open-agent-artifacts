@@ -213,6 +213,13 @@ export function buildTree(pages: Page[]): TreeNode[] {
   return make(null)
 }
 
+/** 首页（`/`）没有“上次那页”时自动打开哪一页：只能看的人（查看者、演示账号）打开页面树的第一页，不让他停在“新建一页”上；
+ * 能写的人留在首页（那里能新建）。一页都看不到时是 null */
+export function landingPage(pages: Page[], canWrite: boolean): string | null {
+  if (canWrite) return null
+  return buildTree(pages)[0]?.page.id ?? null
+}
+
 /** 上传一个 HTML 或 zip 建成作品，放进侧栏，打开它。文件类型不对时抛错（带给人看的说明） */
 export async function uploadAndOpen(store: PageStore, file: File, parent: string | null = null) {
   const type = importType(file)
