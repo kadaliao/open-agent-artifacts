@@ -332,6 +332,7 @@ pub static CORE: Table = &[
     ("数据库地址不对：{e}", "Invalid database URL: {e}"),
     ("schema 名不合法：{s}", "Invalid schema name: {s}"),
     ("建 {path}：{e}", "Create {path}: {e}"),
+    ("改动没存进去，请重试", "The change wasn't saved, try again"),
     // 单进程锁（storage::instance）
     (
         "另一个服务器进程正在用这个数据库（库 {db}，schema {schema}）。一个数据库只支持一个服务器进程：先停掉另一个进程再启动",
@@ -348,6 +349,10 @@ pub static CORE: Table = &[
     (
         "和数据库的连接断了，这个进程不再拿着库 {db}（schema {schema}）的单进程锁，已停止写入：重启服务器进程",
         "The connection to the database was lost, so this process no longer holds the single-process lock on database {db} (schema {schema}) and has stopped writing: restart the server process",
+    ),
+    (
+        "集群里别的节点接替了这个节点，这个进程已停止写入：重启服务器进程",
+        "Another cluster node has taken over from this one, so this process has stopped writing: restart the server process",
     ),
     (
         "打不开锁文件 {path}：{e}",

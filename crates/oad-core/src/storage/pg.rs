@@ -5,6 +5,7 @@
 //! 所以一个库（+ schema）只能给一个服务器进程用：打开时拿单进程锁，拿不到不启动（[`PgLock`]、[`super::instance`]）。
 //! SQL 和逻辑在 [`super::sql`]，表结构在 migrations_pg/。
 //! 地址里写 `sslmode=require` 时走 TLS（rustls，按公共 CA 验证书），否则不加密。
+use super::cluster::{self, Fence};
 use super::db::{Conn, DbError, PgClient, RowResult, Value, pg_sql};
 use super::instance::{self, InstanceLock};
 use super::sql::{Engine, SqlStore};
@@ -57,6 +58,8 @@ struct Pool {
     permits: Arc<Semaphore>,
     /// 单进程锁（[`InstanceLock::Shared`] 没拿到时是 None）。放在池子里：正在跑的读写（拿着池子的 Arc）都做完才放。
     lock: Mutex<Option<PgLock>>,
+    /// 集群的主节点：每个写事务核对任期（[`super::cluster`]）
+    fence: Option<Fence>,
 }
 
 struct PgConn {
@@ -77,11 +80,11 @@ fn tls() -> tokio_postgres_rustls::MakeRustlsConnect {
     tokio_postgres_rustls::MakeRustlsConnect::new(cfg)
 }
 
-fn pe(e: postgres::Error) -> Error {
+pub(crate) fn pe(e: postgres::Error) -> Error {
     DbError::from(e).into()
 }
 
-fn connect(config: &Config) -> Result<Client> {
+pub(crate) fn connect(config: &Config) -> Result<Client> {
     match config.get_ssl_mode() {
         // sslmode=require：加密，按公共 CA 验证书
         postgres::config::SslMode::Require => config.connect(tls()).map_err(pe),
@@ -110,14 +113,11 @@ type Taken = Result<Option<(String, String)>>;
 
 impl PgLock {
     /// 起一个线程连上库、拿锁（按 `lock` 等）。拿到了返回 Some；`Shared` 时被占着返回 None（连接已关）。
-    async fn take(config: &Config, lock: InstanceLock) -> Result<Option<PgLock>> {
+    /// `lease`：集群里的节点，这条连接加上租约（[`cluster::set_lease`]），主机没了、进程卡住时锁会自己放。
+    async fn take(config: &Config, lock: InstanceLock, lease: bool) -> Result<Option<PgLock>> {
         let mut config = config.clone();
-        // 网络断了、对面没了的时候，查锁的语句不会一直卡着：大约半分钟内报错
-        config
-            .keepalives(true)
-            .keepalives_idle(Duration::from_secs(10))
-            .keepalives_interval(Duration::from_secs(5))
-            .keepalives_retries(3);
+        // 网络断了、对面没了的时候，查锁的语句不会一直卡着
+        cluster::keepalive(&mut config);
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Taken>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (done_tx, done_rx) = mpsc::channel::<()>();
@@ -125,7 +125,7 @@ impl PgLock {
         let flag = lost.clone();
         std::thread::Builder::new()
             .name("oad-pg-instance-lock".into())
-            .spawn(move || lock_thread(config, lock, ready_tx, stop_rx, done_tx, flag))
+            .spawn(move || lock_thread(config, lock, lease, ready_tx, stop_rx, done_tx, flag))
             .map_err(|e| Error::Internal(e.to_string()))?;
         match ready_rx.await {
             Ok(Ok(Some((db, schema)))) => Ok(Some(PgLock {
@@ -154,12 +154,16 @@ impl Drop for PgLock {
 fn lock_thread(
     config: Config,
     lock: InstanceLock,
+    lease: bool,
     ready: tokio::sync::oneshot::Sender<Taken>,
     stop: mpsc::Receiver<()>,
     done: mpsc::Sender<()>,
     lost: Arc<AtomicBool>,
 ) {
     let prepared = connect(&config).and_then(|mut c| {
+        if lease {
+            cluster::set_lease(&mut c);
+        }
         let r = c.query_one(INSTANCE_KEYS, &[]).map_err(pe)?;
         let keys: (i32, i32) = (r.get(0), r.get(1));
         Ok((c, keys, r.get::<_, String>(2), r.get::<_, String>(3)))
@@ -252,6 +256,13 @@ impl Pool {
 
     /// 单进程锁丢了时的报错（没丢、没拿锁时是 None）。
     fn lock_lost(&self) -> Option<Error> {
+        if self
+            .fence
+            .as_ref()
+            .is_some_and(|f| f.lost.load(Ordering::SeqCst))
+        {
+            return Some(instance::superseded());
+        }
         let g = self.lock.lock().unwrap();
         let l = g.as_ref()?;
         l.lost
@@ -308,7 +319,12 @@ impl PgClient for PgTx<'_> {
 }
 
 impl PgConn {
-    fn run<R>(&mut self, write: bool, f: impl FnOnce(&mut Conn) -> Result<R>) -> Result<R> {
+    fn run<R>(
+        &mut self,
+        write: bool,
+        fence: Option<&Fence>,
+        f: impl FnOnce(&mut Conn) -> Result<R>,
+    ) -> Result<R> {
         let tx = if write {
             self.client.transaction()
         } else {
@@ -326,6 +342,15 @@ impl PgConn {
         if write {
             let st = t.prepare(WRITE_LOCK)?;
             t.execute(&st, &[])?;
+            // 拿到写锁以后再核对任期（READ COMMITTED：这条语句看得到接替的节点刚提交的）
+            if let Some(f) = fence {
+                let st = t.prepare(&f.sql)?;
+                let term: Option<i64> = t.query(&st, &[])?.first().map(|r| r.get(0));
+                if term != Some(f.term) {
+                    f.lost.store(true, Ordering::SeqCst);
+                    return Err(instance::superseded());
+                }
+            }
         }
         match f(&mut Conn::Pg(&mut t)) {
             Ok(v) => {
@@ -398,6 +423,17 @@ impl Postgres {
         max_conns: usize,
         lock: InstanceLock,
     ) -> Result<Postgres> {
+        Self::connect_fenced(url, schema, max_conns, lock, None).await
+    }
+
+    /// 同上，集群的主节点带上任期校验（见 [`super::cluster`]）。
+    pub async fn connect_fenced(
+        url: &str,
+        schema: Option<&str>,
+        max_conns: usize,
+        lock: InstanceLock,
+        fence: Option<Fence>,
+    ) -> Result<Postgres> {
         let mut config: Config = url
             .parse()
             .map_err(|e| Error::BadRequest(format!("数据库地址不对：{e}")))?;
@@ -409,11 +445,22 @@ impl Postgres {
             );
             config.options(opts.trim());
         }
+        if fence.is_some() {
+            // 主机在事务中间没了：数据库断开那条连接、放掉写锁，不然接替的节点一直等
+            let opts = format!(
+                "{} -c idle_in_transaction_session_timeout={}",
+                config.get_options().unwrap_or_default(),
+                cluster::LEASE.as_millis()
+            );
+            config.options(opts.trim());
+        }
+        let lease = fence.is_some();
         let pool = Arc::new(Pool {
             config,
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max_conns.max(1))),
             lock: Mutex::new(None),
+            fence,
         });
         // 先建 schema：单进程锁的键用 current_schema()，schema 不在时它是空的
         let p = pool.clone();
@@ -436,7 +483,7 @@ impl Postgres {
         .await
         .map_err(|e| Error::Internal(e.to_string()))??;
         // 拿到单进程锁以后才升级表结构：不在别的进程底下改表
-        let held = PgLock::take(&pool.config, lock).await?;
+        let held = PgLock::take(&pool.config, lock, lease).await?;
         let migrating = held.is_some();
         *pool.lock.lock().unwrap() = held;
         let p = pool.clone();
@@ -486,7 +533,7 @@ impl Engine for PgEngine {
                 .map_err(|e| Error::Internal(e.to_string()))?;
             tokio::task::spawn_blocking(move || {
                 let mut c = pool.take()?;
-                let r = c.run(write, f);
+                let r = c.run(write, pool.fence.as_ref(), f);
                 pool.put(c);
                 drop(permit);
                 r
