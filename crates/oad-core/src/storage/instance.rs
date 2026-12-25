@@ -92,6 +92,16 @@ pub(crate) fn lost(db: &str, schema: &str) -> Error {
     )
 }
 
+/// 集群里别的节点接替了（任期对不上，见 [`super::cluster`]）：不再写。
+pub(crate) fn superseded() -> Error {
+    Error::coded(
+        503,
+        "instance_lock_lost",
+        "集群里别的节点接替了这个节点，这个进程已停止写入：重启服务器进程".to_string(),
+        serde_json::Value::Null,
+    )
+}
+
 /// 拿锁：`try_once` 返回 Ok(true) 是拿到了、Ok(false) 是被占着。
 /// 返回 Ok(true) 拿到了；Ok(false) 只在 [`InstanceLock::Shared`] 时出现（被占着，不等）。
 /// `Wait` 等到时间还被占着时返回 `busy()`；`gone()` 为 true 时（等结果的一方不等了）不再试，返回 Ok(false)。

@@ -1,9 +1,12 @@
 //! 启动 Open Agent Artifacts 服务器：命令行程序、Node 绑定（oad-node）、Python 绑定（oad-py）都用这里，配置项一样
 //! （`OAA_*`，见 docs/zh/configuration.md）：先看调用方给的，再看进程的环境变量。
 pub mod channel;
+mod cluster;
 
+use axum::Router;
 use oad_core::s3::{S3Blobs, S3Config};
 use oad_core::storage::InstanceLock;
+use oad_core::storage::cluster::Fence;
 use oad_core::storage::pg::Postgres;
 use oad_core::storage::sqlite::Sqlite;
 use oad_core::{
@@ -145,12 +148,23 @@ pub async fn open_storage(
     tenant: Option<&str>,
     lock: InstanceLock,
 ) -> Result<Arc<dyn Storage>, String> {
+    open_fenced(env, data_dir, tenant, lock, None).await
+}
+
+/// 同上；集群的主节点带上任期校验。
+async fn open_fenced(
+    env: &Env,
+    data_dir: &Path,
+    tenant: Option<&str>,
+    lock: InstanceLock,
+    fence: Option<Fence>,
+) -> Result<Arc<dyn Storage>, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("建数据目录失败：{e}"))?;
     if uses_postgres(env)
         && let Some(url) = env.get("OAA_DATABASE_URL")
     {
         let schema = tenant.map(|t| format!("t_{}", t.replace('-', "_")));
-        let s = Postgres::connect_full(&url, schema.as_deref(), 16, lock)
+        let s = Postgres::connect_fenced(&url, schema.as_deref(), 16, lock, fence)
             .await
             .map_err(|e| match e {
                 // 单进程锁的报错本身说清楚了，不再套“连 Postgres 失败”
@@ -239,6 +253,8 @@ struct Setup {
     oidc: Option<oad_core::oidc::OidcConfig>,
     /// 审计日志留几天（`OAA_AUDIT_DAYS`，0 = 一直留着）
     audit_days: u32,
+    /// 集群的主节点：写库时核对任期，正文先存再广播
+    fence: Option<Fence>,
 }
 
 /// 建一套服务：存储、文件、Core；本地登录时按 OAA_ADMIN_* 建管理员。
@@ -248,7 +264,8 @@ async fn build_core(
     tenant: Option<&str>,
 ) -> Result<Arc<Core>, String> {
     let env = &setup.env;
-    let storage = open_storage(env, data_dir, tenant, InstanceLock::default()).await?;
+    let lock = InstanceLock::default();
+    let storage = open_fenced(env, data_dir, tenant, lock, setup.fence.clone()).await?;
     let media = MediaConfig {
         blobs: open_blobs(env, data_dir, tenant)?,
         fetch: oad_unfurl_config(),
@@ -259,7 +276,10 @@ async fn build_core(
     let core = Core::open_full(
         storage,
         setup.auth.clone(),
-        HubConfig::default(),
+        HubConfig {
+            durable: setup.fence.is_some(),
+            ..HubConfig::default()
+        },
         setup.notify.clone(),
         media,
     )
@@ -572,7 +592,7 @@ pub async fn start(env: &Env) -> Result<Running, String> {
     let mode = env.get("OAA_AUTH").unwrap_or_else(|| "local".into());
     let content_url = content_url(env, public_url.as_deref())?;
     let content_csp_sources = csp_sources(env, ServerConfig::default().content_csp_sources)?;
-    let mut setup = Setup {
+    let setup = Setup {
         env: env.clone(),
         auth: auth.clone(),
         notify,
@@ -601,8 +621,8 @@ pub async fn start(env: &Env) -> Result<Running, String> {
         sample: llm_config(env)?,
         oidc: oidc_config(env)?,
         audit_days: env.num::<u32>("OAA_AUDIT_DAYS", 365, "整数（天，0 = 一直留着）")?,
+        fence: None,
     };
-    // 单租户：一套；多租户：用到哪个租户建哪个，数据在 <数据目录>/tenants/<租户>/
     let cores: Arc<std::sync::Mutex<Vec<Arc<Core>>>> = Arc::default();
     let signup = env.get("OAA_SIGNUP");
     if let Some(o) = &setup.oidc
@@ -613,33 +633,25 @@ pub async fn start(env: &Env) -> Result<Running, String> {
             "配了 OIDC 登录，没配 OAA_OIDC_ALLOWED_DOMAINS，注册也没关（OAA_SIGNUP 不是 off）：任何能在提供方登录的人第一次登录都会建一个新账号。公共的提供方（如 Google）一定要配允许的域名"
         );
     }
-    let app = match tenant_resolver(env)? {
-        None => {
-            let core = build_core(&setup, &data_dir, None).await?;
-            apply_signup(&core, signup.as_deref());
-            cores.lock().unwrap().push(core.clone());
-            oad_server::router(AppState::new(core, setup.server.clone()))
+    let resolver = tenant_resolver(env)?;
+    let build = {
+        let (cores, data_dir) = (cores.clone(), data_dir.clone());
+        move |fence: Option<Fence>| async move {
+            let setup = Setup { fence, ..setup };
+            build_app(setup, &data_dir, resolver, signup, cores).await
         }
-        Some(resolver) => {
-            // 租户的 Host 各不一样：Host 检查交给租户解析（认不出的 404）
-            setup.server.allowed_hosts = vec!["*".into()];
-            let (root, cores2) = (data_dir.join("tenants"), cores.clone());
-            let factory: oad_server::tenant::TenantFactory = Arc::new(move |t: String| {
-                let (setup, root, cores, signup) =
-                    (setup.clone(), root.clone(), cores2.clone(), signup.clone());
-                Box::pin(async move {
-                    let core = build_core(&setup, &root.join(&t), Some(&t)).await?;
-                    apply_signup(&core, signup.as_deref());
-                    cores.lock().unwrap().push(core.clone());
-                    info!(tenant = %t, "租户已启动");
-                    Ok(oad_server::router(AppState::new(
-                        core,
-                        setup.server.clone(),
-                    )))
-                })
-            });
-            info!("多租户模式");
-            oad_server::tenant::multi_tenant_boxed(resolver, factory)
+    };
+    // 单个节点：建好了再监听。集群：先监听，轮到当主节点时再建
+    enum Mode<B> {
+        Single(Router),
+        Cluster(cluster::Node, B),
+    }
+    let how = match cluster::Config::from_env(env)? {
+        None => Mode::Single(build(None).await?),
+        Some(c) => {
+            // S3 的配置不对现在就报错，别等到接替主节点的时候
+            open_blobs(env, &data_dir, None)?;
+            Mode::Cluster(c.join(env).await?, build)
         }
     };
     let listener = tokio::net::TcpListener::bind((host.as_str(), port))
@@ -657,22 +669,66 @@ pub async fn start(env: &Env) -> Result<Running, String> {
         shown_dir(&data_dir)
     );
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(async move {
-            let _ = stopped.await;
-        })
-        .into_future(),
-    );
+    let server = match how {
+        Mode::Single(app) => tokio::spawn(
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                let _ = stopped.await;
+            })
+            .into_future(),
+        ),
+        Mode::Cluster(node, build) => {
+            tokio::spawn(node.run(listener, stopped, |fence| build(Some(fence))))
+        }
+    };
     Ok(Running {
         addr,
         url,
         stop: Some(stop),
         server,
         cores,
+    })
+}
+
+/// 建 HTTP 服务。单租户：一套；多租户：用到哪个租户建哪个，数据在 <数据目录>/tenants/<租户>/。建好的 `Core` 放进 cores。
+async fn build_app(
+    mut setup: Setup,
+    data_dir: &Path,
+    resolver: Option<Box<dyn TenantResolver>>,
+    signup: Option<String>,
+    cores: Arc<std::sync::Mutex<Vec<Arc<Core>>>>,
+) -> Result<Router, String> {
+    Ok(match resolver {
+        None => {
+            let core = build_core(&setup, data_dir, None).await?;
+            apply_signup(&core, signup.as_deref());
+            cores.lock().unwrap().push(core.clone());
+            oad_server::router(AppState::new(core, setup.server.clone()))
+        }
+        Some(resolver) => {
+            // 租户的 Host 各不一样：Host 检查交给租户解析（认不出的 404）
+            setup.server.allowed_hosts = vec!["*".into()];
+            let root = data_dir.join("tenants");
+            let factory: oad_server::tenant::TenantFactory = Arc::new(move |t: String| {
+                let (setup, root, cores, signup) =
+                    (setup.clone(), root.clone(), cores.clone(), signup.clone());
+                Box::pin(async move {
+                    let core = build_core(&setup, &root.join(&t), Some(&t)).await?;
+                    apply_signup(&core, signup.as_deref());
+                    cores.lock().unwrap().push(core.clone());
+                    info!(tenant = %t, "租户已启动");
+                    Ok(oad_server::router(AppState::new(
+                        core,
+                        setup.server.clone(),
+                    )))
+                })
+            });
+            info!("多租户模式");
+            oad_server::tenant::multi_tenant_boxed(resolver, factory)
+        }
     })
 }
 
@@ -698,6 +754,12 @@ pub struct Background {
 impl Background {
     /// 起一个线程，在上面建运行时、启动服务器；监听好了才返回。
     pub fn start(env: Env) -> Result<Background, String> {
+        // 不再是主节点时要重启进程，宿主的进程不归我们管
+        if env.get("OAA_CLUSTER_ADVERTISE").is_some() {
+            return Err(
+                "进程内的服务器不支持集群（OAA_CLUSTER_ADVERTISE）：用命令行的 serve".into(),
+            );
+        }
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(String, u16), String>>();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let thread = std::thread::Builder::new()

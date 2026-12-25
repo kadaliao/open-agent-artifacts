@@ -631,24 +631,6 @@ pub(crate) async fn import(
     Ok((StatusCode::CREATED, Json(db)).into_response())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::compress;
-
-    #[test]
-    fn picks_encoding() {
-        let raw = vec![b'a'; 4096];
-        assert_eq!(compress("br", raw.clone()).0, Some("br"));
-        assert_eq!(
-            compress("gzip, deflate, br;q=0", raw.clone()).0,
-            Some("gzip")
-        );
-        assert_eq!(compress("gzip;q=0", raw.clone()).0, None);
-        assert_eq!(compress("identity", raw.clone()).0, None);
-        assert_eq!(compress("br", vec![b'a'; 100]).0, None, "小的不压");
-    }
-}
-
 /// 这个模块的接口（合进 [`crate::openapi`]）。
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
@@ -671,3 +653,21 @@ mod tests {
     export
 ))]
 pub(crate) struct Doc;
+
+#[cfg(test)]
+mod tests {
+    use super::compress;
+
+    #[test]
+    fn picks_encoding() {
+        let raw = vec![b'a'; 4096];
+        assert_eq!(compress("br", raw.clone()).0, Some("br"));
+        assert_eq!(
+            compress("gzip, deflate, br;q=0", raw.clone()).0,
+            Some("gzip")
+        );
+        assert_eq!(compress("gzip;q=0", raw.clone()).0, None);
+        assert_eq!(compress("identity", raw.clone()).0, None);
+        assert_eq!(compress("br", vec![b'a'; 100]).0, None, "小的不压");
+    }
+}

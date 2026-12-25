@@ -2,8 +2,9 @@
 //! 每个测试用自己的 schema，跑完删掉。
 use oad_core::model::*;
 use oad_core::storage::InstanceLock;
+use oad_core::storage::cluster::Election;
 use oad_core::storage::pg::Postgres;
-use oad_core::{Error, Storage};
+use oad_core::{AuthConfig, Core, Error, HubConfig, Storage};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -924,6 +925,129 @@ async fn instance_lock() {
     drop(s3);
     drop(s);
     drop(s2);
+}
+
+/// 集群选主：同一时刻只有一个主节点，另一个看得到它的地址；放掉以后另一个接替、任期加一。上一任的写入（增量、压缩）
+/// 都被拒绝，`Core` 把改动当没发生过：写的人收到错误，连着的断开，库里还是接替的节点写的。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cluster_fences_the_old_leader() {
+    let url = need_pg!();
+    let sc = Schema::new(&url);
+    sc.sql(format!("CREATE SCHEMA {}", sc.name)).await;
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let url = format!("{url}{sep}options=-c%20search_path%3D{}", sc.name);
+    let wait = Duration::from_secs(20);
+    let a = Election::start(&url, "a:1").unwrap();
+    let mut va = a.watch();
+    let v = tokio::time::timeout(wait, va.wait_for(|v| v.mine))
+        .await
+        .unwrap()
+        .unwrap()
+        .clone();
+    let term = v.leader.unwrap().term;
+    let b = Election::start(&url, "b:1").unwrap();
+    let mut vb = b.watch();
+    let v = tokio::time::timeout(wait, vb.wait_for(|v| v.leader.is_some()))
+        .await
+        .unwrap()
+        .unwrap()
+        .clone();
+    assert!(!v.mine && v.leader.unwrap().addr == "a:1");
+    assert!(a.fence().is_some() && b.fence().is_none());
+
+    let connect = |fence| {
+        let url = url.clone();
+        async move {
+            let lock = InstanceLock::default();
+            Arc::new(
+                Postgres::connect_fenced(&url, None, 4, lock, fence)
+                    .await
+                    .unwrap(),
+            )
+        }
+    };
+    let old = connect(a.fence()).await;
+    let hub = HubConfig {
+        durable: true,
+        ..HubConfig::default()
+    };
+    let core = Core::open(old.clone(), AuthConfig::None, hub)
+        .await
+        .unwrap();
+    let headers = http::HeaderMap::new();
+    let who = core
+        .auth
+        .authenticate(&oad_core::AuthRequest {
+            headers: &headers,
+            query_token: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let ws = core.default_workspace.id.clone();
+    let page = core
+        .create_page(&ws, &who, None, None, Some("p".into()), None)
+        .await
+        .unwrap()
+        .id;
+    let md = |s: &str| oad_markdown::parse(s).content;
+    core.insert_blocks(&page, None, &who, md("上一任写的"))
+        .await
+        .unwrap();
+    let mut conn = core.hub.join(&page, false, who.clone()).await.unwrap();
+
+    // a 的锁没了（像它卡住了一样，它自己还不知道）：b 接替
+    sc.sql(format!(
+        "SELECT pg_terminate_backend(pid)::text FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 \
+         AND classid = (hashtext('oad-cluster')::bigint & 4294967295)::oid \
+         AND objid = (hashtext('{}')::bigint & 4294967295)::oid",
+        sc.name
+    ))
+    .await;
+    let v = tokio::time::timeout(wait, vb.wait_for(|v| v.mine))
+        .await
+        .unwrap()
+        .unwrap()
+        .clone();
+    assert_eq!(v.leader.unwrap().term, term + 1);
+    let log = old.load_doc(&page).await.unwrap();
+    let e = core
+        .insert_blocks(&page, None, &who, md("迟到的"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "not_saved", "{e}");
+    let closed = async { while conn.rx.recv().await.is_some() {} };
+    tokio::time::timeout(wait, closed)
+        .await
+        .expect("连接要断开");
+    for e in [
+        old.append_update(&page, vec![1]).await.unwrap_err(),
+        old.compact(&page, vec![1]).await.unwrap_err(),
+    ] {
+        assert_eq!(e.code(), "instance_lock_lost", "{e}");
+    }
+    assert!(old.instance_lock_lost());
+    tokio::time::timeout(wait, a.lost()).await.unwrap();
+    let after = old.load_doc(&page).await.unwrap();
+    assert_eq!((after.snapshot, after.updates), (log.snapshot, log.updates));
+    drop(conn);
+    core.shutdown().await;
+    drop((core, old, a));
+
+    // 接替的：读到上一任确认过的，照常写
+    let new = connect(b.fence()).await;
+    let core = Core::open(new, AuthConfig::None, HubConfig::default())
+        .await
+        .unwrap();
+    core.insert_blocks(&page, None, &who, md("这一任写的"))
+        .await
+        .unwrap();
+    let t = core.content(&page, &who).await.unwrap().0.plain_text();
+    assert!(
+        t.contains("上一任写的") && t.contains("这一任写的") && !t.contains("迟到的"),
+        "{t}"
+    );
+    core.shutdown().await;
 }
 
 fn new_user(name: &str) -> NewUser {

@@ -75,6 +75,15 @@
 | `OAA_BLOB_URL` | 无 | `s3://<bucket>/<前缀>?region=<区域>&endpoint=<地址>`：上传的文件、缩略图放进 S3 兼容的存储（AWS S3、MinIO、R2……）。给了 `endpoint` 用路径式地址（MinIO 这样），不给用 AWS 的 |
 | `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` | 无 | `OAA_BLOB_URL` 用的密钥（必填）；可选 `AWS_SESSION_TOKEN`、`AWS_REGION`（地址里没写 region 时） |
 
+## 集群
+
+几个节点共用一个库时用，见[部署 · 多个节点（集群）](deployment.md#多个节点集群)。要同时设 `OAA_DATABASE_URL`（Postgres）和 `OAA_BLOB_URL`。
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `OAA_CLUSTER_ADVERTISE` | 无 | 设了就是集群模式：别的节点连这个节点的集群端口用的地址，`主机:端口`，如 `10.0.0.1:8849`。每个节点写自己的 |
+| `OAA_CLUSTER_LISTEN` | `0.0.0.0:<上面的端口>` | 集群端口监听的地址。只开给别的节点，不要对外 |
+
 ## 多租户
 
 | 变量 | 默认 | 说明 |

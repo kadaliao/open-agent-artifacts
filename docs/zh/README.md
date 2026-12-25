@@ -14,7 +14,7 @@
 | [访问控制和团队](access.md) | 每一页谁能看谁能改、用户组、SSO、审计日志、管理员设置 |
 | [Agent 看到的 Markdown](markdown.md) | 文档正文、块编号、修订建议、占位块、数据库在 Markdown 里的样子 |
 | [配置](configuration.md) | 所有 `OAA_*` 环境变量和命令行参数 |
-| [部署](deployment.md) | 反向代理、HTTPS、systemd、备份 |
+| [部署](deployment.md) | 反向代理、HTTPS、多个节点、systemd、备份 |
 | [SDK](sdks.md) | Python、Go、Rust、JS 的官方 SDK：替用户调、发布作品、事件、webhook、本地起服务器，接口对照表 |
 | [嵌入到自己的应用](embedding.md) | iframe、Web Component（含 `<oaa-artifact>`）、React 组件、header 登录、JWT、Node / Python 进程内启动、挂进 Rust 服务 |
 | [HTTP 接口](api.md) | OpenAPI、登录、错误码、翻页、限流、文件权限、实时事件 |

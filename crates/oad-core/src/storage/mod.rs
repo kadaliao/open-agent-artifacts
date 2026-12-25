@@ -2,7 +2,8 @@
 //! 驱动的差别收在 [`db`] 里。
 //! 页面树的改动（建、移动、删除）要在一个事务里读同级、算位置、查环，所以做成整体的方法；
 //! 位置和查环的算法在 [`crate::position`] / [`crate::tree`]，各实现共用。
-//! 一个数据库只给一个服务器进程用：打开时拿单进程锁，见 [`instance`]。
+//! 一个数据库只给一个服务器进程用：打开时拿单进程锁，见 [`instance`]。几个节点配同一个库时轮流当这个进程，见 [`cluster`]。
+pub mod cluster;
 pub mod db;
 pub mod instance;
 pub mod pg;

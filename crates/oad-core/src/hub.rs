@@ -13,6 +13,9 @@
 //!   动过才“从 base 那一刻复制一份再改”。为此每个顶层块记着最后一次变的序号，发出去的版本记着当时的序号。
 //! - 读整页时没变的顶层块用缓存（同样按序号判断），大页面读起来不占着 actor 太久。
 //! - 存盘失败会退避重试，数据一直留在存盘任务的队列里，直到写进去。
+//! - `durable`（集群的主节点用）：增量先存进库，再广播给别的连接、再告诉写的人成功，节点随时没了也不丢确认过的改动。
+//!   一条在存时新来的攒着，存完一起存下一条。存不进去（重试完了，或者别的节点接替了）就丢掉这个 actor、断开连接，
+//!   当没发生过：浏览器重连后把自己有的补上来，服务器 / Agent 的写入收到错误。
 use crate::events::{EventKind, Events};
 use crate::model::{NewVersion, Principal, PrincipalKind, VersionAuthor};
 use crate::storage::Storage;
@@ -56,6 +59,8 @@ pub struct HubConfig {
     pub version_max_age: Duration,
     /// 一直在改：攒了这么多字节的增量存一版。
     pub version_max_bytes: usize,
+    /// 先存进库，再广播、再告诉写的人成功（见模块说明）。
+    pub durable: bool,
 }
 
 impl Default for HubConfig {
@@ -71,6 +76,7 @@ impl Default for HubConfig {
             version_idle: Duration::from_secs(120),
             version_max_age: Duration::from_secs(600),
             version_max_bytes: 64 * 1024,
+            durable: false,
         }
     }
 }
@@ -394,32 +400,59 @@ impl DocHub {
         targets: Targets,
         f: impl FnOnce(&PageDoc) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.call(page_id, move |a| {
-            let agent = writer
-                .as_ref()
-                .filter(|w| w.principal.kind == PrincipalKind::Agent);
-            // Agent 的每次写入单独成一版：之前别人的改动先存一版
-            if agent.is_some() {
-                a.cut_version("auto", None, None);
-            }
-            let r = match &writer {
-                Some(w) => {
-                    a.presence(w);
-                    a.edit_as(&w.principal, base.as_deref(), &targets, f)
+        let durable = self.inner.cfg.durable;
+        let (r, saved) = self
+            .call(page_id, move |a| {
+                let agent = writer
+                    .as_ref()
+                    .filter(|w| w.principal.kind == PrincipalKind::Agent);
+                // Agent 的每次写入单独成一版：之前别人的改动先存一版
+                if agent.is_some() {
+                    a.cut_version("auto", None, None);
                 }
-                None if base.is_some() => Err(Error::BadRequest("base 要和写入者一起给".into())),
-                None => f(&a.doc),
-            };
-            a.drain();
-            if let Some(w) = agent
-                && r.is_ok()
-            {
-                a.cut_version("agent", None, Some(&w.principal));
-            }
-            a.after();
-            r
-        })
-        .await?
+                let r = match &writer {
+                    Some(w) => {
+                        a.presence(w);
+                        a.edit_as(&w.principal, base.as_deref(), &targets, f)
+                    }
+                    None if base.is_some() => {
+                        Err(Error::BadRequest("base 要和写入者一起给".into()))
+                    }
+                    None => f(&a.doc),
+                };
+                a.drain();
+                if let Some(w) = agent
+                    && r.is_ok()
+                {
+                    a.cut_version("agent", None, Some(&w.principal));
+                }
+                a.after();
+                let saved = (durable && r.is_ok()).then(|| {
+                    a.flush();
+                    a.barrier()
+                });
+                (r, saved)
+            })
+            .await?;
+        let r = r?;
+        if let Some(done) = saved {
+            self.landed(done).await?;
+        }
+        Ok(r)
+    }
+
+    /// 等前面排着的都存好。`durable` 时没存进去就报错。
+    async fn landed(&self, done: oneshot::Receiver<bool>) -> Result<()> {
+        let ok = done.await.unwrap_or(false);
+        if self.inner.cfg.durable && !ok {
+            return Err(Error::coded(
+                503,
+                "not_saved",
+                "改动没存进去，请重试",
+                serde_json::Value::Null,
+            ));
+        }
+        Ok(())
     }
 
     /// 改标题，等写进 pages.title（并发出 page.updated）后返回。
@@ -432,8 +465,7 @@ impl DocHub {
                 a.barrier()
             })
             .await?;
-        let _ = done.await;
-        Ok(())
+        self.landed(done).await
     }
 
     /// 这次加载里新记的作者（client id → 谁），还没存进库的也在里面。页面没打开就是空的。
@@ -579,12 +611,16 @@ impl DocHub {
     }
 }
 
+/// 增量存进库以后要广播的消息：(来源连接, 消息)。只有 `durable` 时用。
+type Held = Vec<(Option<u64>, Bytes)>;
+
 enum Persist {
-    Append(Vec<u8>),
+    Append(Vec<u8>, Held),
     Clients(Vec<(u64, PrincipalKind, String)>),
     Title(String),
     Compact(Vec<u8>),
-    Barrier(oneshot::Sender<()>),
+    /// 前面排着的都处理完后回话：false 是放弃了，后面的都没存。
+    Barrier(oneshot::Sender<bool>),
     Version(NewVersion, Option<oneshot::Sender<i64>>),
 }
 
@@ -642,6 +678,8 @@ async fn persister(
     page_id: String,
     mut rx: mpsc::UnboundedReceiver<Persist>,
     dropped: Arc<AtomicBool>,
+    // durable 时每条增量存完通知 actor；None 是没存进去
+    landed: Option<mpsc::UnboundedSender<Option<Held>>>,
 ) {
     let st = &storage;
     let id = page_id.as_str();
@@ -650,16 +688,23 @@ async fn persister(
         // 丢弃了：排着的都不写，等着的照样回（Barrier）或者收到错误（Version，发送端丢掉）
         if stop.load(Ordering::SeqCst) {
             if let Persist::Barrier(done) = p {
-                let _ = done.send(());
+                let _ = done.send(false);
             }
             continue;
         }
         match p {
-            Persist::Append(u) => {
-                retry(&**st, stop, id, "存增量", || {
+            Persist::Append(u, held) => {
+                let r = retry(&**st, stop, id, "存增量", || {
                     st.append_update(id, u.clone())
                 })
                 .await;
+                if let Some(tx) = &landed {
+                    if r.is_none() {
+                        // 没存进去：后面排着的都建在它上面，也不存了
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                    let _ = tx.send(r.map(|_| held));
+                }
             }
             Persist::Title(t) => {
                 let r = retry(&**st, stop, id, "同步标题", || {
@@ -692,7 +737,7 @@ async fn persister(
                 .await;
             }
             Persist::Barrier(done) => {
-                let _ = done.send(());
+                let _ = done.send(true);
             }
             Persist::Version(v, done) => {
                 let r = retry(&**st, stop, id, "存版本", || {
@@ -745,6 +790,9 @@ pub struct Actor {
     /// 事务提交时收集的增量：(来源连接, 增量)。
     updates: UpdateBuf,
     pending: Vec<Vec<u8>>,
+    /// durable 时：pending 里那些存进库以后要广播的，和交给存盘任务、还没存完的增量有几条。
+    held: Held,
+    unsaved: usize,
     flush_at: Option<Instant>,
     log_len: usize,
     title: String,
@@ -870,6 +918,8 @@ impl Actor {
             conns: HashMap::new(),
             updates,
             pending: Vec::new(),
+            held: Held::new(),
+            unsaved: 0,
             flush_at: None,
             log_len: log.updates.len(),
             persist,
@@ -1218,14 +1268,23 @@ impl Actor {
         let now = Instant::now();
         for (origin, u) in ups {
             let msg = encode(&Message::Sync(SyncMessage::Update(u.clone())));
-            self.broadcast(&msg, origin);
+            if self.cfg.durable {
+                self.held.push((origin, msg));
+            } else {
+                self.broadcast(&msg, origin);
+            }
             self.ver.bytes += u.len();
             self.pending.push(u);
         }
         self.ver.dirty = true;
         self.ver.last = Some(now);
         self.ver.first.get_or_insert(now);
-        if self.flush_at.is_none() {
+        if self.cfg.durable {
+            // 没有正在存的就马上存；有的话攒着，等它存完（见 landed）
+            if self.unsaved == 0 {
+                self.flush();
+            }
+        } else if self.flush_at.is_none() {
             self.flush_at = Some(Instant::now() + self.cfg.flush_window);
         }
         if self.pending.len() >= 200 {
@@ -1238,6 +1297,7 @@ impl Actor {
         self.flush_at = None;
         if !self.pending.is_empty() {
             let ups = std::mem::take(&mut self.pending);
+            let mut held = std::mem::take(&mut self.held);
             let merged = if ups.len() == 1 {
                 ups.into_iter().next().unwrap()
             } else {
@@ -1245,17 +1305,22 @@ impl Actor {
                     Ok(m) => m,
                     Err(e) => {
                         warn!(page = %self.page_id, "合并增量失败：{e}");
-                        for u in ups {
-                            let _ = self.persist.send(Persist::Append(u));
-                            self.log_len += 1;
+                        // 要广播的跟着最后一条
+                        let last = ups.len() - 1;
+                        for (i, u) in ups.into_iter().enumerate() {
+                            let h = if i == last {
+                                std::mem::take(&mut held)
+                            } else {
+                                Held::new()
+                            };
+                            self.append(u, h);
                         }
                         Vec::new()
                     }
                 }
             };
             if !merged.is_empty() {
-                let _ = self.persist.send(Persist::Append(merged));
-                self.log_len += 1;
+                self.append(merged, held);
             }
             if let Some(tx) = &self.indexer {
                 let _ = tx.send(self.page_id.clone());
@@ -1268,6 +1333,23 @@ impl Actor {
         }
         if self.log_len >= self.cfg.compact_after {
             self.compact();
+        }
+    }
+
+    fn append(&mut self, update: Vec<u8>, held: Held) {
+        let _ = self.persist.send(Persist::Append(update, held));
+        self.log_len += 1;
+        self.unsaved += 1;
+    }
+
+    /// durable：一条增量存进库了，广播它；存它的时候又攒了新的就接着存。
+    fn landed(&mut self, held: Held) {
+        self.unsaved -= 1;
+        for (origin, msg) in held {
+            self.broadcast(&msg, origin);
+        }
+        if self.unsaved == 0 {
+            self.flush();
         }
     }
 
@@ -1319,8 +1401,8 @@ impl Actor {
         Some(rx)
     }
 
-    /// 前面排着的都存好后完成。
-    fn barrier(&mut self) -> oneshot::Receiver<()> {
+    /// 前面排着的都存好后完成（false 是放弃了，没存）。
+    fn barrier(&mut self) -> oneshot::Receiver<bool> {
         let (tx, rx) = oneshot::channel();
         let _ = self.persist.send(Persist::Barrier(tx));
         rx
@@ -1487,12 +1569,14 @@ async fn run_actor(
 ) {
     let (ptx, prx) = mpsc::unbounded_channel();
     let dropped = Arc::new(AtomicBool::new(false));
+    let (landed_tx, mut landed_rx) = mpsc::unbounded_channel();
     let persist = tokio::spawn(persister(
         inner.storage.clone(),
         inner.events.clone(),
         page_id.clone(),
         prx,
         dropped.clone(),
+        inner.cfg.durable.then_some(landed_tx),
     ));
     let mut actor = match Actor::load(&inner, &page_id, ptx).await {
         Ok(a) => a,
@@ -1518,6 +1602,17 @@ async fn run_actor(
                 }
                 None => {
                     actor.settle().await;
+                    break;
+                }
+            },
+            Some(l) = landed_rx.recv() => match l {
+                Some(held) => {
+                    actor.guarded(|a| a.landed(held));
+                }
+                None => {
+                    // 没存进去：内存里的和库里的不一样了，不要了。收件箱里的命令、连着的都会收到错误
+                    error!(page = %page_id, "增量没存进去，丢掉打开着的页面，断开连接");
+                    remove_entry(&inner, &page_id, generation);
                     break;
                 }
             },
@@ -1917,6 +2012,53 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(core.content(&page, &who).await.unwrap().0, server);
+        core.shutdown().await;
+    }
+
+    /// durable：别的连接收到增量时、写的人收到成功时，库里都已经有了（不用等 flush）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn durable_saves_before_broadcast_and_ack() {
+        let dir = tempfile::tempdir().unwrap();
+        // 靠定时存的话要等很久：测的是马上存
+        let cfg = HubConfig {
+            flush_window: Duration::from_secs(60),
+            durable: true,
+            ..HubConfig::default()
+        };
+        let (storage, core, who) = setup(dir.path(), cfg).await;
+        let page = new_page(&core, &who, "p").await;
+        let saved = async || {
+            let log = storage.load_doc(&page).await.unwrap();
+            let d = PageDoc::new(1);
+            for u in log.snapshot.iter().chain(&log.updates) {
+                d.apply_update(u).unwrap();
+            }
+            d.to_node().plain_text()
+        };
+        let ids = core
+            .insert_blocks(&page, None, &who, md("写入"))
+            .await
+            .unwrap();
+        assert!(saved().await.contains("写入"));
+        let mut a = Browser::join(&core, &page, &who, 7).await;
+        let mut b = Browser::join(&core, &page, &who, 8).await;
+        for i in 0..30 {
+            let text = format!("字{i},");
+            a.type_into(&ids[0], &text).await;
+            let got = async {
+                loop {
+                    b.pull();
+                    if b.doc.to_node().plain_text().contains(&text) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_micros(200)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), got)
+                .await
+                .expect("没收到广播");
+            assert!(saved().await.contains(&text), "先广播后存的：{text}");
+        }
         core.shutdown().await;
     }
 
