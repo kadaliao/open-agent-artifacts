@@ -2488,12 +2488,16 @@ dependencies = [
  "oad-core",
  "oad-server",
  "oad-unfurl",
+ "postgres",
  "reqwest",
  "rmcp",
  "serde_json",
+ "tempfile",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
+ "yrs",
 ]
 
 [[package]]
