@@ -601,6 +601,19 @@ pub(crate) async fn serve(
     }
 }
 
+/// 这个模块的接口（合进 [`crate::openapi`]）。
+#[derive(OpenApi)]
+#[openapi(paths(
+    upload,
+    get_file,
+    get_file_bare,
+    get_media,
+    sign_files,
+    copy_file,
+    unfurl
+))]
+pub(crate) struct Doc;
+
 #[cfg(test)]
 mod tests {
     use super::parse_range;
@@ -616,16 +629,3 @@ mod tests {
         assert_eq!(parse_range("items=0-1", 100), None);
     }
 }
-
-/// 这个模块的接口（合进 [`crate::openapi`]）。
-#[derive(OpenApi)]
-#[openapi(paths(
-    upload,
-    get_file,
-    get_file_bare,
-    get_media,
-    sign_files,
-    copy_file,
-    unfurl
-))]
-pub(crate) struct Doc;
