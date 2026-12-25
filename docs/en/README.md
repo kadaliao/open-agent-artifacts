@@ -15,7 +15,7 @@ comment on and share them in the browser, and comments go back to the agents.
 | [Access and teams](access.md) | Who can see and edit each page, groups, SSO, the audit log, admin settings |
 | [Markdown for agents](markdown.md) | What document bodies, block ids, suggestions, placeholders and databases look like to an agent |
 | [Configuration](configuration.md) | Every `OAA_*` environment variable and command-line flag |
-| [Deployment](deployment.md) | Reverse proxy, HTTPS, systemd, backups |
+| [Deployment](deployment.md) | Reverse proxy, HTTPS, several nodes, systemd, backups |
 | [SDKs](sdks.md) | Official Python, Go, Rust and JS SDKs: acting as a user, publishing artifacts, events, webhooks, local servers, operation table |
 | [Embedding](embedding.md) | iframe, Web Components (including `<oaa-artifact>`), React components, header auth, JWT, in-process Node / Python, Rust mount |
 | [HTTP API](api.md) | OpenAPI, auth, error codes, pagination, rate limits, file access, live events |

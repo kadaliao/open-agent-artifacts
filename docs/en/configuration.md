@@ -77,6 +77,16 @@ Artifacts are web pages (HTML and other files) published by users or agents. Use
 | `OAA_BLOB_URL` | none | `s3://<bucket>/<prefix>?region=<region>&endpoint=<url>`: keep uploads and thumbnails in S3-compatible storage (AWS S3, MinIO, R2…). With `endpoint`, path-style addressing (MinIO-style); without, AWS virtual-hosted |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | none | Credentials for `OAA_BLOB_URL` (required); optional `AWS_SESSION_TOKEN`, `AWS_REGION` (when the URL has no region) |
 
+## Cluster
+
+For several nodes on one database, see [Deployment · Several nodes (cluster)](deployment.md#several-nodes-cluster). Requires
+`OAA_DATABASE_URL` (Postgres) and `OAA_BLOB_URL`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OAA_CLUSTER_ADVERTISE` | none | Turns on cluster mode: the address other nodes use to reach this node's cluster port, `host:port`, e.g. `10.0.0.1:8849`. Different on every node |
+| `OAA_CLUSTER_LISTEN` | `0.0.0.0:<port above>` | Address the cluster port listens on. Open it to the other nodes only, not to the public |
+
 ## Multi-tenancy
 
 | Variable | Default | Meaning |
